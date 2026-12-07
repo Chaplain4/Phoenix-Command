@@ -8,6 +8,7 @@ from copy import deepcopy
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from PyQt6.QtCore import QEvent
 from PyQt6.QtWidgets import QApplication
 
 from phoenix_command.item_database.character_templates import (
@@ -30,6 +31,63 @@ def qapp():
     if app is None:
         app = QApplication([])
     return app
+
+
+def _stop_p2p_threads(obj) -> None:
+    """Best-effort stop+wait for host/guest QThreads attached to a MainWindow."""
+    for attr in ("_p2p_host", "_p2p_guest", "_relay_client"):
+        thr = getattr(obj, attr, None)
+        if thr is None:
+            continue
+        setattr(obj, attr, None)
+        stop = getattr(thr, "stop_session", None)
+        if callable(stop):
+            try:
+                stop()
+            except Exception:
+                pass
+        if hasattr(thr, "isRunning") and thr.isRunning():
+            thr.wait(3000)
+
+
+@pytest.fixture(autouse=True)
+def _gui_p2p_teardown(qapp):
+    """Join P2P threads and destroy leftover top-level widgets.
+
+    BUG-2026-12-07-02: closed-but-alive dialogs/windows left events that
+    ``processEvents`` in later modules (e.g. ``test_publisher``) delivered into
+    half-dead C++ objects → Windows access violation.
+    """
+    yield
+    from phoenix_command.gui.main_window import MainWindow
+    from phoenix_command.session.p2p_guest import P2PSessionGuest
+    from phoenix_command.session.p2p_host import P2PSessionHost
+
+    for w in list(qapp.topLevelWidgets()):
+        if isinstance(w, MainWindow):
+            _stop_p2p_threads(w)
+        if not getattr(w, "_close_in_progress", False):
+            try:
+                w.close()
+            except Exception:
+                pass
+        try:
+            w.deleteLater()
+        except Exception:
+            pass
+    for thr in list(qapp.findChildren(P2PSessionHost)) + list(
+        qapp.findChildren(P2PSessionGuest)
+    ):
+        try:
+            thr.stop_session()
+        except Exception:
+            pass
+        if thr.isRunning():
+            thr.wait(3000)
+    # Flush deferred deletes so session tests' processEvents cannot touch
+    # half-dead C++ objects left by gui widgets (BUG-2026-12-07-02).
+    qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    qapp.processEvents()
 
 
 def _clone(template: Character) -> Character:

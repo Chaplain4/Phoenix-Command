@@ -157,16 +157,23 @@ def test_runtime_mpc_serialize() -> None:
     import json
 
     rt = TokenCombatRuntime(
+        ac_allotted_this_impulse=3,
         mpc_aim_owed=1.0,
         hexes_entered_this_impulse=2,
-        free_snaps_used_this_impulse=1,
+        first_hit_mpc_this_impulse=2.0,
+        disable_or_ko_mpc_this_impulse=2.0,
+        lethal_mpc_this_impulse=None,
         grenade_fuse_remaining_impulses=3,
         mag_in_hand=True,
         equipment_flags={"scope": True},
     )
     raw = json.loads(json.dumps(rt.to_dict()))
     back = TokenCombatRuntime.from_dict(raw)
+    assert back.ac_allotted_this_impulse == 3
     assert back.mpc_aim_owed == 1.0
     assert back.hexes_entered_this_impulse == 2
+    assert back.first_hit_mpc_this_impulse == 2.0
+    assert back.disable_or_ko_mpc_this_impulse == 2.0
+    assert back.lethal_mpc_this_impulse is None
     assert back.grenade_fuse_remaining_impulses == 3
     assert back.equipment_flags.get("scope") is True

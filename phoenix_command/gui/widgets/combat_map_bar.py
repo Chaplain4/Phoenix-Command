@@ -72,9 +72,13 @@ class CombatMapBar(QWidget):
 
         self._token_combo = QComboBox()
         self._token_combo.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+            QComboBox.SizeAdjustPolicy.AdjustToContentsOnFirstShow
         )
-        self._token_combo.setMinimumContentsLength(6)
+        self._token_combo.setMinimumContentsLength(16)
+        self._token_combo.setMinimumWidth(320)
+        self._token_combo.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+        )
         self._token_combo.currentIndexChanged.connect(self._on_token_changed)
         row1.addWidget(QLabel("Token:"))
         row1.addWidget(self._token_combo)
@@ -92,13 +96,15 @@ class CombatMapBar(QWidget):
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
         self._action_combo.setMinimumContentsLength(10)
+        self._action_combo.currentIndexChanged.connect(self._on_action_changed)
         row2.addWidget(QLabel("Action:"))
         row2.addWidget(self._action_combo)
 
         self._aim_spin = QSpinBox()
         self._aim_spin.setRange(1, 20)
         self._aim_spin.setValue(1)
-        row2.addWidget(QLabel("AC:"))
+        self._aim_spin_label = QLabel("AC:")
+        row2.addWidget(self._aim_spin_label)
         row2.addWidget(self._aim_spin)
 
         self._fire_mode_combo = QComboBox()
@@ -186,11 +192,16 @@ class CombatMapBar(QWidget):
         self._token_combo.clear()
         for tid, label in token_labels.items():
             self._token_combo.addItem(label, tid)
+            self._token_combo.setItemData(
+                self._token_combo.count() - 1, label, Qt.ItemDataRole.ToolTipRole
+            )
         if current:
             idx = self._token_combo.findData(current)
             if idx >= 0:
                 self._token_combo.setCurrentIndex(idx)
         self._token_combo.blockSignals(False)
+        self._selected_token_id = self._token_combo.currentData()
+        self._update_token_combo_tooltip()
 
     def set_available_actions(
         self, actions: list[tuple[str, str, float | str]]
@@ -224,6 +235,31 @@ class CombatMapBar(QWidget):
             if idx >= 0:
                 self._action_combo.setCurrentIndex(idx)
         self._action_combo.blockSignals(False)
+        self._sync_aim_spin_for_action()
+
+    def _on_action_changed(self) -> None:
+        self._sync_aim_spin_for_action()
+
+    def _sync_aim_spin_for_action(self) -> None:
+        """Facing Table 7B: 60–120° = 2–4 steps; firing facing change fixed at 2."""
+        action_id = self._action_combo.currentData()
+        if action_id == "facing_change_60_120":
+            self._aim_spin_label.setText("Steps:")
+            self._aim_spin.setRange(2, 4)
+            if self._aim_spin.value() < 2:
+                self._aim_spin.setValue(2)
+            elif self._aim_spin.value() > 4:
+                self._aim_spin.setValue(4)
+        elif action_id == "facing_change_60_firing":
+            self._aim_spin_label.setText("Steps:")
+            self._aim_spin.setRange(2, 2)
+            self._aim_spin.setValue(2)
+        else:
+            self._aim_spin_label.setText("AC:")
+            self._aim_spin.setRange(1, 20)
+
+    def _update_token_combo_tooltip(self) -> None:
+        self._token_combo.setToolTip(self._token_combo.currentText())
 
     def select_token(self, token_id: str) -> None:
         idx = self._token_combo.findData(token_id)
@@ -233,6 +269,7 @@ class CombatMapBar(QWidget):
             self._token_combo.blockSignals(False)
         self._selected_token_id = token_id
         self._refresh_status()
+        self._update_token_combo_tooltip()
         if token_id:
             self.token_selected.emit(token_id)
 
@@ -240,6 +277,7 @@ class CombatMapBar(QWidget):
         tid = self._token_combo.currentData()
         self._selected_token_id = tid
         self._refresh_status()
+        self._update_token_combo_tooltip()
         if tid:
             self.token_selected.emit(tid)
 
@@ -269,8 +307,11 @@ class CombatMapBar(QWidget):
             if action_id == "custom_action":
                 args["label"] = "Custom"
         if action_id in ("facing_change_60_120", "facing_change_60_firing"):
-            # AC spin = facing steps (1–4); positive = clockwise
-            steps = max(1, min(4, self._aim_spin.value()))
+            # Facing steps: 60–120° = 2–4; firing facing = 2. Never emit |delta|<2.
+            if action_id == "facing_change_60_firing":
+                steps = 2
+            else:
+                steps = max(2, min(4, self._aim_spin.value()))
             args["delta_steps"] = steps
         if action_id == "set_fire_mode":
             mode = self._fire_mode_combo.currentData()

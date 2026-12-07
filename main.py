@@ -44,8 +44,18 @@ def _apply_light_theme(app: QApplication):
     app.setPalette(palette)
 
 
+def _unexpected_exception(exc_type, exc, tb) -> None:
+    """Log uncaught exceptions without changing startup crash behavior."""
+    import logging
+    import traceback
+
+    logging.getLogger(__name__).error("Uncaught exception", exc_info=(exc_type, exc, tb))
+    traceback.print_exception(exc_type, exc, tb)
+
+
 def main():
     """Run the application."""
+    sys.excepthook = _unexpected_exception
     if sys.platform == "win32":
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PhoenixCommand.App")

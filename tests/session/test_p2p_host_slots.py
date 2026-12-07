@@ -2,7 +2,12 @@
 
 import asyncio
 
-from phoenix_command.session.p2p_host import PeerSlot, P2PSessionHost
+from phoenix_command.session.p2p_host import (
+    PeerSlot,
+    P2PSessionHost,
+    slot_is_closed,
+    slot_is_reusable,
+)
 from phoenix_command.session.sync_protocol import (
     CHUNK_SIZE,
     MessageType,
@@ -52,6 +57,23 @@ def test_bind_player_and_send_to_player() -> None:
     assert len(slot_b.channel.sent) == 1
 
 
+def test_send_to_player_reaches_every_slot_of_player() -> None:
+    """Refcount safe: one player on two slots must not lose the second send."""
+    host = P2PSessionHost()
+    slot_a = PeerSlot(slot_id="slot-a", pc=_FakePC(), channel=_FakeChannel())
+    slot_b = PeerSlot(slot_id="slot-b", pc=_FakePC(), channel=_FakeChannel())
+    host._slots["slot-a"] = slot_a
+    host._slots["slot-b"] = slot_b
+    host.bind_player("slot-a", "guest-same", client_id="c-a")
+    host.bind_player("slot-b", "guest-same", client_id="c-b")
+    assert host.slot_ids_for_player("guest-same") == ["slot-a", "slot-b"]
+
+    nack = make_intent_nack("i2", "nope", player_id="guest-same")
+    asyncio.run(host._send_to_player("guest-same", nack))
+    assert len(slot_a.channel.sent) == 1
+    assert len(slot_b.channel.sent) == 1
+
+
 def test_intent_nack_includes_player_id() -> None:
     nack = make_intent_nack("intent-1", "rejected", player_id="guest-xyz")
     assert nack.payload["player_id"] == "guest-xyz"
@@ -62,6 +84,11 @@ def test_hello_message() -> None:
     msg = make_player_hello("guest-1", "Alice")
     assert msg.type == MessageType.PLAYER_HELLO
     assert msg.payload == {"player_id": "guest-1", "display_name": "Alice"}
+
+
+def test_hello_message_carries_client_id() -> None:
+    msg = make_player_hello("guest-1", "Alice", client_id="c-1")
+    assert msg.payload["client_id"] == "c-1"
 
 
 def test_slot_chunk_assemblers_isolated() -> None:
@@ -138,10 +165,94 @@ def test_host_wire_channel_emits_inbound_messages() -> None:
 
     intent = SyncMessage(
         type=MessageType.PLAYER_INTENT,
-        payload={"player_id": "guest-rx", "action": "move", "token_id": "t1"},
+            payload={"player_id": "guest-rx", "intent_id": "i1", "action": "move", "token_id": "t1"},
     )
     ch.deliver(intent)
     assert received[2][1].type == MessageType.PLAYER_INTENT
 
     host.bind_player("slot-rx", "guest-rx")
     assert slot.player_id == "guest-rx"
+
+
+class _FakePC:
+    def __init__(self, ice: str = "new", conn: str = "new") -> None:
+        self.iceConnectionState = ice
+        self.connectionState = conn
+
+
+def test_slot_is_reusable_unused_connecting() -> None:
+    slot = PeerSlot(
+        slot_id="s1",
+        pc=_FakePC(),
+        channel=_FakeChannel(),
+        invite_code="OFFER",
+        answered=False,
+    )
+    slot.channel.readyState = "connecting"
+    assert slot_is_reusable(slot) is True
+    assert slot_is_closed(slot) is False
+
+
+def test_slot_is_not_reusable_when_answered_or_closed() -> None:
+    answered = PeerSlot(
+        slot_id="s2",
+        pc=_FakePC(),
+        channel=_FakeChannel(),
+        invite_code="OFFER",
+        answered=True,
+    )
+    answered.channel.readyState = "connecting"
+    assert slot_is_reusable(answered) is False
+
+    closed = PeerSlot(
+        slot_id="s3",
+        pc=_FakePC(),
+        channel=_FakeChannel(),
+        invite_code="OFFER",
+        answered=False,
+    )
+    closed.channel.readyState = "closed"
+    assert slot_is_closed(closed) is True
+    assert slot_is_reusable(closed) is False
+
+    failed_pc = PeerSlot(
+        slot_id="s4",
+        pc=_FakePC(ice="failed"),
+        invite_code="OFFER",
+        answered=False,
+    )
+    assert slot_is_closed(failed_pc) is True
+    assert slot_is_reusable(failed_pc) is False
+
+
+def test_create_invite_async_discards_closed_and_reuses_unused() -> None:
+    """Closed slots are purged; unused connecting offers are re-emitted."""
+    host = P2PSessionHost()
+
+    dead = PeerSlot(
+        slot_id="dead",
+        pc=_FakePC(ice="closed"),
+        channel=_FakeChannel(),
+        invite_code="DEAD",
+        answered=True,
+    )
+    dead.channel.readyState = "closed"
+    host._slots["dead"] = dead
+
+    waiting = PeerSlot(
+        slot_id="wait",
+        pc=_FakePC(),
+        channel=_FakeChannel(),
+        invite_code="WAIT",
+        answered=False,
+    )
+    waiting.channel.readyState = "connecting"
+    host._slots["wait"] = waiting
+
+    emitted: list[tuple[str, str]] = []
+    host.invite_ready.connect(lambda sid, code: emitted.append((sid, code)))
+
+    sid = asyncio.run(host._create_invite_async())
+    assert sid == "wait"
+    assert "dead" not in host._slots
+    assert emitted == [("wait", "WAIT")]

@@ -1,5 +1,7 @@
 """Combat simulation for Phoenix Command."""
 
+import math
+import math
 import random
 from dataclasses import replace
 from typing import Optional, List
@@ -45,13 +47,15 @@ class CombatSimulator:
             shooter, target, weapon, range_hexes, target_exposure, shot_params, log=log
         )
         
-        odds = Table4AdvancedOddsOfHitting.get_odds_of_hitting_4g(eal, ShotType.SINGLE)
+        threshold = Table4AdvancedOddsOfHitting.get_hit_roll_threshold_4g(eal, ShotType.SINGLE)
+        odds = Table4AdvancedOddsOfHitting.get_hit_probability_percent_4g(eal, ShotType.SINGLE)
         roll = random.randint(0, 99)
-        hit = roll <= odds
-        
-        log.append(f"[Hit Check] EAL: {eal}, Odds: {odds}%, Roll: {roll}")
+        hit = threshold is not None and roll <= threshold
+
+        thr_txt = f"{threshold:02d}" if threshold is not None else "—"
+        log.append(f"[Hit Check] EAL: {eal}, Threshold: {thr_txt} ({odds}%), Roll: {roll}")
         log.append(f"  Result: {'HIT!' if hit else 'MISS'}")
-        
+
         if not hit:
             return ShotResult(hit=False, eal=eal, odds=odds, roll=roll, target=target, log="\n".join(log))
         
@@ -114,12 +118,15 @@ class CombatSimulator:
             primary_exposure, primary_params, data.shotgun_accuracy_level_modifier, 0, log
         )
         
-        odds = Table4AdvancedOddsOfHitting.get_odds_of_hitting_4g(eal, ShotType.SINGLE)
+        threshold = Table4AdvancedOddsOfHitting.get_hit_roll_threshold_4g(eal, ShotType.SINGLE)
+        odds = Table4AdvancedOddsOfHitting.get_hit_probability_percent_4g(eal, ShotType.SINGLE)
         roll = random.randint(0, 99)
-        
-        log.append(f"[Pattern Hit Check] EAL: {eal}, Odds: {odds}%, Roll: {roll}")
-        
-        if roll > odds:
+        hit = threshold is not None and roll <= threshold
+        thr_txt = f"{threshold:02d}" if threshold is not None else "—"
+
+        log.append(f"[Pattern Hit Check] EAL: {eal}, Threshold: {thr_txt} ({odds}%), Roll: {roll}")
+
+        if not hit:
             log.append("  Pattern MISSED")
             return [ShotResult(hit=False, eal=eal, odds=odds, roll=roll, target=targets[primary_target_idx], log="\n".join(log))]
 
@@ -167,12 +174,19 @@ class CombatSimulator:
         # Store miss results for targets that failed elevation check
         miss_results: List[tuple[Character, int, int, int]] = []  # (target, eal, odds, roll)
 
+        shared_elevation_roll: Optional[int] = (
+            random.randint(0, 99) if target_group.targets else None
+        )
+        if shared_elevation_roll is not None:
+            log.append(f"[Burst Elevation Roll] Shared roll: {shared_elevation_roll}")
+
         for idx, (target, rng, exposure, shot_params, front) in enumerate(zip(
             target_group.targets, target_group.ranges, target_group.exposures,
             target_group.shot_params_list, target_group.is_front_shots
         )):
             result = CombatSimulatorUtils.check_burst_elevation_and_get_hits(
-                shooter, target, weapon, rng, exposure, shot_params, arc_of_fire, sab_penalty, log
+                shooter, target, weapon, rng, exposure, shot_params, arc_of_fire, sab_penalty, log,
+                elevation_roll=shared_elevation_roll,
             )
 
             if result.hit and result.hits > 0:
@@ -181,23 +195,29 @@ class CombatSimulator:
                 # Store miss with actual eal, odds, roll values
                 miss_results.append((target, result.eal, result.odds, result.roll))
 
-        # Redistribute hits if needed (keeping eal, odds, roll)
+        # Cap / redistribute so each target gets 0..original_hits and sum <= ROF.
         if target_hits:
-            total_hits = sum(h[1] for h in target_hits)
-            if total_hits > weapon.full_auto_rof:
-                log.append(f"[Redistribute] Total hits {total_hits} > ROF {weapon.full_auto_rof}, redistributing...")
-                total_eal = sum(h[7] for h in target_hits)
+            rof = int(weapon.full_auto_rof or 1)
+            total_hits = sum(max(0, h[1]) for h in target_hits)
+            if total_hits > rof or any(h[1] <= 0 for h in target_hits):
+                log.append(
+                    f"[Redistribute] Total hits {total_hits} vs ROF {rof}, "
+                    "proportional largest-remainder (0..original_hits)..."
+                )
+                capped = CombatSimulatorUtils.cap_hits_proportionally(
+                    [h[1] for h in target_hits],
+                    rof,
+                    [float(h[7]) for h in target_hits],
+                )
                 redistributed = []
-                remaining_rof = weapon.full_auto_rof
-                for i, (idx, hits, target, rng, exposure, shot_params, front, eal, odds, roll) in enumerate(target_hits):
-                    if i == len(target_hits) - 1:
-                        new_hits = remaining_rof
-                    else:
-                        proportion = eal / total_eal if total_eal > 0 else 1.0 / len(target_hits)
-                        new_hits = max(1, int(weapon.full_auto_rof * proportion))
-                        remaining_rof -= new_hits
+                for new_hits, (idx, hits, target, rng, exposure, shot_params, front, eal, odds, roll) in zip(
+                    capped, target_hits
+                ):
                     log.append(f"  Target {target.name}: {hits} -> {new_hits} hits")
-                    redistributed.append((idx, new_hits, target, rng, exposure, shot_params, front, eal, odds, roll))
+                    if new_hits > 0:
+                        redistributed.append(
+                            (idx, new_hits, target, rng, exposure, shot_params, front, eal, odds, roll)
+                        )
                 target_hits = redistributed
 
         results = []
@@ -252,12 +272,8 @@ class CombatSimulator:
             shooter, target, weapon, range_hexes, target_exposure, shot_params, log=log
         )
         
-        # Get hit chances from table to record odds (chance to hit at least once)
-        available_3rb = sorted(ThreeRoundBurstTable.TABLE_9B.keys())
-        target_3rb = min(available_3rb, key=lambda x: abs(x - rb3_value))
-        target_eal = max(3, min(28, eal))
-        chances = ThreeRoundBurstTable.TABLE_9B[target_3rb][target_eal]
-        odds = chances[0]
+        chances = ThreeRoundBurstTable.get_chances(eal, rb3_value)
+        odds = min(100, chances[0] + 1) if chances else 0
         hits, roll = ThreeRoundBurstTable.calculate_3rb_hits(eal, rb3_value, log)
         log.append(f"[3RB Result] EAL: {eal}, Odds (1+ hit): {odds}%, Roll: {roll}, Hits: {hits}")
         if hits == 0:
@@ -311,6 +327,14 @@ class CombatSimulator:
         pattern_hits: List[
             tuple[int, int, Character, int, TargetExposure, ShotParameters, bool]
         ] = []
+        pattern_eals: List[int] = []
+        miss_results: List[tuple[Character, int, int, int]] = []
+
+        shared_elevation_roll: Optional[int] = (
+            random.randint(0, 99) if primary_target_group.targets else None
+        )
+        if shared_elevation_roll is not None:
+            log.append(f"[Shotgun Burst Elevation Roll] Shared roll: {shared_elevation_roll}")
 
         for idx, (target, rng, exposure, params, front) in enumerate(
             zip(
@@ -322,17 +346,22 @@ class CombatSimulator:
             )
         ):
             data = CombatSimulatorUtils.get_shotgun_data_at_range(ammo, rng)
-            
+
             result = CombatSimulatorUtils.check_shotgun_burst_elevation_and_get_hits(
                 shooter, target, weapon, rng, exposure, params, arc_of_fire, sab_penalty,
-                data.shotgun_accuracy_level_modifier, log
+                data.shotgun_accuracy_level_modifier, log,
+                elevation_roll=shared_elevation_roll,
             )
-            
+
             if result.hit and result.hits > 0:
                 pattern_hits.append((idx, result.hits, target, rng, exposure, params, front))
+                pattern_eals.append(result.eal)
+            else:
+                miss_results.append((target, result.eal, result.odds, result.roll))
 
         pattern_hits = CombatSimulatorUtils.redistribute_hits_by_eal(
-            shooter, weapon, pattern_hits, sab_penalty, log
+            shooter, weapon, pattern_hits, sab_penalty, log,
+            precomputed_eals=pattern_eals,
         )
 
         results = []
@@ -357,12 +386,25 @@ class CombatSimulator:
                 )
                 results.extend(pattern_results)
 
-        # Add header log to first result or create miss result
+        # Add header log to first result or create miss results
         if results:
             results[0] = replace(
                 results[0],
                 log="\n".join(log) + "\n" + (results[0].log or ""),
             )
+        elif miss_results:
+            log.append("No targets hit")
+            for target, eal, odds, roll in miss_results:
+                results.append(
+                    ShotResult(
+                        hit=False,
+                        eal=eal,
+                        odds=odds,
+                        roll=roll,
+                        target=target,
+                        log="\n".join(log) if not results else None,
+                    )
+                )
         else:
             log.append("No targets hit")
             results = [ShotResult(hit=False, eal=0, odds=0, roll=0, target=primary_target_group.targets[0], log="\n".join(log))]
@@ -387,37 +429,55 @@ class CombatSimulator:
             shooter, weapon, range_hexes, target_size_alm, shot_params, log
         )
         
-        odds = Table4AdvancedOddsOfHitting.get_odds_of_hitting_4g(eal, ShotType.SINGLE)
+        threshold = Table4AdvancedOddsOfHitting.get_hit_roll_threshold_4g(eal, ShotType.SINGLE)
+        odds = Table4AdvancedOddsOfHitting.get_hit_probability_percent_4g(eal, ShotType.SINGLE)
         roll = random.randint(0, 99)
-        
-        log.append(f"[Hit Check] EAL: {eal}, Odds: {odds}%, Roll: {roll}")
-        
-        if roll <= odds:
+        hit = threshold is not None and roll <= threshold
+        thr_txt = f"{threshold:02d}" if threshold is not None else "—"
+
+        log.append(f"[Hit Check] EAL: {eal}, Threshold: {thr_txt} ({odds}%), Roll: {roll}")
+
+        if hit:
             log.append("  Direct HIT!")
             return ExplosiveShotResult(hit=True, eal=eal, odds=odds, roll=roll, scatter_hexes=0)
         
         log.append("  MISS, calculating scatter...")
-        
-        eal_diff = 0
-        for test_eal in range(eal + 1, 29):
-            test_odds = Table4AdvancedOddsOfHitting.get_odds_of_hitting_4g(test_eal, ShotType.SINGLE)
-            if test_odds > roll:
-                eal_diff = test_eal - eal
-                break
-        
+
+        eal_diff = CombatSimulator._scatter_eal_diff(eal, roll, ShotType.SINGLE)
         scatter_hexes = Table5AutoPelletShrapnel.get_scatter_distance_5c(eal_diff)
-        
-        if scatter_hexes == 1:
-            is_long = random.randint(1, 6) > 3
+        is_long, scatter_direction = CombatSimulator._roll_scatter_direction_or_long(scatter_hexes)
+
+        if scatter_hexes == 1 and scatter_direction is not None:
+            log.append(f"  EAL diff: {eal_diff}, Scatter: 1 hex (hex {scatter_direction})")
         else:
-            is_long = random.randint(0, 9) >= 5
-        
-        log.append(f"  EAL diff: {eal_diff}, Scatter: {scatter_hexes} hexes, Long: {is_long}")
-        
+            log.append(f"  EAL diff: {eal_diff}, Scatter: {scatter_hexes} hexes, Long: {is_long}")
+
         return ExplosiveShotResult(
             hit=False, eal=eal, odds=odds, roll=roll,
-            scatter_hexes=scatter_hexes, is_long=is_long
+            scatter_hexes=scatter_hexes, is_long=is_long,
+            scatter_direction=scatter_direction,
         )
+
+    @staticmethod
+    def _roll_scatter_direction_or_long(scatter_hexes: int) -> tuple[bool, Optional[int]]:
+        """§3.6: 1-hex miss uses a 1-6 direction roll; >1 hex uses 0-9 (0-4 Short, 5-9 Long)."""
+        if scatter_hexes == 1:
+            direction = max(1, min(6, int(random.randint(1, 6))))
+            return direction > 3, direction
+        return random.randint(0, 9) >= 5, None
+
+    @staticmethod
+    def _scatter_eal_diff(
+        eal: int, roll: int, shot_type: ShotType = ShotType.SINGLE
+    ) -> int:
+        """§3.6: smallest higher EAL whose Table 4G odds in ``shot_type`` would hit ``roll``."""
+        for test_eal in range(int(eal) + 1, 29):
+            test_thr = Table4AdvancedOddsOfHitting.get_hit_roll_threshold_4g(
+                test_eal, shot_type
+            )
+            if test_thr is not None and test_thr >= roll:
+                return test_eal - int(eal)
+        return max(1, 28 - int(eal))
 
     @staticmethod
     def thrown_grenade(
@@ -442,32 +502,33 @@ class CombatSimulator:
             situation_stance_modifiers, visibility_modifiers, log
         )
         
-        odds = Table4AdvancedOddsOfHitting.get_odds_of_hitting_4g(eal, ShotType.SINGLE)
+        threshold = Table4AdvancedOddsOfHitting.get_hit_roll_threshold_4g(eal, ShotType.SINGLE)
+        odds = Table4AdvancedOddsOfHitting.get_hit_probability_percent_4g(eal, ShotType.SINGLE)
         roll = random.randint(0, 99)
-        
-        log.append(f"[Hit Check] EAL: {eal}, Odds: {odds}%, Roll: {roll}")
-        
-        if roll <= odds:
+        hit = threshold is not None and roll <= threshold
+        thr_txt = f"{threshold:02d}" if threshold is not None else "—"
+
+        log.append(f"[Hit Check] EAL: {eal}, Threshold: {thr_txt} ({odds}%), Roll: {roll}")
+
+        if hit:
             log.append("  Direct HIT!")
             return ExplosiveShotResult(hit=True, eal=eal, odds=odds, roll=roll, scatter_hexes=0)
-        
+
         log.append("  MISS, calculating scatter...")
-        
-        eal_diff = 0
-        for test_eal in range(eal + 1, 29):
-            test_odds = Table4AdvancedOddsOfHitting.get_odds_of_hitting_4g(test_eal, ShotType.SINGLE)
-            if test_odds > roll:
-                eal_diff = test_eal - eal
-                break
-        
+
+        eal_diff = CombatSimulator._scatter_eal_diff(eal, roll, ShotType.SINGLE)
         scatter_hexes = Table5AutoPelletShrapnel.get_scatter_distance_5c(eal_diff)
-        is_long = random.randint(0, 9) >= 5
-        
-        log.append(f"  EAL diff: {eal_diff}, Scatter: {scatter_hexes} hexes, Long: {is_long}")
-        
+        is_long, scatter_direction = CombatSimulator._roll_scatter_direction_or_long(scatter_hexes)
+
+        if scatter_hexes == 1 and scatter_direction is not None:
+            log.append(f"  EAL diff: {eal_diff}, Scatter: 1 hex (hex {scatter_direction})")
+        else:
+            log.append(f"  EAL diff: {eal_diff}, Scatter: {scatter_hexes} hexes, Long: {is_long}")
+
         return ExplosiveShotResult(
             hit=False, eal=eal, odds=odds, roll=roll,
-            scatter_hexes=scatter_hexes, is_long=is_long
+            scatter_hexes=scatter_hexes, is_long=is_long,
+            scatter_direction=scatter_direction,
         )
 
     @staticmethod
@@ -496,22 +557,13 @@ class CombatSimulator:
         if min_arc is None:
             raise ValueError("Weapon must have minimum_arc")
         
-        stance = None
-        for mod in shot_params.situation_stance_modifiers:
-            if mod in (SituationStanceModifier4B.STANDING, SituationStanceModifier4B.STANDING_AND_BRACED,
-                      SituationStanceModifier4B.KNEELING, SituationStanceModifier4B.KNEELING_AND_BRACED,
-                      SituationStanceModifier4B.PRONE, SituationStanceModifier4B.PRONE_AND_BRACED,
-                      SituationStanceModifier4B.FIRING_FROM_THE_HIP):
-                stance = mod
-                break
-        
+        stance = CombatSimulatorUtils.stance_for_min_arc(shot_params)
+
         is_moving = shot_params.shooter_speed_hex_per_impulse > 0
-        
-        effective_ma = EffectiveMinimumArc().get_effective_ma(
-            min_arc, weapon.weapon_type, stance, shooter.strength, False, is_moving
+
+        effective_ma, final_arc = CombatSimulatorUtils.resolve_final_arc(
+            min_arc, weapon.weapon_type, stance, shooter.strength, is_moving, arc_of_fire
         )
-        
-        final_arc = max(arc_of_fire, effective_ma) if arc_of_fire is not None else effective_ma
         log.append(f"Min arc: {min_arc}, Effective MA: {effective_ma}, Final arc: {final_arc}")
         
         target_size_alm = target.value
@@ -521,12 +573,15 @@ class CombatSimulator:
         
         log.append(f"EAL after SAB: {eal}")
         
-        odds = Table4AdvancedOddsOfHitting.get_odds_of_hitting_4g(eal, ShotType.BURST)
+        threshold = Table4AdvancedOddsOfHitting.get_hit_roll_threshold_4g(eal, ShotType.BURST)
+        odds = Table4AdvancedOddsOfHitting.get_hit_probability_percent_4g(eal, ShotType.BURST)
         roll = random.randint(0, 99)
-        
-        log.append(f"[Elevation Check] Odds: {odds}%, Roll: {roll}")
-        
-        if roll > odds:
+        elev_hit = threshold is not None and roll <= threshold
+        thr_txt = f"{threshold:02d}" if threshold is not None else "—"
+
+        log.append(f"[Elevation Check] Threshold: {thr_txt} ({odds}%), Roll: {roll}")
+
+        if not elev_hit:
             rof = int(weapon.full_auto_rof or 1)
             log.append(f"  Burst MISSED elevation — {rof} grenade(s) off-target")
             return CombatSimulator._agl_off_target_results(
@@ -549,13 +604,13 @@ class CombatSimulator:
         )
 
         results: List[ExplosiveShotResult] = []
-        is_long = random.randint(0, 9) >= 5
+        single_thr = Table4AdvancedOddsOfHitting.get_hit_roll_threshold_4g(eal, ShotType.BURST)
 
         for i in range(on_target):
             hit_roll = random.randint(0, 99)
             log.append(f"--- On-target grenade {i + 1}/{on_target}, Roll: {hit_roll} ---")
 
-            if hit_roll <= odds:
+            if single_thr is not None and hit_roll <= single_thr:
                 log.append("  Direct hit!")
                 results.append(
                     ExplosiveShotResult(
@@ -563,17 +618,14 @@ class CombatSimulator:
                     )
                 )
             else:
-                eal_diff = 0
-                for test_eal in range(eal + 1, 29):
-                    test_odds = Table4AdvancedOddsOfHitting.get_odds_of_hitting_4g(
-                        test_eal, ShotType.SINGLE
-                    )
-                    if test_odds > hit_roll:
-                        eal_diff = test_eal - eal
-                        break
-
+                # §3.6: each miss gets its own scatter (1-hex d6 or >1-hex d10).
+                eal_diff = CombatSimulator._scatter_eal_diff(eal, hit_roll, ShotType.BURST)
                 scatter_hexes = Table5AutoPelletShrapnel.get_scatter_distance_5c(eal_diff)
-                log.append(f"  Scatter: {scatter_hexes} hexes, Long: {is_long}")
+                is_long, scatter_direction = CombatSimulator._roll_scatter_direction_or_long(scatter_hexes)
+                if scatter_hexes == 1 and scatter_direction is not None:
+                    log.append(f"  Scatter: 1 hex (hex {scatter_direction})")
+                else:
+                    log.append(f"  Scatter: {scatter_hexes} hexes, Long: {is_long}")
 
                 results.append(
                     ExplosiveShotResult(
@@ -583,6 +635,7 @@ class CombatSimulator:
                         roll=hit_roll,
                         scatter_hexes=scatter_hexes,
                         is_long=is_long,
+                        scatter_direction=scatter_direction,
                     )
                 )
 
@@ -605,15 +658,58 @@ class CombatSimulator:
         elevation_failed: bool = False,
         log: Optional[List[str]] = None,
     ) -> List[ExplosiveShotResult]:
-        """Off-target grenades within arc wedge (always land, never on aim hex)."""
+        """Off-target grenades: §3.6 shared burst center scatter (5C on BURST column) + transverse arc dispersion."""
+        if count <= 0:
+            return []
         results: List[ExplosiveShotResult] = []
-        for i in range(count):
-            scatter_hexes = random.randint(1, 2)
+        max_arc_scatter = max(1, int(math.ceil(max(0.0, float(final_arc)) * 0.5)))
+
+        shared_scatter_hexes = 1
+        shared_is_long = True
+        shared_scatter_direction: Optional[int] = None
+        if elevation_failed:
+            eal_diff = CombatSimulator._scatter_eal_diff(eal, roll, ShotType.BURST)
+            shared_scatter_hexes = Table5AutoPelletShrapnel.get_scatter_distance_5c(eal_diff)
+            shared_is_long, shared_scatter_direction = CombatSimulator._roll_scatter_direction_or_long(
+                shared_scatter_hexes
+            )
             if log is not None:
-                log.append(
-                    f"--- Off-target grenade {i + 1}/{count}, "
-                    f"scatter {scatter_hexes} hex(es) in arc ---"
-                )
+                if shared_scatter_hexes == 1 and shared_scatter_direction is not None:
+                    log.append(
+                        f"  [AGL Elevation Scatter] EAL diff: {eal_diff} -> 1 hex (hex {shared_scatter_direction})"
+                    )
+                else:
+                    log.append(
+                        f"  [AGL Elevation Scatter] EAL diff: {eal_diff} -> {shared_scatter_hexes} hex(es), Long: {shared_is_long}"
+                    )
+
+        for i in range(count):
+            if elevation_failed:
+                scatter_hexes = shared_scatter_hexes
+                is_long = shared_is_long
+                scatter_direction = shared_scatter_direction
+                if log is not None:
+                    if scatter_hexes == 1 and scatter_direction is not None:
+                        log.append(
+                            f"--- Off-target grenade {i + 1}/{count}, "
+                            f"elevation miss 1 hex (hex {scatter_direction}) ---"
+                        )
+                    else:
+                        log.append(
+                            f"--- Off-target grenade {i + 1}/{count}, "
+                            f"elevation miss {scatter_hexes} hex(es), Long: {is_long} ---"
+                        )
+            else:
+                # Elevation succeeded: disperse transversely within final_arc (§3.4 beaten zone).
+                raw_step = random.randint(1, max_arc_scatter) if max_arc_scatter > 1 else 1
+                scatter_hexes = max(1, min(max_arc_scatter, int(raw_step)))
+                is_long = True
+                scatter_direction = None
+                if log is not None:
+                    log.append(
+                        f"--- Off-target grenade {i + 1}/{count}, "
+                        f"arc offset {scatter_hexes} hex(es) within arc {final_arc} ---"
+                    )
             results.append(
                 ExplosiveShotResult(
                     hit=False,
@@ -621,7 +717,8 @@ class CombatSimulator:
                     odds=odds,
                     roll=roll,
                     scatter_hexes=scatter_hexes,
-                    is_long=False,
+                    is_long=is_long,
+                    scatter_direction=scatter_direction,
                     elevation_failed=elevation_failed,
                     off_target=True,
                     arc_of_fire=final_arc,

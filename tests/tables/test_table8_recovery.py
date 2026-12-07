@@ -75,9 +75,12 @@ def test_8a_floor_lookup():
 
 
 def test_8a_low_pd():
-    """Very low PD -> row 5."""
-    recovery = T8.get_critical_time_period_and_recovery_chance_8a(0.5, 10)
-    # 0.5*10/10 = 5 -> row 5
+    """DT < 5 → no CTP (below Table 8A); DT == 5 → row 5."""
+    # PD=0.5, health=10 → DT = 0.5*10/10 = 0.5 < 5
+    assert T8.get_critical_time_period_and_recovery_chance_8a(0.5, 10) is None
+    # PD=5, health=10 → DT = 5 → first table row
+    recovery = T8.get_critical_time_period_and_recovery_chance_8a(5, 10)
+    assert recovery is not None
     assert recovery.healing_time_in_days == 17.0
 
 
@@ -96,3 +99,45 @@ def test_8a_dt34_floors_to_30():
     # PD=34, health=10 -> lookup=34 -> floors to row 30
     recovery = T8.get_critical_time_period_and_recovery_chance_8a(34, 10)
     assert recovery.healing_time_in_days == 41.0
+
+
+def test_ic_strictly_over_one_tenth_kv():
+    """PD ≤ KV/10 → 0%; first band starts strictly over 1/10 KV."""
+    assert T8.get_incapacitation_chance(4, 40) == 0
+    assert T8.get_incapacitation_chance(5, 40) == 10
+
+
+def test_ic_200_plus_pd_always_98_percent():
+    """LEG10200 p. 51 Table: 200+ PD is always 98% even with high KV (e.g. KV=80 -> 3xKV=240)."""
+    assert T8.get_incapacitation_chance(200, 80) == 98
+    assert T8.get_incapacitation_chance(220, 90) == 98
+
+
+def test_8a_dt3000_tc_is_18_days_and_dt3500_rr_zero_vs_none():
+    """LEG10200 PDF 68: DT=3000 TC is 18d (not 18h); DT=3500 floors to 3000 and distinguishes RR=00 vs blank None."""
+    r3000 = T8.get_critical_time_period_and_recovery_chance_8a(3000, 10)
+    assert r3000 is not None
+    assert r3000.aid_data[MedicalAid.TRAUMA_CENTER] == (18 * 43200, 30)
+
+    r3500 = T8.get_critical_time_period_and_recovery_chance_8a(3500, 10)
+    assert r3500 is not None
+    assert r3500.aid_data[MedicalAid.NO_AID] == (81, None)
+    assert r3500.aid_data[MedicalAid.FIRST_AID] == (3600, None)
+    assert r3500.aid_data[MedicalAid.AID_STATION] == (21 * 1800, 0)
+    assert r3500.aid_data[MedicalAid.FIELD_HOSPITAL] == (5 * 43200, 5)
+    assert r3500.aid_data[MedicalAid.TRAUMA_CENTER] == (18 * 43200, 30)
+
+
+def test_8a_high_dt_rows_20k_to_100k():
+    """LEG10200 PDF 68: rows 20000..100000 exist; all columns have blank RR (None)."""
+    for dt, expected_tc_ctp in (
+        (20000, 3 * 1800),
+        (40000, 2 * 1800),
+        (60000, 68 * 30),
+        (80000, 52 * 30),
+        (100000, 40 * 30),
+    ):
+        rec = T8.get_critical_time_period_and_recovery_chance_8a(dt, 10)
+        assert rec is not None
+        assert rec.aid_data[MedicalAid.NO_AID] == (1, None)
+        assert rec.aid_data[MedicalAid.TRAUMA_CENTER] == (expected_tc_ctp, None)

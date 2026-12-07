@@ -323,6 +323,61 @@ def test_enrich_preview_sets_burst_targets() -> None:
     assert "e1" in enriched.target_token_ids or "e2" in enriched.target_token_ids
 
 
+def test_burst_cone_aim_centered_inside_60_deg_fof() -> None:
+    """§2.3 + §3.4: narrow Arc of Fire centered on off-axis target inside ±30° FoF keeps primary target,
+    while targets outside ±30° FoF are excluded even with a wide arc."""
+    tokens = TokenState()
+    map_state = MapState()
+    layer = map_state.ensure_default_layer()
+    # Flat-top facing=1 is SE (+30°). Place off-axis target at (5, -1) (~+19°, inside ±30° FoF)
+    # and an out-of-FoF enemy at (0, 5) (+90°, outside ±30° FoF).
+    shooter = TokenPlacement(
+        token_id="s", character_name="Shooter", q=0, r=0, facing=1, side_id="alpha", layer_id=layer.id
+    )
+    off_axis = TokenPlacement(
+        token_id="e_in", character_name="InFoF", q=5, r=-1, facing=4, side_id="bravo", layer_id=layer.id
+    )
+    out_fof = TokenPlacement(
+        token_id="e_out", character_name="OutFoF", q=0, r=5, facing=4, side_id="bravo", layer_id=layer.id
+    )
+    for t in (shooter, off_axis, out_fof):
+        tokens.placements[t.token_id] = t
+
+    preview = PendingShotPreview(
+        preview_id="p-cone",
+        shooter_token_id="s",
+        target_token_id="e_in",
+        proposed_by="host",
+        fire_mode="auto",
+        arc_of_fire=0.5,  # narrow ~3° half-angle at range 5
+        range_hexes=5,
+        aim_q=5,
+        aim_r=-1,
+    )
+    enriched = enrich_preview_targets(
+        preview, shooter, tokens, map_state, {}, _weapon(), _ammo()
+    )
+    assert "e_in" in enriched.target_token_ids
+    assert "e_out" not in enriched.target_token_ids
+
+    # Even with huge arc_of_fire=50, 60° FoF (±30°) still blocks out_fof!
+    preview_wide = PendingShotPreview(
+        preview_id="p-wide",
+        shooter_token_id="s",
+        target_token_id="e_in",
+        proposed_by="host",
+        fire_mode="auto",
+        arc_of_fire=50.0,
+        range_hexes=5,
+        aim_q=5,
+        aim_r=-1,
+    )
+    enriched_wide = enrich_preview_targets(
+        preview_wide, shooter, tokens, map_state, {}, _weapon(), _ammo()
+    )
+    assert "e_out" not in enriched_wide.target_token_ids
+
+
 def test_dispatch_grenade_scatter_center_not_aim() -> None:
     from phoenix_command.item_database.grenades import hg_78
     from phoenix_command.models.hit_result_advanced import ExplosiveShotResult
@@ -373,13 +428,14 @@ def test_dispatch_grenade_scatter_center_not_aim() -> None:
 
 
 def test_dispatch_agl_two_centers() -> None:
-    from phoenix_command.item_database.grenades import hg_78
+    from phoenix_command.item_database.weapons import m19
     from phoenix_command.models.hit_result_advanced import ExplosiveShotResult
 
     tokens, shooter = _tokens_line()
     chars = {n: _char(n) for n in ("Shooter", "Enemy1", "Enemy2")}
     map_state = MapState()
     map_state.ensure_default_layer()
+    ammo = m19.ammunition_types[0]
     preview = PendingShotPreview(
         preview_id="p",
         shooter_token_id="s",
@@ -388,7 +444,7 @@ def test_dispatch_agl_two_centers() -> None:
         fire_mode="auto",
         aim_q=3,
         aim_r=0,
-        weapon_name=hg_78.name,
+        weapon_name=m19.name,
     )
     centers: list[tuple[int, int]] = []
 
@@ -411,8 +467,8 @@ def test_dispatch_agl_two_centers() -> None:
             outcome = dispatch_map_fire(
                 preview,
                 chars["Shooter"],
-                hg_78,
-                hg_78,
+                m19,
+                ammo,
                 tokens,
                 chars,
                 map_state,

@@ -108,6 +108,9 @@ class HostSessionDialog(QDialog):
 
         layout.addWidget(tabs)
 
+    def mark_creating_invite(self) -> None:
+        self.status_label.setText("creating invite…")
+
     def set_invite_code(self, code: str, slot_id: str | None = None) -> None:
         """Register or update an invite for a peer slot."""
         if slot_id is None:
@@ -141,6 +144,26 @@ class HostSessionDialog(QDialog):
         self._refresh_slot_list()
         if slot_id == self._active_slot_id:
             self.status_label.setText(f"{slot_id}: {status}")
+
+    def remove_slot(self, slot_id: str) -> None:
+        """Drop a dead slot row from the host dialog (BUG-19-05)."""
+        if slot_id not in self._slots:
+            return
+        del self._slots[slot_id]
+        if self._active_slot_id == slot_id:
+            self._active_slot_id = next(iter(self._slots), None)
+            if self._active_slot_id is not None:
+                info = self._slots[self._active_slot_id]
+                self.invite_code = info.get("invite", "")
+                self.invite_edit.setPlainText(self.invite_code)
+                self.status_label.setText(
+                    f"{self._active_slot_id}: {info.get('status', '')}"
+                )
+            else:
+                self.invite_code = ""
+                self.invite_edit.clear()
+                self.status_label.setText("No guest slots.")
+        self._refresh_slot_list()
 
     def _refresh_slot_list(self) -> None:
         current = self._active_slot_id
@@ -180,7 +203,7 @@ class HostSessionDialog(QDialog):
             QMessageBox.warning(self, "No Slot", "Select or create an invite slot first.")
             return
         self.answer_submitted.emit(self._active_slot_id, self.answer_code)
-        self.set_status("Connecting guest...")
+        self.set_status("Answer submitted — waiting for guest connection...")
 
     def set_status(self, text: str) -> None:
         self.status_label.setText(text)
@@ -285,12 +308,29 @@ class SaveLoadSessionDialog(QDialog):
         layout.addWidget(browse)
         row = QHBoxLayout()
         ok = QPushButton("OK")
-        ok.clicked.connect(self.accept)
+        ok.setAutoDefault(False)
+        ok.clicked.connect(self._try_accept)
         cancel = QPushButton("Cancel")
+        cancel.setAutoDefault(False)
         cancel.clicked.connect(self.reject)
         row.addWidget(ok)
         row.addWidget(cancel)
         layout.addLayout(row)
+
+    def _try_accept(self) -> None:
+        from phoenix_command.session.persistence import session_path_error
+
+        try:
+            error = session_path_error(self.file_path)
+        except Exception as exc:  # defensive: this slot must never abort the app
+            QMessageBox.warning(
+                self, self.windowTitle(), f"Could not use this path: {exc}"
+            )
+            return
+        if error:
+            QMessageBox.warning(self, self.windowTitle(), error)
+            return
+        self.accept()
 
     def _browse(self) -> None:
         from PyQt6.QtWidgets import QFileDialog

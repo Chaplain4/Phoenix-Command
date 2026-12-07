@@ -105,18 +105,42 @@ def sync_preview_from_plan(
         preview.notes = list(preview.notes) + [aim_note]
 
 
+def _owed_ac(rt: TokenCombatRuntime) -> float:
+    return max(0.0, rt.recoil_ac_owed) + max(0.0, rt.balance_ac_owed)
+
+
+def _consume_owed_ac(rt: TokenCombatRuntime, amount: float) -> float:
+    """Pay recoil then balance debt; returns AC actually spent on debt."""
+    left = amount
+    take = min(max(0.0, rt.recoil_ac_owed), left)
+    rt.recoil_ac_owed -= take
+    left -= take
+    take = min(max(0.0, rt.balance_ac_owed), left)
+    rt.balance_ac_owed -= take
+    left -= take
+    return amount - left
+
+
 def validate_fire_ac(
     plan: FireAcPlan,
     rt: TokenCombatRuntime,
     fire_kind: str,
 ) -> tuple[bool, str]:
-    owed = max(0.0, rt.recoil_ac_owed) + max(0.0, rt.balance_ac_owed)
-    if owed > rt.ac_remaining:
-        return False, f"Need {owed:.0f} AC to recover (recoil/balance) first"
+    if rt.knockdown_phase == "falling":
+        return False, "Knocked off feet this impulse"
+    if rt.knockdown_phase == "grounded" and not rt.hands_free:
+        return False, "Must spend 3 AC to use hands first"
+    owed = _owed_ac(rt)
+    total_needed = owed + plan.fire_cost
+    if total_needed > rt.ac_remaining:
+        if owed > 0:
+            return False, (
+                f"Need {owed:.0f} AC recover + {plan.fire_cost:.0f} AC fire, "
+                f"have {rt.ac_remaining:.1f}"
+            )
+        return False, f"Need {plan.fire_cost:.0f} AC, have {rt.ac_remaining:.1f}"
     if fire_kind in SINGLE_FIRE_KINDS and not rt.weapon_cycled:
         return False, "Cycle weapon first"
-    if rt.ac_remaining < plan.fire_cost:
-        return False, f"Need {plan.fire_cost:.0f} AC, have {rt.ac_remaining:.1f}"
     if plan.is_burst and rt.impulse_burst_used:
         return False, "Already fired a burst this impulse"
     if plan.is_grenade and plan.grenade_arm_time > 0 and not rt.grenade_armed:
@@ -135,6 +159,11 @@ def validate_fire_ac(
 
 
 def apply_fire_ac(plan: FireAcPlan, rt: TokenCombatRuntime) -> None:
+    owed = _owed_ac(rt)
+    if owed > 0:
+        paid = _consume_owed_ac(rt, owed)
+        rt.ac_remaining -= paid
+        record_ac_spend(rt, paid)
     if plan.fire_cost > 0:
         rt.ac_remaining -= plan.fire_cost
         record_ac_spend(rt, plan.fire_cost)

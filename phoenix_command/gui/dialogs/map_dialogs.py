@@ -795,9 +795,10 @@ class TokenDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        layout.addRow(buttons)
         scroll.setWidget(content)
         outer.addWidget(scroll)
+        # Outside the scroll area so OK/Cancel stay visible on small screens (BUG-26).
+        outer.addWidget(buttons)
 
     def _refresh_image_preview(self) -> None:
         if not self._image_b64:

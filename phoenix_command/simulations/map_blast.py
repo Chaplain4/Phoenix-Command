@@ -79,11 +79,19 @@ def scatter_blast_hex(
     scatter_hexes: int,
     is_long: bool,
     rng: random.Random | None = None,
+    scatter_direction: int | None = None,
 ) -> tuple[int, int]:
-    """Offset the intended hex by Table 5C scatter distance."""
+    """Offset the intended hex by Table 5C scatter distance (§3.6).
+
+    - ``scatter_hexes == 1`` with ``scatter_direction`` (1..6): 1-hex random neighbor.
+    - ``scatter_hexes > 1`` (or legacy ``scatter_direction is None``): along line of fire.
+    """
     if scatter_hexes <= 0:
         return aim_q, aim_r
     rng = rng or random
+    if scatter_hexes == 1 and scatter_direction is not None:
+        di, dj = AXIAL_NEIGHBORS[(int(scatter_direction) - 1) % 6]
+        return aim_q + di, aim_r + dj
     dq = aim_q - shooter_q
     dr = aim_r - shooter_r
     if dq == 0 and dr == 0:
@@ -109,6 +117,12 @@ def _angle_diff(a: float, b: float) -> float:
     return min(d, 2 * math.pi - d)
 
 
+def _hex_steps(q0: int, r0: int, q1: int, r1: int) -> int:
+    dq = q1 - q0
+    dr = r1 - r0
+    return max(abs(dq), abs(dr), abs(dq + dr))
+
+
 def scatter_off_target_in_arc(
     aim_q: int,
     aim_r: int,
@@ -117,22 +131,134 @@ def scatter_off_target_in_arc(
     arc_hexes: float,
     scatter_hexes: int = 1,
     rng: random.Random | None = None,
+    *,
+    allow_zero_offset: bool = False,
+    shooter_facing: int | None = None,
+    map_state: MapState | None = None,
 ) -> tuple[int, int]:
-    """Place an off-target grenade within the burst arc wedge, at least 1 hex from aim."""
+    """Place an off-target grenade transversely across the §3.4 Arc of Fire at ``aim``.
+
+    Both arc edges are clipped to ``shooter_facing ± 30°`` (§2.3 60° Field of Fire;
+    falls back to ``shooter->aim ± 30°`` only when ``shooter_facing`` is omitted).
+    """
+    from phoenix_command.gui.utils.hex_geometry import axial_to_pixel
+    from phoenix_command.session.domains.map_state import HexGridConfig
+    from phoenix_command.simulations.hex_frame import facing_to_radians
+
     rng = rng or random
-    steps = max(1, scatter_hexes)
-    center_bearing = _bearing_from_hex(shooter_q, shooter_r, aim_q, aim_r)
-    half_rad = math.radians(max(15.0, min(90.0, float(arc_hexes) * 8.0)))
+    dist_hex = _hex_steps(shooter_q, shooter_r, aim_q, aim_r)
+    if dist_hex == 0:
+        if allow_zero_offset and arc_hexes < 1.0:
+            return aim_q, aim_r
+        di, dj = AXIAL_NEIGHBORS[rng.randrange(6)]
+        return aim_q + di * max(1, scatter_hexes), aim_r + dj * max(1, scatter_hexes)
+
+    grid = map_state.grid if map_state is not None else HexGridConfig()
+    max_fof_span = 2.0 * float(dist_hex) * math.tan(math.radians(30.0))
+    half_arc = min(max(0.0, float(arc_hexes)) * 0.5, max_fof_span)
+    if allow_zero_offset:
+        max_lat = int(math.floor(half_arc))
+        if max_lat <= 0:
+            return aim_q, aim_r
+    else:
+        max_lat = min(
+            max(1, int(round(half_arc))),
+            max(1, int(scatter_hexes)),
+        )
+
+    sx, sy = axial_to_pixel(shooter_q, shooter_r, grid)
+    ax, ay = axial_to_pixel(aim_q, aim_r, grid)
+    ux = ax - sx
+    uy = ay - sy
+    ulen = math.hypot(ux, uy) or 1.0
+    ux /= ulen
+    uy /= ulen
+    # Unit vector perpendicular to line of fire.
+    px_u, py_u = -uy, ux
+    nx, ny = axial_to_pixel(aim_q + 1, aim_r, grid)
+    hex_step_px = math.hypot(nx - ax, ny - ay) or 1.0
+    center_bearing = math.atan2(ay - sy, ax - sx)
+    fof_center = (
+        facing_to_radians(shooter_facing)
+        if shooter_facing is not None
+        else center_bearing
+    )
+    fof_half_rad = math.radians(30.0) + 1e-6
+
     candidates: list[tuple[int, int]] = []
-    for di, dj in AXIAL_NEIGHBORS:
-        nq, nr = aim_q + di, aim_r + dj
-        step_bearing = _bearing_from_hex(aim_q, aim_r, nq, nr)
-        if _angle_diff(step_bearing, center_bearing) <= half_rad:
-            candidates.append((di, dj))
+    for dq in range(-max_lat - 1, max_lat + 2):
+        for dr in range(-max_lat - 1, max_lat + 2):
+            if _hex_steps(0, 0, dq, dr) > max_lat:
+                continue
+            if dq == 0 and dr == 0:
+                if allow_zero_offset:
+                    candidates.append((aim_q, aim_r))
+                continue
+            hq, hr = aim_q + dq, aim_r + dr
+            if (hq, hr) == (shooter_q, shooter_r):
+                continue
+            if abs(_hex_steps(shooter_q, shooter_r, hq, hr) - dist_hex) > 1:
+                continue
+            hx, hy = axial_to_pixel(hq, hr, grid)
+            along = ((hx - ax) * ux + (hy - ay) * uy) / hex_step_px
+            perp = ((hx - ax) * px_u + (hy - ay) * py_u) / hex_step_px
+            # Reject pure overshoot/undershoot on the shooter->aim axis.
+            if abs(perp) < 0.25 or abs(along) > 1.05:
+                continue
+            if abs(perp) > max(1.0, half_arc) + 0.35:
+                continue
+            cand_brg = math.atan2(hy - sy, hx - sx)
+            if dist_hex > 1 and _angle_diff(cand_brg, fof_center) > fof_half_rad:
+                continue
+            candidates.append((hq, hr))
+
     if not candidates:
-        candidates = list(AXIAL_NEIGHBORS)
-    di, dj = rng.choice(candidates)
-    return aim_q + di * steps, aim_r + dj * steps
+        if allow_zero_offset:
+            return aim_q, aim_r
+        # Fallback when target is right on a ±30° FoF edge or dist_hex == 1:
+        # prefer adjacent hexes that stay inside FoF, else most perpendicular.
+        ranked = sorted(
+            AXIAL_NEIGHBORS,
+            key=lambda d: (
+                0
+                if _angle_diff(
+                    math.atan2(
+                        axial_to_pixel(aim_q + d[0], aim_r + d[1], grid)[1] - sy,
+                        axial_to_pixel(aim_q + d[0], aim_r + d[1], grid)[0] - sx,
+                    ),
+                    fof_center,
+                )
+                <= fof_half_rad
+                else 1,
+                abs(
+                    _angle_diff(
+                        _bearing_from_hex(aim_q, aim_r, aim_q + d[0], aim_r + d[1]),
+                        center_bearing,
+                    )
+                    - (math.pi * 0.5)
+                ),
+            ),
+        )
+        in_fof_adj = [
+            (aim_q + di, aim_r + dj)
+            for di, dj in ranked
+            if (aim_q + di, aim_r + dj) != (shooter_q, shooter_r)
+            and _angle_diff(
+                math.atan2(
+                    axial_to_pixel(aim_q + di, aim_r + dj, grid)[1] - sy,
+                    axial_to_pixel(aim_q + di, aim_r + dj, grid)[0] - sx,
+                ),
+                fof_center,
+            )
+            <= fof_half_rad
+        ]
+        candidates = in_fof_adj[:2] or [
+            (aim_q + di, aim_r + dj)
+            for di, dj in ranked[:2]
+            if (aim_q + di, aim_r + dj) != (shooter_q, shooter_r)
+        ] or [(aim_q + ranked[0][0], aim_r + ranked[0][1])]
+
+    return rng.choice(candidates)
 
 
 def blast_centers_from_results(
@@ -143,12 +269,39 @@ def blast_centers_from_results(
     explosive_results: Iterable[ExplosiveShotResult],
     rng: random.Random | None = None,
     map_state: MapState | None = None,
+    shooter_facing: int | None = None,
 ) -> list[tuple[int, int]]:
     """One blast center per grenade: aim hex on hit, scatter hex on miss."""
     centers: list[tuple[int, int]] = []
     for expl in explosive_results:
         if expl.hit:
             centers.append((aim_q, aim_r))
+        elif expl.elevation_failed and expl.off_target:
+            base_q, base_r = scatter_blast_hex(
+                aim_q,
+                aim_r,
+                shooter_q,
+                shooter_r,
+                max(1, expl.scatter_hexes),
+                expl.is_long,
+                rng=rng,
+                scatter_direction=expl.scatter_direction,
+            )
+            arc = expl.arc_of_fire if expl.arc_of_fire is not None else 0.0
+            centers.append(
+                scatter_off_target_in_arc(
+                    base_q,
+                    base_r,
+                    shooter_q,
+                    shooter_r,
+                    arc,
+                    1,
+                    rng=rng,
+                    allow_zero_offset=True,
+                    shooter_facing=shooter_facing,
+                    map_state=map_state,
+                )
+            )
         elif expl.off_target:
             arc = expl.arc_of_fire if expl.arc_of_fire is not None else 1.0
             centers.append(
@@ -160,6 +313,8 @@ def blast_centers_from_results(
                     arc,
                     max(1, expl.scatter_hexes),
                     rng=rng,
+                    shooter_facing=shooter_facing,
+                    map_state=map_state,
                 )
             )
         elif expl.scatter_hexes > 0:
@@ -172,6 +327,7 @@ def blast_centers_from_results(
                     expl.scatter_hexes,
                     expl.is_long,
                     rng=rng,
+                    scatter_direction=expl.scatter_direction,
                 )
             )
         else:

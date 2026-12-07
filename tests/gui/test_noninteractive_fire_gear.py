@@ -6,6 +6,7 @@ from phoenix_command.gui.dialogs.map_shot_preview_dialog import MapShotPreviewDi
 from phoenix_command.gui.main_window import MainWindow
 from phoenix_command.item_database.grenades import m67
 from phoenix_command.models.gear import Weapon
+from phoenix_command.session.bridge import GameStateBridge
 from phoenix_command.session.domains.impulse_combat_state import (
     PendingShotPreview,
     TokenCombatRuntime,
@@ -91,21 +92,23 @@ def test_reject_confirm_keep_open_leaves_dialog(qapp):
 
 def test_cancel_shot_idempotent_when_preview_gone(qapp, rifle_pair):
     """Late guest cancel after Confirm must not nack (S21)."""
-    win = MainWindow()
+    win = MainWindow.__new__(MainWindow)
     nacks: list[str] = []
     win._send_nack = lambda player_id, intent_id, reason: nacks.append(reason)  # type: ignore[method-assign]
+    win._game_bridge = GameStateBridge()
     win._game_bridge.state.impulse_combat.shot_preview = None
+    win._p2p_host = type("StubHost", (), {"player_id_for_slot": lambda self, sid: "guest-1"})()  # type: ignore[assignment]
     win._handle_player_intent(
+        "slot-1",
         {
             "player_id": "guest-1",
             "intent_id": "i-late-cancel",
             "token_id": "s",
             "action": "cancel_shot",
             "args": {},
-        }
+        },
     )
     assert nacks == []
-    win.close()
 
 
 def test_prompt_select_grenade_single_skips_dialog(qapp, rifle_pair):

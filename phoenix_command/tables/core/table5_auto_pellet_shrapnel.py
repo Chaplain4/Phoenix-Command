@@ -106,6 +106,7 @@ def _resolve_5a_cell(arc_of_fire: float, rate_of_fire: float, size_modifier: int
 
 
 class Table5AutoPelletShrapnel:
+    last_roll: int = 0
 
     @classmethod
     def ceil_key(cls, value: float, keys):
@@ -115,21 +116,36 @@ class Table5AutoPelletShrapnel:
         raise ValueError("Value too large")
 
     @classmethod
-    def get_fire_table_value5a(cls, arc_of_fire: float, rate_of_fire: float, size_modifier: int,
-                                log: Optional[List[str]] = None) -> int:
+    def _resolve_fire_table_5a(
+        cls, arc_of_fire: float, rate_of_fire: float, size_modifier: int
+    ) -> tuple[int, Optional[int]]:
+        """Shared Table 5A burst resolver -> (guaranteed_hits, roll_threshold_0_to_99)."""
+        if arc_of_fire > _ARC_KEYS[-1]:
+            return (0, None)
         cell = _resolve_5a_cell(arc_of_fire, rate_of_fire, size_modifier)
         if cell.startswith("*"):
-            hits = int(cell[1:])
+            return (int(cell[1:]), None)
+        return (0, int(cell))
+
+    @classmethod
+    def get_fire_table_value5a(cls, arc_of_fire: float, rate_of_fire: float, size_modifier: int,
+                                log: Optional[List[str]] = None) -> int:
+        if arc_of_fire > _ARC_KEYS[-1]:
+            raise ValueError("arc_of_fire too large")
+        guaranteed, threshold = cls._resolve_fire_table_5a(arc_of_fire, rate_of_fire, size_modifier)
+        if guaranteed > 0:
             if log is not None:
                 log.append(f"  [Table 5A] Arc: {arc_of_fire}, ROF: {rate_of_fire}, Size mod: {size_modifier}")
-                log.append(f"    Cell: {cell} -> {hits} guaranteed hits")
-            return hits
-        threshold = int(cell)
+                log.append(f"    Cell: *{guaranteed} -> {guaranteed} guaranteed hits")
+            return guaranteed
+        assert threshold is not None
         roll = random.randint(0, 99)
-        hits = 1 if roll < threshold else 0
+        cls.last_roll = roll
+        hits = 1 if roll <= threshold else 0
         if log is not None:
+            prob_pct = min(100, threshold + 1)
             log.append(f"  [Table 5A] Arc: {arc_of_fire}, ROF: {rate_of_fire}, Size mod: {size_modifier}")
-            log.append(f"    Cell: {cell} ({threshold}% chance), Roll: {roll} -> {hits} hits")
+            log.append(f"    Cell: {threshold:02d} ({prob_pct}% chance), Roll: {roll} -> {hits} hits")
         return hits
 
     @classmethod
@@ -139,84 +155,25 @@ class Table5AutoPelletShrapnel:
         Returns:
             Tuple of (guaranteed_hits, probability_percent).
         """
-        if arc_of_fire > _ARC_KEYS[-1]:
+        guaranteed, threshold = cls._resolve_fire_table_5a(arc_of_fire, rate_of_fire, size_modifier)
+        if guaranteed > 0:
+            return (guaranteed, 0)
+        if threshold is None:
             return (0, 0)
-        cell = _resolve_5a_cell(arc_of_fire, rate_of_fire, size_modifier)
-        if cell.startswith("*"):
-            return (int(cell[1:]), 0)
-        return (0, int(cell))
+        return (0, min(100, threshold + 1))
 
     @classmethod
-    def get_shrapnel_pellet_hits_5a(cls, base_shrapnel_pellet_hit_chance: float, is_guaranteed: bool,
-                                 size_modifier: int) -> int:
-        """
-        Calculates the number of shrapnel/pellet hits based on base chance, guaranteed flag, and size modifier.
-
-        Args:
-            base_shrapnel_pellet_hit_chance: Base hit chance or guaranteed hits value (0-100).
-            is_guaranteed: If True, search in guaranteed (*) values; else, in probability values.
-            size_modifier: Adjustment for target size (positive: larger target, move left/higher; negative: smaller, move right/lower).
-
-        Returns:
-            Number of hits (0-58), either guaranteed or probabilistic (0/1).
-        """
-        full_values = [58, 44, 33, 25, 19, 14, 11, 8, 6, 5, 4, 3, 2, 2, 1, 87, 65, 49, 37, 28, 21, 15, 11, 8, 6, 4, 3,
-                       2, 1, 1, 0]
-        num_guaranteed = 15
-
-        base = max(0.0, min(100.0, base_shrapnel_pellet_hit_chance))  # Clamp to 0-100
-
-        if is_guaranteed:
-            candidates = range(num_guaranteed)
-            max_val = 58
-        else:
-            candidates = range(num_guaranteed, len(full_values))
-            max_val = 87
-
-        if base > max_val:
-            base_index = 0 if is_guaranteed else num_guaranteed
-        elif base <= full_values[-1]:
-            base_index = len(full_values) - 1
-        else:
-            base_index = None
-            for i in reversed(list(candidates)):
-                if full_values[i] >= base:
-                    base_index = i
-                    break
-            if base_index is None:
-                base_index = list(candidates)[0]
-
-        adjusted_index = base_index - size_modifier
-        adjusted_index = max(0, min(len(full_values) - 1, adjusted_index))
-
-        final_value = full_values[adjusted_index]
-        final_is_guaranteed = adjusted_index < num_guaranteed
-
-        if final_is_guaranteed:
-            return min(58, final_value)
-        else:
-            rand = random.randint(0, 99)
-            return 1 if rand < final_value else 0
-
-    @classmethod
-    def get_pellet_hit_probability_5a(cls, base_shrapnel_pellet_hit_chance: float, is_guaranteed: bool,
-                                      size_modifier: int) -> tuple[int, int]:
-        """
-        Calculates the pellet hit probability without rolling.
-
-        Args:
-            base_shrapnel_pellet_hit_chance: Base hit chance or guaranteed hits value (0-100).
-            is_guaranteed: If True, search in guaranteed (*) values; else, in probability values.
-            size_modifier: Adjustment for target size.
-
-        Returns:
-            Tuple of (guaranteed_hits, probability_percent) where:
-            - guaranteed_hits: Number of guaranteed hits (0 if not guaranteed)
-            - probability_percent: Probability of 1 additional hit (0-100)
-        """
-        # Values: guaranteed (0-14), then probabilistic (15-30)
-        full_values = [58, 44, 33, 25, 19, 14, 11, 8, 6, 5, 4, 3, 2, 2, 1, 87, 65, 49, 37, 28, 21, 15, 11, 8, 6, 4, 3,
-                       2, 1, 1, 0]
+    def _resolve_pellet_shrapnel_5a(
+        cls,
+        base_shrapnel_pellet_hit_chance: float,
+        is_guaranteed: bool,
+        size_modifier: int,
+    ) -> tuple[int, Optional[int]]:
+        """Shared Table 5A pellet/shrapnel resolver -> (guaranteed_hits, roll_threshold_0_to_99)."""
+        full_values = [
+            58, 44, 33, 25, 19, 14, 11, 8, 6, 5, 4, 3, 2, 2, 1,
+            87, 65, 49, 37, 28, 21, 15, 11, 8, 6, 4, 3, 2, 1, 1, 0,
+        ]
         num_guaranteed = 15
 
         base = max(0.0, min(100.0, base_shrapnel_pellet_hit_chance))
@@ -241,17 +198,51 @@ class Table5AutoPelletShrapnel:
             if base_index is None:
                 base_index = list(candidates)[0]
 
-        # Apply size modifier: subtract to move left (higher values), add to move right (lower values)
         adjusted_index = base_index - size_modifier
         adjusted_index = max(0, min(len(full_values) - 1, adjusted_index))
 
         final_value = full_values[adjusted_index]
-        final_is_guaranteed = adjusted_index < num_guaranteed
+        if adjusted_index < num_guaranteed:
+            return (min(58, final_value), None)
+        return (0, final_value)
 
-        if final_is_guaranteed:
-            return (min(58, final_value), 0)
-        else:
-            return (0, min(100, final_value))
+    @classmethod
+    def get_shrapnel_pellet_hits_5a(cls, base_shrapnel_pellet_hit_chance: float, is_guaranteed: bool,
+                                 size_modifier: int) -> int:
+        """
+        Calculates the number of shrapnel/pellet hits based on base chance, guaranteed flag, and size modifier.
+
+        Returns:
+            Number of hits (0-58), either guaranteed or probabilistic (0/1 on roll <= threshold).
+        """
+        guaranteed, threshold = cls._resolve_pellet_shrapnel_5a(
+            base_shrapnel_pellet_hit_chance, is_guaranteed, size_modifier
+        )
+        if guaranteed > 0:
+            cls.last_roll = 100
+            return guaranteed
+        assert threshold is not None
+        rand = random.randint(0, 99)
+        cls.last_roll = rand
+        return 1 if rand <= threshold else 0
+
+    @classmethod
+    def get_pellet_hit_probability_5a(cls, base_shrapnel_pellet_hit_chance: float, is_guaranteed: bool,
+                                      size_modifier: int) -> tuple[int, int]:
+        """
+        Calculates the pellet/shrapnel hit probability without rolling.
+
+        Returns:
+            Tuple of (guaranteed_hits, probability_percent) where probability_percent == min(100, thr + 1).
+        """
+        guaranteed, threshold = cls._resolve_pellet_shrapnel_5a(
+            base_shrapnel_pellet_hit_chance, is_guaranteed, size_modifier
+        )
+        if guaranteed > 0:
+            return (guaranteed, 0)
+        if threshold is None:
+            return (0, 0)
+        return (0, min(100, threshold + 1))
 
     @classmethod
     def get_scatter_distance_5c(cls, sa_difference: int) -> int:

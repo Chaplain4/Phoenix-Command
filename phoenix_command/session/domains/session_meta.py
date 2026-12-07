@@ -14,9 +14,14 @@ class SessionMeta:
     host_name: str = ""
     connected_guests: list[str] = field(default_factory=list)
     players: list[PlayerInfo] = field(default_factory=list)
+    # Host-runtime registry (client_id -> player_id). Persisted only when the
+    # host explicitly carries it on load; never serialized through to_dict().
+    guest_identities: dict[str, str] = field(default_factory=dict)
     actions: ActionCatalogState = field(default_factory=ActionCatalogState)
 
     def to_dict(self) -> dict:
+        # guest_identities lives host-side in memory only: the registry keys are
+        # guest bearer ids and must never be written to saves or sent in state.
         return {
             "session_name": self.session_name,
             "host_name": self.host_name,
@@ -42,6 +47,8 @@ class SessionMeta:
             host_name=data.get("host_name", ""),
             connected_guests=list(data.get("connected_guests", [])),
             players=players,
+            # Never resurrect client_id secrets from old session files (BUG-12).
+            guest_identities={},
             actions=ActionCatalogState.from_dict(data.get("actions")),
         )
 

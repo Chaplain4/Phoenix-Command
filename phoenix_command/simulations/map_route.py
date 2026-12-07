@@ -270,8 +270,13 @@ def pathfind_to(
     orientation: str = "flat",
     meters_per_hex: float = 1.0,
     grid: HexGridConfig | None = None,
+    edge_ok: Callable[[int, int, int, int], bool] | None = None,
 ) -> tuple[list[dict], str | None]:
-    """A* pathfind; returns route steps (with facing) or error."""
+    """A* pathfind; returns route steps (with facing) or error.
+
+    ``edge_ok(from_q, from_r, to_q, to_r)`` may forbid individual hex edges (e.g.
+    Dazed/Disoriented may not close on enemies); the search then finds a detour.
+    """
     if (start_q, start_r) == (dest_q, dest_r):
         return [], None
     if not _passable(
@@ -334,6 +339,8 @@ def pathfind_to(
                 orientation=orientation,
                 grid=grid,
             ):
+                continue
+            if edge_ok is not None and not edge_ok(q, r, nq, nr):
                 continue
             segs: list[dict] = []
             paid = facing_steps_for_move(facing, dir_idx, orientation)

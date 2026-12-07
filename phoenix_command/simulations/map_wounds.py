@@ -39,21 +39,9 @@ _INCAP_SEVERITY: dict[str, int] = {
     "Knocked Out": 4,
 }
 
-_OFFENSIVE_ACTIONS = frozenset(
-    {
-        "aim",
-        "brace_weapon",
-        "assume_firing_stance_cover",
-        "assume_hip_firing_stance_cover",
-        "look_over_cover",
-        "pick_up_grenade",
-        "arm_grenade",
-        "reload",
-        "cycle",
-        "select_weapon",
-    }
-)
-
+# §5.13: Dazed / Disoriented are "incapable of offensive action". Single white list
+# for both effects (default-deny: anything not listed — aim, reload, weapon draw /
+# handling, grenades, bayonet, equipment, cover firing stances, ... — is blocked).
 _NON_OFFENSIVE_OK = frozenset(
     {
         "duck",
@@ -64,10 +52,27 @@ _NON_OFFENSIVE_OK = frozenset(
         "recover",
         "recover_hands",
         "move",
+        # Dazed may flee to cover along a route (§5.13); closing on enemies is
+        # still rejected per hex by ``ImpulseCombatEngine._apply_move``.
+        "plan_route_chain",
+        "plan_route_pathfind",
+        "continue_route",
+        "edit_route",
+        "clear_route",
+        "movement_while_braced",
+        "custom_action",  # generic AC spend, offered in the incapacitated menu
+        "clear_declared_target",
+        "facing_change_60_120",  # turning to flee; firing-stance facing stays blocked
+        "open_door",
+        "kick_open_door",
         "set_medical_aid",
+        # Stance changes while fleeing / going to ground.
         "standing_to_prone",
         "kneeling_to_prone",
-        "prone_to_kneeling",  # disoriented may change stance while fleeing
+        "standing_to_kneeling",
+        "kneeling_to_standing",
+        "prone_to_kneeling",
+        "prone_to_standing",
     }
 )
 
@@ -93,14 +98,51 @@ def merge_incapacitation(
     return current
 
 
-def classify_disable(location: AdvancedHitLocation) -> DisableKind:
-    """Map advanced hit location to disabling injury category."""
+# Shaded (disabling) organs from Advanced Damage Tables 1–64 (is_gray).
+_SPINE_ORGANS = frozenset({"Spine"})
+_ARM_ORGANS = frozenset(
+    {"Humerus", "Scapula", "Elbow Joint", "Radius", "Metacarpals"}
+)
+_LEG_ORGANS = frozenset({"Femur", "Knee Joint", "Tibia", "Metatarsals"})
+
+
+def _arm_side_from_location(location: AdvancedHitLocation) -> DisableKind:
+    name = location.name
+    if "LEFT" in name or "OFF_SIDE" in name:
+        return "arm_l"
+    if "RIGHT" in name or "SHOT_SIDE" in name:
+        return "arm_r"
+    return "arm_l"
+
+
+def classify_disable(
+    location: AdvancedHitLocation,
+    pierced_organs: list[str] | None = None,
+    *,
+    is_disabled: bool = True,
+) -> DisableKind:
+    """Map pierced shaded organs (§3.3) to disabling injury category.
+
+    Location is used only for arm side when a limb bone is disabled.
+    """
+    if not is_disabled:
+        return "none"
     if location in (
         AdvancedHitLocation.MISS,
         AdvancedHitLocation.BLAST_DAMAGE,
         AdvancedHitLocation.WEAPON_CRITICAL,
     ):
         return "none"
+    organs = list(pierced_organs or [])
+    if any(o in _SPINE_ORGANS for o in organs):
+        return "head_spine"
+    if any(o in _ARM_ORGANS for o in organs):
+        return _arm_side_from_location(location)
+    if any(o in _LEG_ORGANS for o in organs):
+        return "leg"
+    if organs:
+        return "none"
+    # Fallback when no organ list was supplied (e.g. synthetic/low-velocity call): use zone.
     name = location.name
     if (
         name.startswith(("HEAD", "SKULL", "FOREHEAD", "EYE", "MOUTH", "JAW", "NECK", "BASE_OF_SKULL"))
@@ -109,22 +151,22 @@ def classify_disable(location: AdvancedHitLocation) -> DisableKind:
     ):
         return "head_spine"
     if name.startswith(("SHOULDER", "ARM", "ELBOW", "FOREARM", "HAND")):
-        if "LEFT" in name:
-            return "arm_l"
-        if "RIGHT" in name:
-            return "arm_r"
-        if "OFF_SIDE" in name:
-            return "arm_l"
-        if "SHOT_SIDE" in name:
-            return "arm_r"
-        return "arm_l"
+        return _arm_side_from_location(location)
     if name.startswith(("LEG", "THIGH", "KNEE", "SHIN", "FOOT", "HIP", "ANKLE", "PELVIS")):
         return "leg"
     return "none"
 
 
-def apply_disable_flags(rt: TokenCombatRuntime, location: AdvancedHitLocation) -> None:
-    kind = classify_disable(location)
+def apply_disable_flags(
+    rt: TokenCombatRuntime,
+    location: AdvancedHitLocation,
+    pierced_organs: list[str] | None = None,
+    *,
+    is_disabled: bool = True,
+) -> None:
+    kind = classify_disable(
+        location, pierced_organs, is_disabled=is_disabled
+    )
     if kind == "head_spine":
         rt.disabled_head_spine = True
         rt.ac_remaining = 0.0
@@ -139,8 +181,10 @@ def apply_disable_flags(rt: TokenCombatRuntime, location: AdvancedHitLocation) -
 
 
 def wound_ca_penalty_from_healing_days(healing_days: float) -> float:
-    """§2.10: CA penalty = Healing Time / 20 (rounded)."""
-    return float(round(healing_days / 20.0))
+    """§2.10: CA penalty = Healing Time / 20 (half rounds up)."""
+    import math
+
+    return float(math.floor(healing_days / 20.0 + 0.5))
 
 
 def _medical_aid_from_name(name: str) -> MedicalAid:
@@ -213,8 +257,29 @@ def apply_recovery_to_runtime(
     else:
         # Active CTP + new damage: never extend past the prior deadline
         rt.ctp_deadline_abs_impulse = min(old, candidate)
-    # RR 0 / missing → auto-death at CTP end (book: no Recovery Roll given)
-    rt.recovery_rr = int(rr) if rr is not None and int(rr) > 0 else None
+    # RR 0 ('00' -> 1% survival on roll 0) vs None (blank -> auto-death at CTP end)
+    rt.recovery_rr = int(rr) if rr is not None else None
+
+
+_PRONE_INCAP_EFFECTS = frozenset(
+    {
+        IncapacitationEffect.KNOCKED_OUT.value,
+        IncapacitationEffect.STUNNED.value,
+        IncapacitationEffect.DAZED.value,
+    }
+)
+
+
+def _drop_prone_on_incap(rt: TokenCombatRuntime) -> None:
+    """§5.13: KO, Stunned, and Dazed drop to the ground, losing stance/braced/aim/AC."""
+    from phoenix_command.simulations.map_fire_ac import clear_aim_state
+
+    rt.stance = "prone"
+    rt.braced = False
+    rt.firing_stance_held = False
+    rt.looking_over_cover = False
+    rt.ac_remaining = 0.0
+    clear_aim_state(rt)
 
 
 def apply_incap_to_runtime(
@@ -235,39 +300,51 @@ def apply_incap_to_runtime(
             rt.incap_remaining_phases = max(
                 int(rt.incap_remaining_phases or 0), max(0, int(time_phases))
             )
+            rt.incap_remaining_impulses = max(
+                int(rt.incap_remaining_impulses or 0),
+                max(0, int(time_phases)) * IMPULSES_PER_PHASE,
+            )
         if rt.incap_effect == IncapacitationEffect.DAZED.value:
-            rt.dazed_wait_impulses = max(rt.dazed_wait_impulses, 1)
+            # 2: survives wound impulse advance + full next impulse (§5.13).
+            rt.dazed_wait_impulses = max(rt.dazed_wait_impulses, 2)
+        if rt.incap_effect in _PRONE_INCAP_EFFECTS:
+            _drop_prone_on_incap(rt)
         return True
     rt.incap_effect = effect_name
     if time_phases is not None:
         rt.incap_remaining_phases = max(0, int(time_phases))
+        rt.incap_remaining_impulses = rt.incap_remaining_phases * IMPULSES_PER_PHASE
     if rt.incap_effect == IncapacitationEffect.DAZED.value:
-        rt.dazed_wait_impulses = max(rt.dazed_wait_impulses, 1)
-    if rt.incap_effect in (
-        IncapacitationEffect.KNOCKED_OUT.value,
-        IncapacitationEffect.STUNNED.value,
-    ):
-        rt.ac_remaining = 0.0
+        rt.dazed_wait_impulses = max(rt.dazed_wait_impulses, 2)
+    if rt.incap_effect in _PRONE_INCAP_EFFECTS:
+        _drop_prone_on_incap(rt)
     return True
 
 
 def apply_damage_result_disables(rt: TokenCombatRuntime, damage: DamageResult | None) -> None:
     if damage is None or not damage.is_disabled:
         return
-    apply_disable_flags(rt, damage.location)
+    apply_disable_flags(
+        rt,
+        damage.location,
+        list(damage.pierced_organs or []),
+        is_disabled=True,
+    )
 
 
 def apply_shot_result_to_runtime(
     rt: TokenCombatRuntime,
     result: ShotResult,
     abs_impulse: int,
+    event_mpc: float | None = None,
 ) -> None:
     if rt.is_dead:
         return
     from phoenix_command.simulations.shot_timing import mark_hit_this_impulse
 
+    stamp = 0.0 if event_mpc is None else float(event_mpc)
     # §5.7: marked for MPC / hit-before-fire handling this impulse
-    mark_hit_this_impulse(rt)
+    mark_hit_this_impulse(rt, mpc=stamp)
     if result.damage_result is not None:
         apply_damage_result_disables(rt, result.damage_result)
     if result.recovery is not None:
@@ -278,6 +355,32 @@ def apply_shot_result_to_runtime(
             result.incapacitation_effect,
             result.incapacitation_time_phases,
         )
+    has_disable = bool(result.damage_result is not None and result.damage_result.is_disabled)
+    has_ko_or_stun = rt.incap_effect in (
+        IncapacitationEffect.KNOCKED_OUT.value,
+        IncapacitationEffect.STUNNED.value,
+    )
+    if (has_disable or has_ko_or_stun) and (
+        rt.disable_or_ko_mpc_this_impulse is None
+        or stamp < rt.disable_or_ko_mpc_this_impulse
+    ):
+        rt.disable_or_ko_mpc_this_impulse = stamp
+    if rt.incap_effect in (
+        IncapacitationEffect.DAZED.value,
+        IncapacitationEffect.DISORIENTED.value,
+    ) and (
+        rt.dazed_or_disoriented_mpc_this_impulse is None
+        or stamp < rt.dazed_or_disoriented_mpc_this_impulse
+    ):
+        rt.dazed_or_disoriented_mpc_this_impulse = stamp
+    if (
+        rt.is_dead
+        or rt.disabled_head_spine
+        or (rt.disabled_arm_left and rt.disabled_arm_right)
+    ) and (
+        rt.lethal_mpc_this_impulse is None or stamp < rt.lethal_mpc_this_impulse
+    ):
+        rt.lethal_mpc_this_impulse = stamp
 
 
 def result_has_wound(results: list[ShotResult]) -> bool:
@@ -295,6 +398,7 @@ def apply_shot_wounds(
     runtime: dict[str, TokenCombatRuntime],
     characters: dict[str, Character],
     abs_impulse: int,
+    event_mpc: float | None = None,
 ) -> None:
     """Apply disable / incap / CTP from map fire ShotResults onto token runtimes."""
     by_name: dict[str, list[ShotResult]] = {}
@@ -316,9 +420,13 @@ def apply_shot_wounds(
                 rt = TokenCombatRuntime()
                 runtime[tid] = rt
             for result in results:
-                apply_shot_result_to_runtime(rt, result, abs_impulse)
+                apply_shot_result_to_runtime(
+                    rt, result, abs_impulse, event_mpc=event_mpc
+                )
             if char is not None and char.physical_damage_total > 0 and result_has_wound(results):
                 refresh_recovery_clock(rt, char, abs_impulse)
+                if rt.is_dead and rt.lethal_mpc_this_impulse is None:
+                    rt.lethal_mpc_this_impulse = 0.0 if event_mpc is None else float(event_mpc)
 
 
 def resolve_ctp_if_due(rt: TokenCombatRuntime, abs_impulse: int, rng=random) -> str | None:
@@ -343,36 +451,51 @@ def resolve_ctp_if_due(rt: TokenCombatRuntime, abs_impulse: int, rng=random) -> 
     return f"Recovery Roll {roll} <= {rt.recovery_rr} — survived"
 
 
-def tick_incap_phase(rt: TokenCombatRuntime) -> None:
-    """Call once per game phase (4 impulses)."""
-    if rt.is_dead or not rt.incap_effect:
-        return
-    if rt.incap_remaining_phases <= 0:
-        return
-    rt.incap_remaining_phases -= 1
-    if rt.incap_remaining_phases <= 0:
-        # Recovered from incapacitation → HT/20 CA penalty (§2.10)
-        rt.incap_effect = None
-        rt.dazed_wait_impulses = 0
-        if rt.healing_days > 0:
-            rt.wound_ca_penalty = wound_ca_penalty_from_healing_days(rt.healing_days)
+def _clear_incap(rt: TokenCombatRuntime) -> None:
+    """Recovered from incapacitation → HT/20 CA penalty (§2.10)."""
+    rt.incap_effect = None
+    rt.incap_remaining_impulses = 0
+    rt.incap_remaining_phases = 0
+    rt.dazed_wait_impulses = 0
+    if rt.healing_days > 0:
+        rt.wound_ca_penalty = wound_ca_penalty_from_healing_days(rt.healing_days)
 
 
 def tick_impulse_flags(rt: TokenCombatRuntime) -> None:
-    """Call every impulse advance."""
+    """Call every impulse advance.
+
+    Incapacitation Time (Table 8B, in phases) is counted in **elapsed impulses**
+    (``phases * 4`` from the wounding impulse inclusive), not at phase boundaries,
+    so a wound in the last impulse of a phase still lasts a full 4 impulses.
+    The Dazed wait is nested inside that time.
+    """
+    if rt.is_dead:
+        return
+    wait_burned = False
     if rt.dazed_wait_impulses > 0:
         rt.dazed_wait_impulses -= 1
+        wait_burned = rt.dazed_wait_impulses <= 0
+    if rt.incap_effect and rt.incap_remaining_impulses > 0:
+        rt.incap_remaining_impulses -= 1
+        rt.incap_remaining_phases = -(-rt.incap_remaining_impulses // IMPULSES_PER_PHASE)
+        if rt.incap_remaining_impulses <= 0:
+            _clear_incap(rt)
+            return
+    # Untimed Dazed (no Table 8B time): ends as soon as its wait burns.
+    if (
+        wait_burned
+        and rt.incap_effect == "Dazed"
+        and rt.incap_remaining_impulses <= 0
+    ):
+        _clear_incap(rt)
 
 
 def tick_wounds_on_impulse_advance(engine: "ImpulseCombatEngine") -> list[str]:
-    """Tick incap (on phase boundary), dazed wait, and CTP. Returns log lines."""
+    """Tick incap time (per elapsed impulse), dazed wait, and CTP. Returns log lines."""
     logs: list[str] = []
     abs_now = engine.absolute_impulse_index()
-    phase_rolled = engine.impulse_combat.impulse == 0  # just wrapped into new phase
     for tid, rt in engine.impulse_combat.token_runtime.items():
         tick_impulse_flags(rt)
-        if phase_rolled:
-            tick_incap_phase(rt)
         msg = resolve_ctp_if_due(rt, abs_now)
         if msg:
             placement = engine.tokens.placements.get(tid)
@@ -382,7 +505,10 @@ def tick_wounds_on_impulse_advance(engine: "ImpulseCombatEngine") -> list[str]:
 
 
 def effective_impulse_ac(base_ac: float, rt: TokenCombatRuntime) -> float:
-    """Apply death / incap / HT/20 / Dazed half-CA to Table 1E AC."""
+    """Apply death / incap / Dazed wait to a Table 1E impulse slot.
+
+    HT/20 is applied to CA before Table 1E in ``refill_impulse_ac``, not here.
+    """
     if rt.is_dead or rt.disabled_head_spine:
         return 0.0
     if rt.incap_effect in (
@@ -392,7 +518,7 @@ def effective_impulse_ac(base_ac: float, rt: TokenCombatRuntime) -> float:
         return 0.0
     if rt.incap_effect == IncapacitationEffect.DAZED.value and rt.dazed_wait_impulses > 0:
         return 0.0
-    ac = max(0.0, float(base_ac) - float(rt.wound_ca_penalty))
+    ac = max(0.0, float(base_ac))
     if rt.incap_effect == IncapacitationEffect.DAZED.value:
         ac *= 0.5
     return ac
@@ -470,21 +596,18 @@ def can_perform_action(
     if action in ("abandon_pending", "set_fire_mode"):
         return None
 
-    if rt.incap_effect == IncapacitationEffect.DAZED.value:
-        if rt.dazed_wait_impulses > 0:
+    if rt.incap_effect in (
+        IncapacitationEffect.DAZED.value,
+        IncapacitationEffect.DISORIENTED.value,
+    ):
+        if (
+            rt.incap_effect == IncapacitationEffect.DAZED.value
+            and rt.dazed_wait_impulses > 0
+        ):
             return ActionResult(False, "Dazed — recovering this impulse")
-        if action in _OFFENSIVE_ACTIONS:
-            return ActionResult(False, "Dazed — no offensive actions")
-        if action in ("move", "movement_while_braced"):
-            return None  # flee geometry enforced in _apply_move
-        if action not in _NON_OFFENSIVE_OK and action not in STANCE_OK_DAZED:
-            return ActionResult(False, "Dazed — limited actions only")
-        return None
-
-    if rt.incap_effect == IncapacitationEffect.DISORIENTED.value:
-        if action in _OFFENSIVE_ACTIONS:
-            return ActionResult(False, "Disoriented — no offensive actions")
-        return None
+        # Flee geometry (no closing on enemies) is enforced in ``_apply_move``.
+        if action not in _NON_OFFENSIVE_OK:
+            return ActionResult(False, f"{rt.incap_effect} — no offensive actions")
 
     if rt.disabled_leg and action in (
         "standing_to_kneeling",
@@ -497,18 +620,6 @@ def can_perform_action(
         if action not in ("standing_to_prone", "kneeling_to_prone"):
             return ActionResult(False, "Disabled leg — crawl only (prone)")
     return None
-
-
-STANCE_OK_DAZED = frozenset(
-    {
-        "standing_to_prone",
-        "kneeling_to_prone",
-        "standing_to_kneeling",
-        "kneeling_to_standing",
-        "prone_to_kneeling",
-        "prone_to_standing",
-    }
-)
 
 
 def min_dist_to_enemies(
@@ -563,11 +674,23 @@ def set_medical_aid(
     aid: MedicalAid | str,
     abs_impulse: int,
 ) -> None:
-    """Host upgrades medical aid; CTP clock still counted from wound onset."""
+    """Host upgrades medical aid; CTP clock still counted from wound onset.
+
+    After a successful Recovery Roll (§2.9), changing aid must not arm a new RR.
+    """
     if isinstance(aid, MedicalAid):
         rt.medical_aid = aid.value
     else:
         rt.medical_aid = str(aid)
+    if rt.ctp_resolved and rt.ctp_deadline_abs_impulse is None and not rt.is_dead:
+        # Survived prior CTP — update healing estimate only, no new clock.
+        if character.physical_damage_total > 0:
+            recovery = Table8HealingAndRecovery.get_critical_time_period_and_recovery_chance_8a(
+                character.physical_damage_total, character.health
+            )
+            if recovery is not None:
+                rt.healing_days = float(recovery.healing_time_in_days)
+        return
     if not rt.is_dead:
         rt.ctp_resolved = False
     refresh_recovery_clock(rt, character, abs_impulse, allow_ctp_extend=True)

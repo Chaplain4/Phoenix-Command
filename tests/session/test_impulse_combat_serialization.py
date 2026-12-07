@@ -30,9 +30,12 @@ def test_impulse_combat_round_trip() -> None:
         },
         selected_token_id="t1",
     )
-    restored = ImpulseCombatState.from_dict(ic.to_dict())
+    raw = ic.to_dict()
+    assert "selected_token_id" not in raw
+    restored = ImpulseCombatState.from_dict(raw)
     assert restored.map_mode == "combat"
     assert restored.phase == 2
+    assert restored.selected_token_id is None
     assert restored.token_runtime["t1"].ac_remaining == 1.5
     assert restored.token_runtime["t1"].braced is True
     rt = restored.token_runtime["t1"]
@@ -44,6 +47,18 @@ def test_impulse_combat_round_trip() -> None:
     assert rt.last_shot_r == 4
     assert rt.last_shot_layer_id == "ground"
     assert rt.firing_stance_held is True
+
+
+def test_selected_token_id_ignored_on_load() -> None:
+    """Legacy saves may still contain selected_token_id; never apply it from sync."""
+    restored = ImpulseCombatState.from_dict(
+        {
+            "map_mode": "combat",
+            "selected_token_id": "host-token-x1",
+            "token_runtime": {},
+        }
+    )
+    assert restored.selected_token_id is None
 
 
 def _kd_runtime() -> TokenCombatRuntime:

@@ -159,30 +159,48 @@ class ImpulseCombatEngine:
                         rt.held_weapon_name = weapon.name
 
     def refill_impulse_ac(self) -> None:
-        """Refill AC for all tokens at start of current impulse."""
+        """Refill AC for all tokens at start of current impulse.
+
+        §2.10: HT/20 subtracts from Combat Actions for the phase, then Table 1E
+        spreads the reduced CA across impulses (not from each impulse slot).
+        """
+        from phoenix_command.tables.core.table1_character_generation import (
+            Table1CharacterGeneration,
+        )
+
         impulse_idx = self.impulse_combat.impulse
         for token_id, placement in self.tokens.placements.items():
             char = self.characters.get(placement.character_name or "")
             if not char:
                 continue
-            impulses = char.impulses
-            if impulse_idx < len(impulses):
-                rt = self.get_runtime(token_id)
-                # Finalize aim impulse count from previous impulse before reset
-                if rt.aimed_this_impulse and rt.aim_target_token_id:
-                    rt.aim_impulses += 1
-                base = float(impulses[impulse_idx])
-                rt.ac_remaining = effective_impulse_ac(base, rt)
-                rt.aim_ac_this_impulse = 0.0
-                rt.aimed_this_impulse = False
-                rt.moved_this_impulse = False
-                rt.hexes_moved_this_impulse = 0.0
-                # Keep move_progress / pending_* across impulses (carry-over).
-                rt.impulse_burst_used = False
-                rt.ducking = False
-                shot_timing.clear_impulse_timing(rt)
-                if rt.knockdown_phase == "falling":
-                    rt.knockdown_phase = "grounded"
+            rt = self.get_runtime(token_id)
+            # Finalize aim impulse count from previous impulse before reset
+            if rt.aimed_this_impulse and rt.aim_target_token_id:
+                rt.aim_impulses += 1
+            base_ca = int(getattr(char, "combat_actions", 0) or 0)
+            if base_ca <= 0 and char.impulses:
+                base_ca = int(sum(char.impulses))
+            penalty = int(rt.wound_ca_penalty or 0)
+            effective_ca = max(0, base_ca - penalty)
+            if effective_ca <= 0:
+                impulses = [0, 0, 0, 0]
+            else:
+                impulses = Table1CharacterGeneration.get_impulses_1e(
+                    min(24, effective_ca)
+                )
+            base = float(impulses[impulse_idx]) if impulse_idx < len(impulses) else 0.0
+            rt.ac_remaining = effective_impulse_ac(base, rt)
+            rt.ac_allotted_this_impulse = max(0, int(round(rt.ac_remaining)))
+            rt.aim_ac_this_impulse = 0.0
+            rt.aimed_this_impulse = False
+            rt.moved_this_impulse = False
+            rt.hexes_moved_this_impulse = 0.0
+            # Keep move_progress / pending_* across impulses (carry-over).
+            rt.impulse_burst_used = False
+            rt.ducking = False
+            shot_timing.clear_impulse_timing(rt)
+            if rt.knockdown_phase == "falling":
+                rt.knockdown_phase = "grounded"
         # Leftover same-impulse fires should have been drained; drop stragglers.
         impulse_fire_queue.clear_impulse_fires(self.impulse_combat)
 
@@ -607,14 +625,25 @@ class ImpulseCombatEngine:
         on_complete: Callable[[TokenCombatRuntime], None],
         label: str,
         interrupt_aim: bool = True,
+        complete_label: str | None = None,
     ) -> ActionResult:
         rt = self.get_runtime(placement.token_id)
         total_cost = float(total_cost)
+
+        def _done_message(done_cost: float | None = None) -> str:
+            if complete_label is not None:
+                return complete_label
+            if done_cost is None:
+                return f"{label} complete"
+            if done_cost <= 0:
+                return f"{label} (0 AC)"
+            return f"{label} complete ({done_cost:.0f} AC)"
+
         if total_cost <= 0:
             if interrupt_aim:
                 self._interrupt_aim_if_needed(rt, action_id)
             on_complete(rt)
-            return ActionResult(True, f"{label} (0 AC)", 0.0)
+            return ActionResult(True, _done_message(0.0), 0.0)
 
         starting = rt.pending_action_id != action_id
         if starting:
@@ -629,7 +658,7 @@ class ImpulseCombatEngine:
             rt.pending_progress_ac = 0.0
             rt.pending_total_cost_ac = 0.0
             rt.pending_args = {}
-            return ActionResult(True, f"{label} complete", 0.0)
+            return ActionResult(True, _done_message(), 0.0)
 
         spend = min(rt.ac_remaining, remaining)
         if spend <= 0:
@@ -644,7 +673,7 @@ class ImpulseCombatEngine:
             rt.pending_progress_ac = 0.0
             rt.pending_total_cost_ac = 0.0
             rt.pending_args = {}
-            return ActionResult(True, f"{label} complete ({done_cost:.0f} AC)", spend)
+            return ActionResult(True, _done_message(done_cost), spend)
         return ActionResult(
             True,
             f"{label} {rt.pending_progress_ac:.0f}/{rt.pending_total_cost_ac:.0f} AC",
@@ -953,7 +982,10 @@ class ImpulseCombatEngine:
         rt = self.get_runtime(placement.token_id)
         leftover = rt.ac_remaining
         rt.ac_remaining = 0.0
-        return ActionResult(True, f"Skipped impulse (discarded {leftover:.1f} AC)", leftover)
+        name = placement.label or placement.character_name or placement.token_id
+        return ActionResult(
+            True, f"{name}: Skipped impulse (discarded {leftover:.1f} AC)", leftover
+        )
 
     def _apply_reload(self, placement: TokenPlacement) -> ActionResult:
         char = self.characters.get(placement.character_name or "")
@@ -1128,9 +1160,11 @@ class ImpulseCombatEngine:
             rt.pending_args = {}
             if braced:
                 rt.braced = True
-            msg = f"Moved to ({target_q},{target_r})"
+            name = placement.label or placement.character_name or placement.token_id
+            msg = f"{name}: Moved to ({target_q},{target_r})"
         else:
-            msg = f"Moving ({rt.move_progress * 100:.0f}% to {target_q},{target_r})"
+            name = placement.label or placement.character_name or placement.token_id
+            msg = f"{name}: Moving ({rt.move_progress * 100:.0f}% to {target_q},{target_r})"
 
         return ActionResult(True, msg, spend)
 
@@ -1296,6 +1330,8 @@ class ImpulseCombatEngine:
                 # Allow 1-step remainder from routes; still 1 AC.
                 pass
 
+        name = placement.label or placement.character_name or placement.token_id
+
         def _complete(runtime: TokenCombatRuntime) -> None:
             placement.facing = (placement.facing + delta) % 12
             if not keep_stance:
@@ -1307,7 +1343,7 @@ class ImpulseCombatEngine:
             cost,
             {"delta_steps": delta},
             on_complete=_complete,
-            label=BUILTIN_ACTIONS[action_id].name,
+            label=f"{name}: Facing Change ({abs(delta) * 30}°)",
             interrupt_aim=True,
         )
 
@@ -1338,6 +1374,36 @@ class ImpulseCombatEngine:
         return map_route.simulate_route_end(
             placement.q, placement.r, placement.facing % 12, steps
         )
+
+    def _incap_route_closing_msg(
+        self,
+        placement: TokenPlacement,
+        rt: TokenCombatRuntime,
+        start_q: int,
+        start_r: int,
+        new_steps: list[dict],
+    ) -> str | None:
+        """§5.13: Dazed / Disoriented may not close on enemies; reject at planning time."""
+        if rt.incap_effect not in ("Dazed", "Disoriented"):
+            return None
+        q, r = start_q, start_r
+        for step in new_steps:
+            if step.get("kind") != "hex":
+                continue
+            nq, nr = int(step["q"]), int(step["r"])
+            if move_closes_on_enemy(
+                q,
+                r,
+                nq,
+                nr,
+                placement.side_id,
+                placement.token_id,
+                self.tokens,
+                self.impulse_combat.token_runtime,
+            ):
+                return f"{rt.incap_effect} — route would close on an enemy"
+            q, r = nq, nr
+        return None
 
     def _apply_plan_route_chain(
         self,
@@ -1378,6 +1444,11 @@ class ImpulseCombatEngine:
         )
         if err:
             return ActionResult(False, err)
+        closing = self._incap_route_closing_msg(
+            placement, rt, q, r, new_route[len(rt.route_steps):]
+        )
+        if closing:
+            return ActionResult(False, closing)
         rt.route_steps = new_route
         rt.route_braced = braced
         est = map_route.estimate_route(
@@ -1408,6 +1479,21 @@ class ImpulseCombatEngine:
         )
         mph = self.map_state.grid.meters_per_hex if self.map_state else 1.0
         grid = self.map_state.grid if self.map_state else None
+        edge_ok = None
+        if rt.incap_effect in ("Dazed", "Disoriented"):
+
+            def edge_ok(fq: int, fr: int, tq: int, tr: int) -> bool:
+                return not move_closes_on_enemy(
+                    fq,
+                    fr,
+                    tq,
+                    tr,
+                    placement.side_id,
+                    placement.token_id,
+                    self.tokens,
+                    self.impulse_combat.token_runtime,
+                )
+
         steps, err = map_route.pathfind_to(
             start_q=q,
             start_r=r,
@@ -1421,9 +1507,22 @@ class ImpulseCombatEngine:
             orientation=orientation,
             meters_per_hex=mph,
             grid=grid,
+            edge_ok=edge_ok,
         )
         if err:
+            if (
+                err == "No path found"
+                and rt.incap_effect in ("Dazed", "Disoriented")
+                and edge_ok is not None
+            ):
+                return ActionResult(
+                    False,
+                    f"{rt.incap_effect} — no route that does not close on an enemy",
+                )
             return ActionResult(False, err)
+        closing = self._incap_route_closing_msg(placement, rt, q, r, steps)
+        if closing:
+            return ActionResult(False, closing)
         rt.route_steps = prefix + steps
         rt.route_braced = braced
         if not prefix:
@@ -1565,6 +1664,13 @@ class ImpulseCombatEngine:
 
         cost = float(BUILTIN_ACTIONS[action_id].cost)
 
+        name = placement.label or placement.character_name or placement.token_id
+        action_label = (
+            f"{name}: Kick Open Door"
+            if action_id == "kick_open_door"
+            else f"{name}: Open Door"
+        )
+
         def _complete(_rt: TokenCombatRuntime) -> None:
             opening.state = "open"
             from phoenix_command.simulations.map_movement import sync_open_door_opposite
@@ -1579,7 +1685,8 @@ class ImpulseCombatEngine:
             cost,
             {},
             on_complete=_complete,
-            label=BUILTIN_ACTIONS[action_id].name,
+            label=action_label,
+            complete_label=f"{name}: door opened",
             interrupt_aim=True,
         )
 
@@ -1658,11 +1765,6 @@ class ImpulseCombatEngine:
                         "Assume Hip Firing Stance (Cover)",
                         1,
                     ),
-                    (
-                        "facing_change_60_120",
-                        "60-120° Facing Change",
-                        1,
-                    ),
                 ]
             )
             if proper_firing_stance(rt):
@@ -1673,17 +1775,16 @@ class ImpulseCombatEngine:
                         2,
                     )
                 )
-            if self._find_adjacent_door(placement):
-                actions.append(("open_door", "Open Door", 3))
-                actions.append(("kick_open_door", "Kick Open Door", 2))
-            if rt.declared_target_token_id:
-                actions.append(("clear_declared_target", "Clear Target", 0))
         else:
             actions.append(("custom_action", "Custom Action", "var"))
-        if (rt.firing_stance_held or rt.looking_over_cover) and rt.incap_effect not in (
-            "Dazed",
-            "Disoriented",
-        ):
+        # Non-offensive: also available to Dazed / Disoriented (§5.13 white list).
+        actions.append(("facing_change_60_120", "60-120° Facing Change", 1))
+        if self._find_adjacent_door(placement):
+            actions.append(("open_door", "Open Door", 3))
+            actions.append(("kick_open_door", "Kick Open Door", 2))
+        if rt.declared_target_token_id:
+            actions.append(("clear_declared_target", "Clear Target", 0))
+        if rt.firing_stance_held or rt.looking_over_cover:
             actions.append(
                 ("duck_from_firing", "Duck from Firing Stance / Looking", 1)
             )

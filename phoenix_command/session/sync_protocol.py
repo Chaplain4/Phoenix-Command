@@ -18,6 +18,7 @@ class MessageType(str, Enum):
     DOMAIN_FULL = "domain_full"
     REQUEST_STATE = "request_state"
     PLAYER_HELLO = "player_hello"
+    HELLO_ACK = "hello_ack"
     PLAYER_INTENT = "player_intent"
     INTENT_NACK = "intent_nack"
     ACK = "ack"
@@ -84,11 +85,25 @@ def decode_message(data: bytes) -> SyncMessage:
     return SyncMessage.from_dict(json.loads(data.decode("utf-8")))
 
 
-def make_player_hello(player_id: str, display_name: str) -> SyncMessage:
-    return SyncMessage(
-        type=MessageType.PLAYER_HELLO,
-        payload={"player_id": player_id, "display_name": display_name},
-    )
+def make_player_hello(
+    player_id: str,
+    display_name: str,
+    client_id: str | None = None,
+    legacy_player_id: str | None = None,
+) -> SyncMessage:
+    payload: dict[str, Any] = {"player_id": player_id, "display_name": display_name}
+    if client_id:
+        payload["client_id"] = client_id
+    if legacy_player_id:
+        payload["legacy_player_id"] = legacy_player_id
+    return SyncMessage(type=MessageType.PLAYER_HELLO, payload=payload)
+
+
+def make_hello_ack(player_id: str, client_id: str | None = None) -> SyncMessage:
+    payload: dict[str, Any] = {"player_id": player_id}
+    if client_id:
+        payload["client_id"] = client_id
+    return SyncMessage(type=MessageType.HELLO_ACK, payload=payload)
 
 
 def make_player_intent(

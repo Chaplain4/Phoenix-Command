@@ -79,6 +79,7 @@ def explosive_result_to_dict(result: ExplosiveShotResult) -> dict:
         "roll": result.roll,
         "scatter_hexes": result.scatter_hexes,
         "is_long": result.is_long,
+        "scatter_direction": result.scatter_direction,
         "elevation_failed": result.elevation_failed,
         "off_target": result.off_target,
         "arc_of_fire": result.arc_of_fire,
@@ -87,6 +88,7 @@ def explosive_result_to_dict(result: ExplosiveShotResult) -> dict:
 
 def explosive_result_from_dict(data: dict) -> ExplosiveShotResult:
     arc = data.get("arc_of_fire")
+    sdir = data.get("scatter_direction")
     return ExplosiveShotResult(
         hit=bool(data.get("hit", False)),
         eal=int(data.get("eal", 0)),
@@ -94,6 +96,7 @@ def explosive_result_from_dict(data: dict) -> ExplosiveShotResult:
         roll=int(data.get("roll", 0)),
         scatter_hexes=int(data.get("scatter_hexes", 0)),
         is_long=bool(data.get("is_long", True)),
+        scatter_direction=int(sdir) if sdir is not None else None,
         elevation_failed=bool(data.get("elevation_failed", False)),
         off_target=bool(data.get("off_target", False)),
         arc_of_fire=float(arc) if arc is not None else None,
@@ -208,13 +211,57 @@ class MapFireOutcome:
     blast_cancelled: bool = False
 
 
-def _agl_table5a_note(weapon: Weapon, preview: PendingShotPreview) -> str | None:
-    """Expected on-target grenade count from Table 5A (after elevation hit)."""
+def _agl_table5a_note(
+    weapon: Weapon,
+    preview: PendingShotPreview,
+    shooter_rt: TokenCombatRuntime | None = None,
+    shooter_char: Character | None = None,
+) -> str | None:
+    """Expected on-target grenade count from Table 5A (after elevation hit).
+
+    Stance comes from ``preview.stance_mods`` (dialog edits), matching the roll path
+    via ``_shot_params_from_preview`` / ``resolve_final_arc``. Strength and movement
+    still come from the character / token runtime.
+    """
     if not weapon.ballistic_data or not weapon.full_auto_rof:
         return None
-    min_arc = weapon.ballistic_data.get_minimum_arc(preview.range_hexes)
-    arc = float(preview.arc_of_fire if preview.arc_of_fire is not None else (min_arc or 1.0))
+    from phoenix_command.models.enums import SituationStanceModifier4B
+    from phoenix_command.models.hit_result_advanced import ShotParameters
+    from phoenix_command.simulations.combat_simulator_utils import CombatSimulatorUtils
     from phoenix_command.tables.core.table5_auto_pellet_shrapnel import Table5AutoPelletShrapnel
+
+    min_arc = float(weapon.ballistic_data.get_minimum_arc(preview.range_hexes) or 1.0)
+    requested = preview.arc_of_fire
+    suffix = ""
+    if shooter_char is not None:
+        stance_mods = [
+            _enum_or(SituationStanceModifier4B, n, None) for n in preview.stance_mods
+        ]
+        stance_mods = [s for s in stance_mods if s is not None] or [
+            SituationStanceModifier4B.STANDING
+        ]
+        params = ShotParameters(
+            aim_time_ac=max(1, int(preview.aim_time_ac or 1)),
+            situation_stance_modifiers=stance_mods,
+            visibility_modifiers=[],
+            shooter_speed_hex_per_impulse=(
+                float(shooter_rt.hexes_moved_this_impulse) if shooter_rt else 0.0
+            ),
+        )
+        stance = CombatSimulatorUtils.stance_for_min_arc(params)
+        is_moving = params.shooter_speed_hex_per_impulse > 0
+        _ma, arc = CombatSimulatorUtils.resolve_final_arc(
+            min_arc,
+            weapon.weapon_type,
+            stance,
+            shooter_char.strength,
+            is_moving,
+            requested,
+        )
+        arc = float(arc)
+    else:
+        arc = float(max(requested, min_arc) if requested is not None else min_arc)
+        suffix = " (min arc, stance not applied)"
 
     guaranteed, probability = Table5AutoPelletShrapnel.get_fire_table_probability_5a(
         arc, weapon.full_auto_rof, 0
@@ -226,13 +273,14 @@ def _agl_table5a_note(weapon: Weapon, preview: PendingShotPreview) -> str | None
         cap = f" (Table 5A={guaranteed}, capped to ROF)" if guaranteed > rof else ""
         return (
             f"AGL auto: {rof} landings — {eff_on} on-target{cap}, {off} off-target at arc {arc:.1f}"
+            f"{suffix}"
         )
     if probability > 0:
         return (
             f"AGL auto: {rof} landings — {probability}% chance 1 on-target at arc {arc:.1f}, "
-            f"else all {rof} off-target"
+            f"else all {rof} off-target{suffix}"
         )
-    return f"AGL auto: {rof} landings — 0 on-target at arc {arc:.1f}; all off-target"
+    return f"AGL auto: {rof} landings — 0 on-target at arc {arc:.1f}; all off-target{suffix}"
 
 
 def enrich_preview_targets(
@@ -243,6 +291,7 @@ def enrich_preview_targets(
     token_runtime: dict,
     weapon: Weapon | Grenade | None,
     ammo: AmmoType | Grenade | None,
+    characters: dict[str, Character] | None = None,
 ) -> PendingShotPreview:
     """Fill multi-target / aim fields from map geometry based on fire mode."""
     kind = infer_fire_kind(preview.fire_mode, weapon, ammo)
@@ -296,20 +345,71 @@ def enrich_preview_targets(
         if preview.target_token_ids:
             preview.target_token_id = preview.target_token_ids[0]
         if kind == "agl" and isinstance(weapon, Weapon):
-            note = _agl_table5a_note(weapon, preview)
-            if note and note not in preview.notes:
-                preview.notes = list(preview.notes) + [note]
+            note = _agl_table5a_note(
+                weapon,
+                preview,
+                runtime.get(shooter.token_id),
+                (characters or {}).get(shooter.character_name or ""),
+            )
+            kept = [n for n in preview.notes if not str(n).startswith("AGL auto:")]
+            if note:
+                kept.append(note)
+            preview.notes = kept
         return preview
 
     if kind in ("burst", "shotgun_burst"):
+        import math
+        from phoenix_command.gui.utils.hex_geometry import axial_distance
+        from phoenix_command.session.domains.map_state import rules_hexes
+
+        aim_q = preview.aim_q
+        aim_r = preview.aim_r
+        designated_id = preview.target_token_id or ""
+        if (aim_q is None or aim_r is None) and designated_id:
+            dtok = tokens.placements.get(designated_id)
+            if dtok is not None:
+                aim_q, aim_r = dtok.q, dtok.r
+
+        mph = map_state.grid.meters_per_hex if map_state else 1.0
+        if aim_q is not None and aim_r is not None:
+            primary_rng = float(
+                max(
+                    1,
+                    rules_hexes(
+                        axial_distance(shooter.q, shooter.r, aim_q, aim_r) * mph
+                    ),
+                )
+            )
+        else:
+            primary_rng = max(0.5, float(preview.range_hexes or 1))
+
         half_angle = 30.0
         if preview.arc_of_fire is not None and preview.arc_of_fire > 0:
-            half_angle = max(15.0, min(90.0, float(preview.arc_of_fire) * 8))
+            # §3.4: arc is hexes at target range; both edges clipped against shooter.facing ±30° in tokens_in_arc.
+            half_width_hexes = max(0.5, float(preview.arc_of_fire) * 0.5)
+            half_angle = math.degrees(
+                math.atan2(half_width_hexes, max(0.5, primary_rng))
+            )
+            half_angle = min(60.0, half_angle)
         infos = tokens_in_arc(
-            shooter, tokens, map_state, runtime, half_angle_deg=half_angle, ammo=ammo
+            shooter,
+            tokens,
+            map_state,
+            runtime,
+            max_range_hexes=max(50.0, primary_rng + 100.0),
+            half_angle_deg=half_angle,
+            ammo=ammo,
+            fof_half_angle_deg=30.0,
+            aim_q=aim_q,
+            aim_r=aim_r,
+            primary_range_hexes=primary_rng if aim_q is not None else None,
+            max_depth_hexes=100.0,
         )
         clear = [i for i in infos if i.los_clear]
-        preview.target_token_ids = [i.token_id for i in clear]
+        ordered_ids = [i.token_id for i in clear]
+        if designated_id and designated_id in ordered_ids:
+            ordered_ids = [designated_id] + [tid for tid in ordered_ids if tid != designated_id]
+        preview.target_token_ids = ordered_ids
         preview.per_target = {i.token_id: build_per_target_entry(i) for i in clear}
         if preview.target_token_ids:
             preview.target_token_id = preview.target_token_ids[0]
@@ -426,6 +526,7 @@ def _shot_params_from_preview(
     target_stance: str = "standing",
     target_tok: TokenPlacement | None = None,
     token_runtime: dict | None = None,
+    weapon: Weapon | Grenade | None = None,
 ) -> ShotParameters:
     per = per or {}
     stance = [
@@ -447,16 +548,25 @@ def _shot_params_from_preview(
             customs.append((entry[0], int(entry[1])))
     cover_pf = float(preview.manual_cover_pf) if preview.manual_cover_pf is not None else 0.0
     aim_time = preview.aim_time_ac
-    if target_tok is not None and token_runtime:
+    s_rt = None
+    if token_runtime:
         s_rt = token_runtime.get(preview.shooter_token_id)
-        if s_rt is not None:
-            aim_time = preview.aim_time_ac + second_shot_aim_bonus(
-                s_rt, target_tok.q, target_tok.r, target_tok.layer_id or ""
-            )
+    if target_tok is not None and s_rt is not None:
+        aim_time = preview.aim_time_ac + second_shot_aim_bonus(
+            s_rt, target_tok.q, target_tok.r, target_tok.layer_id or ""
+        )
+    # Disabled-arm one-hand ALM (§6.11 / Table 4B) even if preview omitted it.
+    if s_rt is not None:
+        from phoenix_command.simulations.map_wounds import one_hand_alm_for_shot
+
+        one_hand = one_hand_alm_for_shot(
+            s_rt, weapon if isinstance(weapon, Weapon) else None
+        )
+        if one_hand is not None and one_hand not in stance:
+            stance = list(stance) + [one_hand]
     duck_shooter = False
     duck_target = False
     if token_runtime:
-        s_rt = token_runtime.get(preview.shooter_token_id)
         t_id = (target_tok.token_id if target_tok else None) or preview.target_token_id
         t_rt = token_runtime.get(t_id) if t_id else None
         duck_shooter = bool(getattr(s_rt, "ducking", False)) if s_rt else False
@@ -500,6 +610,7 @@ def _params_for_target(
     shooter_tok=None,
     target_tok=None,
     token_runtime: dict | None = None,
+    weapon: Weapon | Grenade | None = None,
 ) -> ShotParameters:
     runtime = token_runtime or {}
     s_rt = runtime.get(preview.shooter_token_id)
@@ -513,6 +624,7 @@ def _params_for_target(
         target_stance=getattr(t_rt, "stance", "standing") if t_rt else "standing",
         target_tok=target_tok,
         token_runtime=runtime,
+        weapon=weapon,
     )
 
 
@@ -663,6 +775,7 @@ def _finalize_map_runtime(
     outcome: MapFireOutcome,
     characters: dict[str, Character] | None = None,
     abs_impulse: int = 0,
+    event_mpc: float | None = None,
 ) -> MapFireOutcome:
     if not runtime:
         return outcome
@@ -671,7 +784,12 @@ def _finalize_map_runtime(
     apply_shot_knockdowns(outcome.shot_results, tokens, runtime)
     if characters and outcome.shot_results:
         apply_shot_wounds(
-            outcome.shot_results, tokens, runtime, characters, abs_impulse
+            outcome.shot_results,
+            tokens,
+            runtime,
+            characters,
+            abs_impulse,
+            event_mpc=event_mpc,
         )
     sid = preview.shooter_token_id
     shooter_rt = runtime.get(sid)
@@ -705,6 +823,7 @@ def dispatch_map_fire(
     skip_los_filter: bool = False,
     apply_blast: bool = True,
     abs_impulse: int = 0,
+    event_mpc: float | None = None,
 ) -> MapFireOutcome:
     """Route preview to the correct CombatSimulator method."""
     runtime = token_runtime or {}
@@ -715,7 +834,15 @@ def dispatch_map_fire(
 
     def _done(o: MapFireOutcome) -> MapFireOutcome:
         return _finalize_map_runtime(
-            preview, shooter, weapon, tokens, runtime, o, characters, abs_impulse
+            preview,
+            shooter,
+            weapon,
+            tokens,
+            runtime,
+            o,
+            characters,
+            abs_impulse,
+            event_mpc=event_mpc,
         )
 
     if kind in ("grenade", "agl", "explosive"):
@@ -754,7 +881,8 @@ def dispatch_map_fire(
 
     if kind == "burst":
         tg = _build_target_group(
-            primary_ids, preview, tokens, characters, map_state, shooter_tok, runtime
+            primary_ids, preview, tokens, characters, map_state, shooter_tok, runtime,
+            weapon=weapon,
         )
         if not tg:
             outcome.miss_reasons.append("no valid burst targets")
@@ -783,6 +911,7 @@ def dispatch_map_fire(
             shooter_tok=shooter_tok,
             target_tok=tokens.placements.get(tid),
             token_runtime=runtime,
+            weapon=weapon,
         )
         outcome.shot_results = CombatSimulator.three_round_burst(
             shooter,
@@ -825,6 +954,7 @@ def dispatch_map_fire(
                     shooter_tok=shooter_tok,
                     target_tok=tokens.placements.get(kid),
                     token_runtime=runtime,
+                    weapon=weapon,
                 )
             )
             fronts.append(bool(per.get("is_front", preview.is_front)))
@@ -839,7 +969,8 @@ def dispatch_map_fire(
         if not primary_chars:
             return _done(outcome)
         primary_group = _build_target_group(
-            kept_primary, preview, tokens, characters, map_state, shooter_tok, runtime
+            kept_primary, preview, tokens, characters, map_state, shooter_tok, runtime,
+            weapon=weapon,
         )
         pattern_groups: list[TargetGroup] = []
         for pid in kept_primary:
@@ -854,7 +985,8 @@ def dispatch_map_fire(
             # Pattern group excludes primary; empty TargetGroup ok with empty lists
             if sec_ids:
                 pg = _build_target_group(
-                    sec_ids, preview, tokens, characters, map_state, shooter_tok, runtime
+                    sec_ids, preview, tokens, characters, map_state, shooter_tok, runtime,
+                    weapon=weapon,
                 )
                 pattern_groups.append(
                     pg
@@ -888,6 +1020,7 @@ def dispatch_map_fire(
         shooter_tok=shooter_tok,
         target_tok=tokens.placements.get(tid),
         token_runtime=runtime,
+        weapon=weapon,
     )
     result = CombatSimulator.single_shot(
         shooter,
@@ -911,6 +1044,7 @@ def _build_target_group(
     map_state: MapState | None = None,
     shooter_tok: TokenPlacement | None = None,
     token_runtime: dict | None = None,
+    weapon: Weapon | Grenade | None = None,
 ) -> TargetGroup | None:
     chars, kept, _ = _chars_for_ids(token_ids, tokens, characters)
     if not chars:
@@ -928,6 +1062,7 @@ def _build_target_group(
                 shooter_tok=shooter_tok,
                 target_tok=tokens.placements.get(tid),
                 token_runtime=token_runtime,
+                weapon=weapon,
             )
         )
         fronts.append(bool(per.get("is_front", preview.is_front)))
@@ -952,8 +1087,15 @@ def _build_blast_package(
     shooter_tok = tokens.placements.get(preview.shooter_token_id)
     sq = shooter_tok.q if shooter_tok else aim_q
     sr = shooter_tok.r if shooter_tok else aim_r
+    sfacing = shooter_tok.facing if shooter_tok else None
     centers = blast_centers_from_results(
-        aim_q, aim_r, sq, sr, explosive_results, map_state=map_state
+        aim_q,
+        aim_r,
+        sq,
+        sr,
+        explosive_results,
+        map_state=map_state,
+        shooter_facing=sfacing,
     )
     max_blast_m = _max_blast_m(explosive_ammo)
     runtime = token_runtime or {}
@@ -1016,8 +1158,15 @@ def apply_pending_blast_damage(
     token_runtime: dict | None = None,
     mod_overrides: dict[str, list[BlastModifier]] | None = None,
     abs_impulse: int = 0,
+    *,
+    apply_runtime: bool = True,
+    event_mpc: float | None = None,
 ) -> list[ShotResult]:
-    """Resolve one explosion_damage pass per grenade using derived or overridden mods."""
+    """Resolve one explosion_damage pass per grenade using derived or overridden mods.
+
+    When ``apply_runtime`` is False, only ShotResults are returned (caller / ``_finalize``
+    applies knockdowns and wounds once).
+    """
     shooter_tok = tokens.placements.get(preview.shooter_token_id)
     runtime = token_runtime or {}
     overrides = mod_overrides or {}
@@ -1054,9 +1203,11 @@ def apply_pending_blast_damage(
                 explosive_ammo, targets, ranges_b, exposures, sp_list, fronts, blast_mods
             )
         )
-    if token_runtime:
+    if apply_runtime and token_runtime:
         apply_shot_knockdowns(results, tokens, runtime)
-        apply_shot_wounds(results, tokens, runtime, characters, abs_impulse)
+        apply_shot_wounds(
+            results, tokens, runtime, characters, abs_impulse, event_mpc=event_mpc
+        )
     return results
 
 
@@ -1122,9 +1273,14 @@ def _dispatch_explosive(
                 f"Grenade HIT (roll {expl.roll} vs {expl.odds}%)"
             )
         else:
+            dir_note = (
+                f"hex {expl.scatter_direction}"
+                if expl.scatter_hexes == 1 and expl.scatter_direction is not None
+                else ("long" if expl.is_long else "short")
+            )
             outcome.messages.append(
                 f"Grenade scatter {expl.scatter_hexes} "
-                f"({'long' if expl.is_long else 'short'}; "
+                f"({dir_note}; "
                 f"roll {expl.roll} vs {expl.odds}%)"
             )
     else:
@@ -1180,6 +1336,7 @@ def _dispatch_explosive(
             )
 
     if apply_blast and not defer_blast:
+        # Runtime knockdown/wounds applied once in _finalize_map_runtime.
         outcome.shot_results.extend(
             apply_pending_blast_damage(
                 package,
@@ -1190,6 +1347,7 @@ def _dispatch_explosive(
                 map_state,
                 token_runtime,
                 abs_impulse=abs_impulse,
+                apply_runtime=False,
             )
         )
     return outcome

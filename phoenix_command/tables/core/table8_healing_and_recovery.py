@@ -46,7 +46,10 @@ class Table8HealingAndRecovery:
         return INC_TABLE[row_key][col]
 
     @classmethod
-    def get_critical_time_period_and_recovery_chance_8a(cls, physical_damage: float, target_health: float) -> Recovery:
+    def get_critical_time_period_and_recovery_chance_8a(
+        cls, physical_damage: float, target_health: float
+    ) -> Optional[Recovery]:
+        """Table 8A. Returns None when DT < 5 (below table — no CTP/RR)."""
         # Конвертеры
         H = 1800  # 1 hour in pulses
         D = 43200  # 1 day in pulses
@@ -77,22 +80,31 @@ class Table8HealingAndRecovery:
             (600, 72, 13 * M, 0, 10 * D, 1, 25 * D, 30, 25 * D, 55, 25 * D, 79),
             (700, 73, 6 * M, 0, 8 * D, 0, 25 * D, 25, 25 * D, 50, 25 * D, 76),
             (800, 75, 5 * M, 0, 7 * D, 0, 25 * D, 20, 25 * D, 45, 25 * D, 73),
-            (900, 76, 4 * M, 0, 6 * D, 0, 25 * D, 16, 25 * D, 41, 25 * D, 70),
-            (1000, 77, 90 * P, 0, 5 * D, 0, 25 * D, 13, 25 * D, 37, 25 * D, 67),
-            (2000, 84, 85 * P, 0, 15 * H, 0, 6 * D, 2, 25 * D, 13, 25 * D, 45),
-            (3000, 88, 81 * P, 0, 2 * H, 0, 21 * H, 0, 5 * D, 5, 18 * H, 30),
-            (4000, 91, 76 * P, 0, 22 * M, 0, 4 * H, 0, 18 * H, 2, 72 * H, 20),
-            (5000, 93, 71 * P, 0, 6 * M, 0, 63 * M, 0, 5 * H, 1, 21 * H, 13),
-            (6000, 95, 67 * P, 0, 4 * M, 0, 36 * M, 0, 3 * H, 0, 12 * H, 9),
-            (7000, 96, 62 * P, 0, 87 * P, 0, 29 * M, 0, 2 * H, 0, 10 * H, 6),
-            (8000, 98, 57 * P, 0, 75 * P, 0, 25 * M, 0, 2 * H, 0, 8 * H, 4),
-            (9000, 99, 52 * P, 0, 67 * P, 0, 22 * M, 0, 2 * H, 0, 7 * H, 3),
-            (12000, 102, 38 * P, 0, 57 * P, 0, 19 * M, 0, 95 * M, 0, 6 * H, 1),
-            (16000, 105, 25 * P, 0, 44 * P, 0, 15 * M, 0, 75 * M, 0, 5 * H, 0),
-            (16001, 999, 1 * P, 0, 1 * P, 0, 1 * M, 0, 1 * M, 0, 1 * H, 0),
+            (900, 76, 4 * M, None, 6 * D, 0, 25 * D, 16, 25 * D, 41, 25 * D, 70),
+            (1000, 77, 90 * P, None, 5 * D, None, 25 * D, 13, 25 * D, 37, 25 * D, 67),
+            (2000, 84, 85 * P, None, 15 * H, None, 6 * D, 2, 25 * D, 13, 25 * D, 45),
+            (3000, 88, 81 * P, None, 2 * H, None, 21 * H, 0, 5 * D, 5, 18 * D, 30),
+            (4000, 91, 76 * P, None, 22 * M, None, 4 * H, 0, 18 * H, 2, 72 * H, 20),
+            (5000, 93, 71 * P, None, 6 * M, None, 63 * M, 0, 5 * H, 1, 21 * H, 13),
+            (6000, 95, 67 * P, None, 4 * M, None, 36 * M, 0, 3 * H, 0, 12 * H, 9),
+            (7000, 96, 62 * P, None, 87 * P, None, 29 * M, None, 2 * H, 0, 10 * H, 6),
+            (8000, 98, 57 * P, None, 75 * P, None, 25 * M, None, 2 * H, 0, 8 * H, 4),
+            (9000, 99, 52 * P, None, 67 * P, None, 22 * M, None, 2 * H, None, 7 * H, 3),
+            (12000, 102, 38 * P, None, 57 * P, None, 19 * M, None, 95 * M, None, 6 * H, 1),
+            (16000, 105, 25 * P, None, 44 * P, None, 15 * M, None, 75 * M, None, 5 * H, 0),
+            (20000, 107, 1 * P, None, 30 * P, None, 10 * M, None, 50 * M, None, 3 * H, None),
+            (40000, 114, 1 * P, None, 15 * P, None, 5 * M, None, 25 * M, None, 2 * H, None),
+            (60000, 118, 1 * P, None, 10 * P, None, 3 * M, None, 17 * M, None, 68 * M, None),
+            (80000, 121, 1 * P, None, 8 * P, None, 75 * P, None, 13 * M, None, 52 * M, None),
+            (100000, 123, 1 * P, None, 6 * P, None, 60 * P, None, 10 * M, None, 40 * M, None),
         ]
 
+        if target_health <= 0:
+            return None
         lookup = physical_damage * 10.0 / target_health
+        # Below table (DT < 5): no CTP / Recovery Roll (§2.9 / Table 8A).
+        if lookup < 5:
+            return None
 
         # Book rule: use next lower entry (floor lookup)
         closest_row = TABLE[0]
@@ -123,49 +135,38 @@ class Table8HealingAndRecovery:
 
     @classmethod
     def get_incapacitation_chance(cls, pd_with_shock: int, knockout_value: int) -> int:
-        """Return incapacitation chance percentage."""
-        if pd_with_shock < knockout_value / 10:
+        """Return incapacitation chance percentage (§2.7 + §5.13 200+ PD row reconciliation)."""
+        if pd_with_shock <= knockout_value / 10:
             return 0
-        elif pd_with_shock < knockout_value:
+        # Reconciles with §5.13 optional Incapacitation Effects 200+ row (00-97 -> 98%) for KV >= 67.
+        if pd_with_shock >= 200:
+            return 98
+        if pd_with_shock <= knockout_value:
             return 10
-        elif pd_with_shock < knockout_value * 2:
+        elif pd_with_shock <= knockout_value * 2:
             return 25
-        elif pd_with_shock < knockout_value * 3:
+        elif pd_with_shock <= knockout_value * 3:
             return 75
         else:
             return 98
 
     @classmethod
-    def get_incapacitation_effect(cls, pd_with_shock: int, knockout_value: int, effect_roll: int) -> Optional[IncapacitationEffect]:
-        """Return incapacitation effect based on damage level and roll."""
-        if pd_with_shock < knockout_value:
-            if effect_roll <= 0:
+    def get_incapacitation_effect(
+        cls, pd_with_shock: int, knockout_value: int, effect_roll: int
+    ) -> Optional[IncapacitationEffect]:
+        """§5.13: cross-index the Knockout Roll with PD Total (book table)."""
+        # Prefer absolute 200+ row when it applies.
+        if pd_with_shock >= 200:
+            if effect_roll <= 60:
                 return IncapacitationEffect.KNOCKED_OUT
-            elif effect_roll <= 2:
+            elif effect_roll <= 94:
                 return IncapacitationEffect.STUNNED
-            elif effect_roll <= 5:
+            elif effect_roll <= 96:
                 return IncapacitationEffect.DAZED
             else:
-                return IncapacitationEffect.DISORIENTED
-        elif pd_with_shock < knockout_value * 2:
-            if effect_roll <= 2:
-                return IncapacitationEffect.KNOCKED_OUT
-            elif effect_roll <= 8:
-                return IncapacitationEffect.STUNNED
-            elif effect_roll <= 16:
-                return IncapacitationEffect.DAZED
-            else:
-                return IncapacitationEffect.DISORIENTED
-        elif pd_with_shock < knockout_value * 3:
-            if effect_roll <= 13:
-                return IncapacitationEffect.KNOCKED_OUT
-            elif effect_roll <= 31:
-                return IncapacitationEffect.STUNNED
-            elif effect_roll <= 52:
-                return IncapacitationEffect.DAZED
-            else:
-                return IncapacitationEffect.DISORIENTED
-        else:
+                return IncapacitationEffect.DISORIENTED  # 97
+        # Strict "over N×KV" bands (PD == N×KV stays on the lower row).
+        if pd_with_shock > knockout_value * 3:
             if effect_roll <= 26:
                 return IncapacitationEffect.KNOCKED_OUT
             elif effect_roll <= 53:
@@ -174,3 +175,30 @@ class Table8HealingAndRecovery:
                 return IncapacitationEffect.DAZED
             else:
                 return IncapacitationEffect.DISORIENTED
+        if pd_with_shock > knockout_value * 2:
+            if effect_roll <= 13:
+                return IncapacitationEffect.KNOCKED_OUT
+            elif effect_roll <= 31:
+                return IncapacitationEffect.STUNNED
+            elif effect_roll <= 52:
+                return IncapacitationEffect.DAZED
+            else:
+                return IncapacitationEffect.DISORIENTED
+        if pd_with_shock > knockout_value:
+            if effect_roll <= 2:
+                return IncapacitationEffect.KNOCKED_OUT
+            elif effect_roll <= 8:
+                return IncapacitationEffect.STUNNED
+            elif effect_roll <= 16:
+                return IncapacitationEffect.DAZED
+            else:
+                return IncapacitationEffect.DISORIENTED
+        # over 1/10 KV (through KV inclusive)
+        if effect_roll <= 0:
+            return IncapacitationEffect.KNOCKED_OUT
+        elif effect_roll <= 2:
+            return IncapacitationEffect.STUNNED
+        elif effect_roll <= 5:
+            return IncapacitationEffect.DAZED
+        else:
+            return IncapacitationEffect.DISORIENTED

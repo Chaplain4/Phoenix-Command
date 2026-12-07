@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -32,6 +33,39 @@ def linked_character_names(token_state: TokenState | None) -> set[str]:
         for placement in token_state.placements.values()
         if (name := placement.character_name)
     }
+
+
+def session_path_error(path: str | Path) -> str | None:
+    """Return a user-facing reason the save path is unusable, or None if OK.
+
+    This runs from a Qt button slot, so it must never raise for a bad path:
+    ``Path.is_dir()`` can raise ``OSError`` (e.g. ENAMETOOLONG), and NUL names
+    reach ``write_text`` as ``ValueError``.
+    """
+    text = str(path).strip()
+    if not text:
+        return "Enter a file name."
+    if "\x00" in text:
+        return "File names cannot contain NUL."
+    if len(Path(text).name) > 255:
+        return "File name is too long."
+    try:
+        target = Path(text)
+        if target.is_dir():
+            return f"Path is a folder, not a file: {target}"
+        parent = target.parent if str(target.parent) else Path(".")
+        if not parent.is_dir():
+            return f"Folder does not exist: {parent}"
+        if not os.access(parent, os.W_OK):
+            return f"Folder is not writable: {parent}"
+    except OSError as exc:
+        reason = exc.strerror or "invalid path"
+        if getattr(exc, "errno", None) in (36, 27):  # ENAMETOOLONG on POSIX/Windows
+            return "File name is too long."
+        return f"Could not use this path: {reason}"
+    except (ValueError, UnicodeError):
+        return "Invalid file name."
+    return None
 
 
 def save_game_state(path: str | Path, state: GameState) -> None:

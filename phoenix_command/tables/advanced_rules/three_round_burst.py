@@ -1,4 +1,8 @@
 import random
+from typing import Optional
+
+from phoenix_command.models.enums import ShotType
+from phoenix_command.tables.core.table4_advanced_odds_of_hitting import Table4AdvancedOddsOfHitting
 
 
 class ThreeRoundBurstTable:
@@ -49,7 +53,7 @@ class ThreeRoundBurstTable:
             14: (40, 12, 0),
             13: (34, 9, 0),
             12: (29, 7, 0),
-            11: (24, 6, 0),
+            11: (24, 6),
             10: (20, 5),
             9: (16, 4),
             8: (13, 3),
@@ -112,8 +116,8 @@ class ThreeRoundBurstTable:
             7: (12, 0),
             6: (10, 0),
             5: (8, 0),
-            4: (6, 0),
-            3: (5, 0)
+            4: (6,),
+            3: (5,)
         },
         0: {
             28: (99,),
@@ -230,18 +234,60 @@ class ThreeRoundBurstTable:
     }
 
     @classmethod
+    def resolve_column_and_chances(
+        cls, eal: int, rb3_value: float
+    ) -> tuple[Optional[int], int, tuple[int, ...]]:
+        """Resolve (column_or_None, effective_row_eal, hit_thresholds) for 3RB.
+
+        - LEG10203 §6.3 p. 5: larger 3RB = wider dispersion, so non-exact 3RB
+          rounds up to the smallest printed column >= rb3_value (e.g. -5 -> -4).
+        - Below EAL 3 (Table 9B bottom), first-round accuracy falls back to
+          Single Shot Table 4G for EAL 2..-2, and auto-misses at EAL <= -3.
+        """
+        eal_int = int(eal)
+        if eal_int < 3:
+            thr = Table4AdvancedOddsOfHitting.get_hit_roll_threshold_4g(
+                eal_int, ShotType.SINGLE
+            )
+            return None, eal_int, ((thr,) if thr is not None else ())
+
+        available_3rb = sorted(cls.TABLE_9B.keys())
+        target_3rb = min(
+            (c for c in available_3rb if c >= rb3_value),
+            default=available_3rb[-1],
+        )
+        capped_eal = min(28, eal_int)
+        eal_keys = sorted(cls.TABLE_9B[target_3rb].keys())
+        target_eal = max(
+            (k for k in eal_keys if k <= capped_eal),
+            default=eal_keys[0],
+        )
+        return target_3rb, target_eal, cls.TABLE_9B[target_3rb][target_eal]
+
+    @classmethod
+    def get_chances(cls, eal: int, rb3_value: float) -> tuple[int, ...]:
+        """Return 00-99 hit roll thresholds for 1st, 2nd, 3rd round."""
+        _, _, chances = cls.resolve_column_and_chances(eal, rb3_value)
+        return chances
+
+    @classmethod
     def calculate_3rb_hits(cls, eal, rb3_value, log):
         roll = random.randint(0, 99)
-        available_3rb = sorted(cls.TABLE_9B.keys())
-        target_3rb = min(available_3rb, key=lambda x: abs(x - rb3_value))
-        target_eal = max(3, min(28, eal))
-        chances = cls.TABLE_9B[target_3rb][target_eal]
-        
-        log.append(f"[3RB Table 9B] RB3 value: {rb3_value}, Using column: {target_3rb}")
-        log.append(f"  EAL: {eal}, Using row: {target_eal}")
-        log.append(f"  Hit chances: {chances}")
+        target_3rb, target_eal, chances = cls.resolve_column_and_chances(eal, rb3_value)
+        if not chances:
+            log.append(f"[3RB Table 9B] EAL {eal} below Table 4G Single — automatic miss")
+            return 0, roll
+
+        if target_3rb is None:
+            log.append(
+                f"[3RB Table 9B] EAL {eal} < 3 -> Single 4G fallback threshold: {chances}"
+            )
+        else:
+            log.append(f"[3RB Table 9B] RB3 value: {rb3_value}, Using column: {target_3rb}")
+            log.append(f"  EAL: {eal}, Using row: {target_eal}")
+            log.append(f"  Hit chances: {chances}")
         log.append(f"  Roll: {roll}")
-        
+
         hits = 0
         for i, chance in enumerate(chances):
             if roll <= chance:
@@ -250,6 +296,6 @@ class ThreeRoundBurstTable:
             else:
                 log.append(f"  Round {i+1}: {roll} > {chance}, MISS")
                 break
-        
+
         log.append(f"  Total hits: {hits}")
         return hits, roll

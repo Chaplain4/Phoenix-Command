@@ -206,6 +206,7 @@ def test_open_door() -> None:
     result = engine.apply_action("t1", "open_door", {})
     assert result.success
     assert wall.openings[0].state == "open"
+    assert result.message.endswith("door opened")
 
 
 def test_braced_move_preserves_firing_stance() -> None:

@@ -34,7 +34,7 @@ class CombatSimulatorProbabilities:
         eal = CombatSimulatorUtils.calculate_eal(
             shooter, target, weapon, range_hexes, target_exposure, shot_params
         )
-        odds = Table4AdvancedOddsOfHitting.get_odds_of_hitting_4g(eal, ShotType.SINGLE)
+        odds = Table4AdvancedOddsOfHitting.get_hit_probability_percent_4g(eal, ShotType.SINGLE)
         return eal, odds
 
     @staticmethod
@@ -59,14 +59,14 @@ class CombatSimulatorProbabilities:
             eal = CombatSimulatorUtils.calculate_eal(
                 shooter, target, weapon, range_hexes, target_exposure, shot_params
             )
-            odds = Table4AdvancedOddsOfHitting.get_odds_of_hitting_4g(eal, ShotType.SINGLE)
+            odds = Table4AdvancedOddsOfHitting.get_hit_probability_percent_4g(eal, ShotType.SINGLE)
             return eal, odds, None, "1 hit"
         
         eal = CombatSimulatorUtils.calculate_shotgun_eal(
             shooter, target, weapon, range_hexes, target_exposure, shot_params,
             data.shotgun_accuracy_level_modifier, 0
         )
-        odds = Table4AdvancedOddsOfHitting.get_odds_of_hitting_4g(eal, ShotType.SINGLE)
+        odds = Table4AdvancedOddsOfHitting.get_hit_probability_percent_4g(eal, ShotType.SINGLE)
         
         target_size_modifier = Table4AdvancedOddsOfHitting.get_standard_target_size_modifier_4e(
             target_exposure, AccuracyModifiers.AUTO_WIDTH
@@ -125,43 +125,22 @@ class CombatSimulatorProbabilities:
             shooter, target, weapon, range_hexes, target_exposure, shot_params
         )
         
-        available_3rb = sorted(ThreeRoundBurstTable.TABLE_9B.keys())
-        target_3rb = min(available_3rb, key=lambda x: abs(x - rb3_value))
-        target_eal = max(3, min(28, eal))
-        chances = ThreeRoundBurstTable.TABLE_9B[target_3rb][target_eal]
-        
-        probabilities = []
-        
-        if len(chances) == 1:
-            prob_1_hit = chances[0]
-            prob_0_hits = 100 - prob_1_hit
-            if prob_0_hits > 0:
-                probabilities.append((0, prob_0_hits))
-            probabilities.append((1, prob_1_hit))
-        elif len(chances) == 2:
-            prob_2_hits = chances[1]
-            prob_1_hit = chances[0] - chances[1]
-            prob_0_hits = 100 - chances[0]
-            if prob_0_hits > 0:
-                probabilities.append((0, prob_0_hits))
-            if prob_1_hit > 0:
-                probabilities.append((1, prob_1_hit))
-            if prob_2_hits > 0:
-                probabilities.append((2, prob_2_hits))
-        elif len(chances) == 3:
-            prob_3_hits = chances[2]
-            prob_2_hits = chances[1] - chances[2]
-            prob_1_hit = chances[0] - chances[1]
-            prob_0_hits = 100 - chances[0]
-            if prob_0_hits > 0:
-                probabilities.append((0, prob_0_hits))
-            if prob_1_hit > 0:
-                probabilities.append((1, prob_1_hit))
-            if prob_2_hits > 0:
-                probabilities.append((2, prob_2_hits))
-            if prob_3_hits > 0:
-                probabilities.append((3, prob_3_hits))
-        
+        chances = ThreeRoundBurstTable.get_chances(eal, rb3_value)
+        if not chances:
+            return eal, [(0, 100)]
+
+        counts = [min(100, c + 1) for c in chances]
+        probabilities: List[Tuple[int, int]] = []
+        prob_0_hits = 100 - counts[0]
+        if prob_0_hits > 0:
+            probabilities.append((0, prob_0_hits))
+        for k in range(1, len(counts)):
+            prob_k = counts[k - 1] - counts[k]
+            if prob_k > 0:
+                probabilities.append((k, prob_k))
+        if counts[-1] > 0:
+            probabilities.append((len(counts), counts[-1]))
+
         return eal, probabilities
 
     @staticmethod
@@ -208,22 +187,13 @@ class CombatSimulatorProbabilities:
             return 0, 0, 0.0, "N/A"
 
         # Determine stance
-        stance = None
-        for mod in shot_params.situation_stance_modifiers:
-            if mod in (SituationStanceModifier4B.STANDING, SituationStanceModifier4B.STANDING_AND_BRACED,
-                      SituationStanceModifier4B.KNEELING, SituationStanceModifier4B.KNEELING_AND_BRACED,
-                      SituationStanceModifier4B.PRONE, SituationStanceModifier4B.PRONE_AND_BRACED,
-                      SituationStanceModifier4B.FIRING_FROM_THE_HIP):
-                stance = mod
-                break
+        stance = CombatSimulatorUtils.stance_for_min_arc(shot_params)
 
         is_moving = shot_params.shooter_speed_hex_per_impulse > 0
 
-        effective_ma = EffectiveMinimumArc().get_effective_ma(
-            min_arc, weapon.weapon_type, stance, shooter.strength, False, is_moving
+        _effective_ma, final_arc = CombatSimulatorUtils.resolve_final_arc(
+            min_arc, weapon.weapon_type, stance, shooter.strength, is_moving, arc_of_fire
         )
-
-        final_arc = max(arc_of_fire, effective_ma) if arc_of_fire is not None else effective_ma
 
         # Calculate EAL for elevation check
         eal = CombatSimulatorUtils.calculate_eal(
@@ -232,7 +202,7 @@ class CombatSimulatorProbabilities:
         ) - sab_penalty
 
         # Get elevation odds
-        elevation_odds = Table4AdvancedOddsOfHitting.get_odds_of_hitting_4g(eal, ShotType.BURST)
+        elevation_odds = Table4AdvancedOddsOfHitting.get_hit_probability_percent_4g(eal, ShotType.BURST)
 
         # Get target width modifier
         auto_width_modifier = Table4AdvancedOddsOfHitting.get_standard_target_size_modifier_4e(
@@ -303,28 +273,20 @@ class CombatSimulatorProbabilities:
             return 0, 0, 0.0, "N/A", "N/A"
 
         # Determine stance
-        stance = None
-        for mod in shot_params.situation_stance_modifiers:
-            if mod in (SituationStanceModifier4B.STANDING, SituationStanceModifier4B.STANDING_AND_BRACED,
-                      SituationStanceModifier4B.KNEELING, SituationStanceModifier4B.KNEELING_AND_BRACED,
-                      SituationStanceModifier4B.PRONE, SituationStanceModifier4B.PRONE_AND_BRACED,
-                      SituationStanceModifier4B.FIRING_FROM_THE_HIP):
-                stance = mod
-                break
+        stance = CombatSimulatorUtils.stance_for_min_arc(shot_params)
 
         is_moving = shot_params.shooter_speed_hex_per_impulse > 0
 
-        effective_ma = EffectiveMinimumArc().get_effective_ma(
-            min_arc, weapon.weapon_type, stance, shooter.strength, False, is_moving
+        _effective_ma, final_arc = CombatSimulatorUtils.resolve_final_arc(
+            min_arc, weapon.weapon_type, stance, shooter.strength, is_moving, arc_of_fire
         )
-
-        final_arc = max(arc_of_fire, effective_ma) if arc_of_fire is not None else effective_ma
 
         # Calculate EAL for elevation check using SALM if available
         if data.shotgun_accuracy_level_modifier is not None:
             eal = CombatSimulatorUtils.calculate_shotgun_eal(
                 shooter, target, weapon, range_hexes, target_exposure, shot_params,
-                data.shotgun_accuracy_level_modifier, sab_penalty
+                data.shotgun_accuracy_level_modifier, sab_penalty,
+                is_burst=True,
             )
         else:
             eal = CombatSimulatorUtils.calculate_eal(
@@ -333,7 +295,7 @@ class CombatSimulatorProbabilities:
             ) - sab_penalty
 
         # Get elevation odds
-        elevation_odds = Table4AdvancedOddsOfHitting.get_odds_of_hitting_4g(eal, ShotType.BURST)
+        elevation_odds = Table4AdvancedOddsOfHitting.get_hit_probability_percent_4g(eal, ShotType.BURST)
 
         # Get target width modifier for pattern hits calculation
         auto_width_modifier = Table4AdvancedOddsOfHitting.get_standard_target_size_modifier_4e(
@@ -402,7 +364,7 @@ class CombatSimulatorProbabilities:
         eal = CombatSimulatorUtils.calculate_explosive_eal(
             shooter, weapon, range_hexes, target_size_alm, shot_params, log=[]
         )
-        odds = Table4AdvancedOddsOfHitting.get_odds_of_hitting_4g(eal, ShotType.SINGLE)
+        odds = Table4AdvancedOddsOfHitting.get_hit_probability_percent_4g(eal, ShotType.SINGLE)
         return eal, odds
 
     @staticmethod
@@ -426,7 +388,7 @@ class CombatSimulatorProbabilities:
             shooter, range_hexes, target_size_alm, aim_alm,
             situation_stance_modifiers, visibility_modifiers, log=[]
         )
-        odds = Table4AdvancedOddsOfHitting.get_odds_of_hitting_4g(eal, ShotType.SINGLE)
+        odds = Table4AdvancedOddsOfHitting.get_hit_probability_percent_4g(eal, ShotType.SINGLE)
         return eal, odds
 
     @staticmethod
@@ -457,27 +419,19 @@ class CombatSimulatorProbabilities:
         if min_arc is None:
             return 0, 0, 0.0, "N/A"
 
-        stance = None
-        for mod in shot_params.situation_stance_modifiers:
-            if mod in (SituationStanceModifier4B.STANDING, SituationStanceModifier4B.STANDING_AND_BRACED,
-                      SituationStanceModifier4B.KNEELING, SituationStanceModifier4B.KNEELING_AND_BRACED,
-                      SituationStanceModifier4B.PRONE, SituationStanceModifier4B.PRONE_AND_BRACED,
-                      SituationStanceModifier4B.FIRING_FROM_THE_HIP):
-                stance = mod
-                break
+        stance = CombatSimulatorUtils.stance_for_min_arc(shot_params)
 
         is_moving = shot_params.shooter_speed_hex_per_impulse > 0
-        effective_ma = EffectiveMinimumArc().get_effective_ma(
-            min_arc, weapon.weapon_type, stance, shooter.strength, False, is_moving
+        _effective_ma, final_arc = CombatSimulatorUtils.resolve_final_arc(
+            min_arc, weapon.weapon_type, stance, shooter.strength, is_moving, arc_of_fire
         )
-        final_arc = max(arc_of_fire, effective_ma) if arc_of_fire is not None else effective_ma
 
         target_size_alm = target.value
         eal = CombatSimulatorUtils.calculate_explosive_eal(
             shooter, weapon, range_hexes, target_size_alm, shot_params, log=[]
         ) - sab_penalty
 
-        elevation_odds = Table4AdvancedOddsOfHitting.get_odds_of_hitting_4g(eal, ShotType.BURST)
+        elevation_odds = Table4AdvancedOddsOfHitting.get_hit_probability_percent_4g(eal, ShotType.BURST)
 
         # target_size_modifier = 0 for explosive targets (hex-sized)
         guaranteed, probability = Table5AutoPelletShrapnel.get_fire_table_probability_5a(

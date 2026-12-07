@@ -45,11 +45,14 @@ class TokenCombatRuntime:
     equipment_flags: dict = field(default_factory=dict)  # mount/worn toggles
     # §5.7 MPC / §9.1 free actions
     mpc_aim_owed: float = 0.0
+    ac_allotted_this_impulse: int = 0
     ac_spent_this_impulse: float = 0.0
     hexes_entered_this_impulse: int = 0
-    free_snaps_used_this_impulse: int = 0
-    free_tosses_used_this_impulse: int = 0
     hit_before_fire_this_impulse: bool = False
+    first_hit_mpc_this_impulse: float | None = None
+    disable_or_ko_mpc_this_impulse: float | None = None
+    dazed_or_disoriented_mpc_this_impulse: float | None = None
+    lethal_mpc_this_impulse: float | None = None
     pending_action_id: str | None = None
     pending_progress_ac: float = 0.0
     pending_total_cost_ac: float = 0.0
@@ -58,7 +61,8 @@ class TokenCombatRuntime:
     ducking: bool = False
     # §2.7 / §5.13 / §2.9–2.10 wound & incapacitation (map)
     incap_effect: str | None = None
-    incap_remaining_phases: int = 0
+    incap_remaining_phases: int = 0  # declared / rounded-up remaining (label)
+    incap_remaining_impulses: int = 0  # authoritative: elapsed-time countdown
     wound_ca_penalty: float = 0.0
     healing_days: float = 0.0
     medical_aid: str = "No Aid"
@@ -225,11 +229,14 @@ class TokenCombatRuntime:
             "ammo_can_open": self.ammo_can_open,
             "equipment_flags": dict(self.equipment_flags),
             "mpc_aim_owed": self.mpc_aim_owed,
+            "ac_allotted_this_impulse": self.ac_allotted_this_impulse,
             "ac_spent_this_impulse": self.ac_spent_this_impulse,
             "hexes_entered_this_impulse": self.hexes_entered_this_impulse,
-            "free_snaps_used_this_impulse": self.free_snaps_used_this_impulse,
-            "free_tosses_used_this_impulse": self.free_tosses_used_this_impulse,
             "hit_before_fire_this_impulse": self.hit_before_fire_this_impulse,
+            "first_hit_mpc_this_impulse": self.first_hit_mpc_this_impulse,
+            "disable_or_ko_mpc_this_impulse": self.disable_or_ko_mpc_this_impulse,
+            "dazed_or_disoriented_mpc_this_impulse": self.dazed_or_disoriented_mpc_this_impulse,
+            "lethal_mpc_this_impulse": self.lethal_mpc_this_impulse,
             "pending_action_id": self.pending_action_id,
             "pending_progress_ac": self.pending_progress_ac,
             "pending_total_cost_ac": self.pending_total_cost_ac,
@@ -238,6 +245,7 @@ class TokenCombatRuntime:
             "ducking": self.ducking,
             "incap_effect": self.incap_effect,
             "incap_remaining_phases": self.incap_remaining_phases,
+            "incap_remaining_impulses": self.incap_remaining_impulses,
             "wound_ca_penalty": self.wound_ca_penalty,
             "healing_days": self.healing_days,
             "medical_aid": self.medical_aid,
@@ -262,6 +270,10 @@ class TokenCombatRuntime:
         def _opt_int(key: str) -> int | None:
             raw = data.get(key)
             return int(raw) if raw is not None else None
+
+        def _opt_float(key: str) -> float | None:
+            raw = data.get(key)
+            return float(raw) if raw is not None else None
 
         pending_args = data.get("pending_args") or {}
         if not isinstance(pending_args, dict):
@@ -300,11 +312,14 @@ class TokenCombatRuntime:
             ammo_can_open=bool(data.get("ammo_can_open", False)),
             equipment_flags=dict(data.get("equipment_flags") or {}),
             mpc_aim_owed=float(data.get("mpc_aim_owed", 0.0)),
+            ac_allotted_this_impulse=int(data.get("ac_allotted_this_impulse", 0)),
             ac_spent_this_impulse=float(data.get("ac_spent_this_impulse", 0.0)),
             hexes_entered_this_impulse=int(data.get("hexes_entered_this_impulse", 0)),
-            free_snaps_used_this_impulse=int(data.get("free_snaps_used_this_impulse", 0)),
-            free_tosses_used_this_impulse=int(data.get("free_tosses_used_this_impulse", 0)),
             hit_before_fire_this_impulse=bool(data.get("hit_before_fire_this_impulse", False)),
+            first_hit_mpc_this_impulse=_opt_float("first_hit_mpc_this_impulse"),
+            disable_or_ko_mpc_this_impulse=_opt_float("disable_or_ko_mpc_this_impulse"),
+            dazed_or_disoriented_mpc_this_impulse=_opt_float("dazed_or_disoriented_mpc_this_impulse"),
+            lethal_mpc_this_impulse=_opt_float("lethal_mpc_this_impulse"),
             pending_action_id=data.get("pending_action_id"),
             pending_progress_ac=float(data.get("pending_progress_ac", 0.0)),
             pending_total_cost_ac=float(data.get("pending_total_cost_ac", 0.0)),
@@ -313,6 +328,13 @@ class TokenCombatRuntime:
             ducking=bool(data.get("ducking", False)),
             incap_effect=data.get("incap_effect"),
             incap_remaining_phases=int(data.get("incap_remaining_phases", 0)),
+            incap_remaining_impulses=int(
+                data.get(
+                    "incap_remaining_impulses",
+                    # Legacy saves: phase-count time -> full phases of impulses.
+                    int(data.get("incap_remaining_phases", 0)) * 4,
+                )
+            ),
             wound_ca_penalty=float(data.get("wound_ca_penalty", 0.0)),
             healing_days=float(data.get("healing_days", 0.0)),
             medical_aid=data.get("medical_aid", "No Aid") or "No Aid",
@@ -483,6 +505,7 @@ class PendingImpulseFire:
     shooter_token_id: str
     mpc_stamp: float
     preview_snapshot: dict = field(default_factory=dict)
+    enqueue_seq: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -490,15 +513,18 @@ class PendingImpulseFire:
             "shooter_token_id": self.shooter_token_id,
             "mpc_stamp": self.mpc_stamp,
             "preview_snapshot": dict(self.preview_snapshot),
+            "enqueue_seq": self.enqueue_seq,
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "PendingImpulseFire":
+    def from_dict(cls, data: dict, fallback_seq: int = 0) -> "PendingImpulseFire":
+        raw_seq = data.get("enqueue_seq")
         return cls(
             fire_id=data.get("fire_id", ""),
             shooter_token_id=data.get("shooter_token_id", ""),
             mpc_stamp=float(data.get("mpc_stamp", 0.0)),
             preview_snapshot=dict(data.get("preview_snapshot", {})),
+            enqueue_seq=int(raw_seq) if raw_seq is not None else int(fallback_seq),
         )
 
 
@@ -599,6 +625,7 @@ class ImpulseCombatState:
     pending_projectiles: list[PendingProjectile] = field(default_factory=list)
     pending_grenade_explosions: list[PendingGrenadeExplosion] = field(default_factory=list)
     pending_impulse_fires: list[PendingImpulseFire] = field(default_factory=list)
+    next_fire_seq: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -609,7 +636,8 @@ class ImpulseCombatState:
             "token_runtime": {
                 tid: rt.to_dict() for tid, rt in self.token_runtime.items()
             },
-            "selected_token_id": self.selected_token_id,
+            # selected_token_id is local UI only — never sync (guest selection must not
+            # be overwritten by host). Kept on the object for in-process use.
             "shot_preview": self.shot_preview.to_dict() if self.shot_preview else None,
             "pending_projectiles": [p.to_dict() for p in self.pending_projectiles],
             "pending_grenade_explosions": [
@@ -618,6 +646,7 @@ class ImpulseCombatState:
             "pending_impulse_fires": [
                 f.to_dict() for f in self.pending_impulse_fires
             ],
+            "next_fire_seq": self.next_fire_seq,
         }
 
     @classmethod
@@ -626,6 +655,13 @@ class ImpulseCombatState:
             return cls()
         raw_rt = data.get("token_runtime", {})
         preview_raw = data.get("shot_preview")
+        raw_fires = data.get("pending_impulse_fires", [])
+        fires = [
+            PendingImpulseFire.from_dict(f, fallback_seq=idx)
+            for idx, f in enumerate(raw_fires)
+        ]
+        default_next = max((f.enqueue_seq + 1 for f in fires), default=0)
+        raw_next_seq = data.get("next_fire_seq")
         return cls(
             map_mode=data.get("map_mode", "edit"),
             phase=int(data.get("phase", 1)),
@@ -635,7 +671,7 @@ class ImpulseCombatState:
                 tid: TokenCombatRuntime.from_dict(rt)
                 for tid, rt in raw_rt.items()
             },
-            selected_token_id=data.get("selected_token_id"),
+            selected_token_id=None,
             shot_preview=PendingShotPreview.from_dict(preview_raw) if preview_raw else None,
             pending_projectiles=[
                 PendingProjectile.from_dict(p)
@@ -645,8 +681,6 @@ class ImpulseCombatState:
                 PendingGrenadeExplosion.from_dict(g)
                 for g in data.get("pending_grenade_explosions", [])
             ],
-            pending_impulse_fires=[
-                PendingImpulseFire.from_dict(f)
-                for f in data.get("pending_impulse_fires", [])
-            ],
+            pending_impulse_fires=fires,
+            next_fire_seq=int(raw_next_seq) if raw_next_seq is not None else default_next,
         )

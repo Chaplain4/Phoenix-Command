@@ -5,7 +5,6 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication
-from PyQt6.QtCore import QTimer
 
 from phoenix_command.session.bridge import GameStateBridge
 from phoenix_command.session.publisher import GameStatePublisher
@@ -69,6 +68,8 @@ def test_publish_now_single_bump() -> None:
 
 
 def test_notify_changed_debounce() -> None:
+    import time
+
     app = _qapp()
     emitted: list = []
     bridge = GameStateBridge()
@@ -80,18 +81,10 @@ def test_notify_changed_debounce() -> None:
     pub.notify_changed()
     assert emitted == []
 
-    # Spin event loop until timer fires.
-    deadline = QTimer()
-    deadline.setSingleShot(True)
-    done = {"ok": False}
-
-    def _mark():
-        done["ok"] = True
-        app.quit()
-
-    deadline.timeout.connect(_mark)
-    deadline.start(100)
-    app.exec()
-    assert done["ok"]
+    # processEvents (not app.exec): safer after P2P QThread tests on Windows.
+    deadline = time.monotonic() + 0.5
+    while time.monotonic() < deadline and len(emitted) < 1:
+        app.processEvents()
+        time.sleep(0.01)
     assert len(emitted) == 1
     assert bridge.state.revision == 1

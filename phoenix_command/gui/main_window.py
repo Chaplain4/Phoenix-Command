@@ -2,7 +2,7 @@
 
 import uuid
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
     QMainWindow,
     QWidget,
@@ -37,6 +37,7 @@ from phoenix_command.session.sync_protocol import (
     MessageType,
     SyncMessage,
     apply_message_to_state,
+    make_hello_ack,
     make_intent_nack,
     make_player_intent,
 )
@@ -54,6 +55,7 @@ class MainWindow(QMainWindow):
 
         self._session_role: str | None = None  # "host", "guest", or None
         self._player_id: str = "host"
+        self._guest_client_id: str | None = None
         self._p2p_host = None
         self._p2p_guest = None
         self._relay_client = None
@@ -61,6 +63,17 @@ class MainWindow(QMainWindow):
         self._publisher: GameStatePublisher | None = None
         self._host_dialog = None
         self._join_dialog = None
+        self._guest_host_connect_timer = QTimer(self)
+        self._guest_host_connect_timer.setSingleShot(True)
+        self._guest_host_connect_timer.timeout.connect(
+            self._on_guest_host_connect_timeout
+        )
+        self._host_answer_timers: dict[str, QTimer] = {}
+        self._host_answer_slot_id: str | None = None
+        self._sticky_host_status: str | None = None
+        self._sticky_host_status_timer: QTimer | None = None
+        # Host-only evidence for one-time legacy migration (not synced/saved).
+        self._saved_offline_players: list[PlayerInfo] = []
 
         self._create_menu_bar()
         self._create_central_widget()
@@ -210,6 +223,18 @@ class MainWindow(QMainWindow):
     def _create_status_bar(self):
         """Create status bar."""
         self.statusBar().showMessage("Ready")
+        from PyQt6.QtWidgets import QLabel
+
+        self._guest_player_label = QLabel("")
+        self._guest_player_label.setVisible(False)
+        self.statusBar().addPermanentWidget(self._guest_player_label)
+
+    def _update_guest_identity_status(self) -> None:
+        label = getattr(self, "_guest_player_label", None)
+        if label is not None:
+            label.setVisible(self._session_role == "guest" and bool(self._player_id))
+            label.setText(f"Player: {self._player_id}" if self._player_id else "")
+            label.setToolTip("Host-confirmed guest player_id")
 
     def _set_guest_mode(self, guest: bool) -> None:
         """Enable or disable editing when connected as guest."""
@@ -257,17 +282,73 @@ class MainWindow(QMainWindow):
         else:
             self._broadcast_sync_message(nack)
 
+    def _send_slot_nack(
+        self,
+        slot_id: str,
+        intent_id: str,
+        reason: str,
+        player_id: str | None = None,
+    ) -> None:
+        nack = make_intent_nack(intent_id, reason, player_id=player_id)
+        if self._p2p_host:
+            self._p2p_host.send_message_to_slot(slot_id, nack)
+        else:
+            self._broadcast_sync_message(nack)
+
     def _on_host_sync_message(self, slot_id: str, message: SyncMessage) -> None:
         if message.type == MessageType.REQUEST_STATE and self._publisher:
             # publish_now already broadcasts via _broadcast_sync_message
             self._publisher.publish_now()
-        elif message.type == MessageType.PLAYER_HELLO and message.payload:
+        elif message.type == MessageType.PLAYER_HELLO:
+            if not isinstance(message.payload, dict):
+                return
             self._handle_player_hello(slot_id, message.payload)
-        elif message.type == MessageType.PLAYER_INTENT and message.payload:
-            self._handle_player_intent(message.payload)
+        elif message.type == MessageType.PLAYER_INTENT:
+            if not isinstance(message.payload, dict):
+                return
+            payload = message.payload
+            args = payload.get("args")
+            if args is not None and not isinstance(args, dict):
+                return
+            if not all(
+                isinstance(payload.get(key), str)
+                for key in ("player_id", "intent_id", "token_id", "action")
+            ):
+                return
+            self._handle_player_intent(slot_id, payload)
 
     def _on_sync_message_received(self, message: SyncMessage) -> None:
         if self._session_role == "guest":
+            if message.type == MessageType.HELLO_ACK:
+                payload = message.payload if isinstance(message.payload, dict) else {}
+                ack_client = payload.get("client_id")
+                if ack_client is not None and ack_client != getattr(self, "_guest_client_id", None):
+                    return
+                assigned = payload.get("player_id")
+                if not isinstance(assigned, str) or not assigned:
+                    return
+                self._player_id = assigned
+                from phoenix_command.gui.app_settings import (
+                    get_guest_player_ids,
+                    set_guest_player_id,
+                    set_guest_player_ids,
+                )
+
+                set_guest_player_id(assigned)
+                pending_legacy = getattr(self, "_guest_legacy_player_id", None)
+                # Only spend the pending legacy claim when the host confirmed it.
+                # A derived-id ack must leave the map entry for a later retry.
+                if pending_legacy and assigned == pending_legacy:
+                    set_guest_player_ids(
+                        {
+                            name: pid
+                            for name, pid in get_guest_player_ids().items()
+                            if pid != pending_legacy
+                        }
+                    )
+                    self._guest_legacy_player_id = None
+                self._update_guest_identity_status()
+                return
             if message.type == MessageType.INTENT_NACK and message.payload:
                 target = message.payload.get("player_id")
                 if target and target != self._player_id:
@@ -285,13 +366,19 @@ class MainWindow(QMainWindow):
     def _pending_move_hint_text(self) -> str:
         """Guest hint when selected token has an unfinished move."""
         ic = self._game_bridge.state.impulse_combat
-        sel = ic.selected_token_id
+        sel = (
+            self.hex_map_view.get_selected_token_id()
+            if hasattr(self, "hex_map_view")
+            else ic.selected_token_id
+        )
         if not sel:
             return ""
         rt = ic.token_runtime.get(sel)
         if rt and rt.pending_id() == "move":
+            tq, tr = rt.move_target_q, rt.move_target_r
+            hex_txt = f" to ({tq},{tr})" if tq is not None and tr is not None else ""
             return (
-                "Continue Move (Do Action → Move / pick hex) — "
+                f"Continue Move{hex_txt} (Do Action → Move / pick hex) — "
                 "Next Impulse does not finish pending movement"
             )
         return ""
@@ -328,6 +415,7 @@ class MainWindow(QMainWindow):
         self.combat_zone.clear_all()
         self.combat_log.clear()
         self._game_bridge = GameStateBridge()
+        self._saved_offline_players = []
         self.hex_map_view.new_map()
         self._refresh_character_list()
         self.stats_display.clear()
@@ -340,9 +428,16 @@ class MainWindow(QMainWindow):
         dialog = SaveLoadSessionDialog("Save Session", "session.json", parent=self)
         if not dialog.exec():
             return
-        self._game_bridge.capture_from_window(self)
-        save_game_state(dialog.file_path, self._game_bridge.state)
-        self.statusBar().showMessage(f"Session saved: {dialog.file_path}")
+        path = dialog.file_path
+        try:
+            self._game_bridge.capture_from_window(self)
+            save_game_state(path, self._game_bridge.state)
+        except Exception as exc:
+            # Never let a write error abort the app or drop the live network session.
+            QMessageBox.critical(self, "Save Session", f"Could not save session:\n{exc}")
+            self.statusBar().showMessage("Save failed")
+            return
+        self.statusBar().showMessage(f"Session saved: {path}")
 
     def _load_session(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -359,8 +454,15 @@ class MainWindow(QMainWindow):
             saved_players = list(self._game_bridge.state.meta.players) if preserve_roster else None
             saved_guests = list(self._game_bridge.state.meta.connected_guests) if preserve_roster else None
             saved_host_name = self._game_bridge.state.meta.host_name if preserve_roster else None
+            saved_guest_identities = (
+                dict(self._game_bridge.state.meta.guest_identities)
+                if preserve_roster
+                else None
+            )
             prev_rev = self._game_bridge.state.revision
             state = clamp_loaded_revision(prev_rev, load_game_state(path))
+            # Replace offline evidence with this file (do not merge across loads).
+            self._set_saved_offline_players(state.meta.players)
             self._game_bridge.apply_remote_state(state, self)
             if preserve_roster and saved_players is not None:
                 apply_live_host_roster(
@@ -368,6 +470,7 @@ class MainWindow(QMainWindow):
                     players=saved_players,
                     connected_guests=saved_guests,
                     host_name=saved_host_name,
+                    guest_identities=saved_guest_identities,
                 )
                 self.hex_map_view.set_session_context(
                     self._session_role, self._player_id, self._game_bridge.state.meta.players
@@ -378,6 +481,19 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Load Failed", str(exc))
 
     def _host_session(self) -> None:
+        # Live host session: reopen invite dialog so guests can reconnect.
+        if self._session_role == "host" and self._p2p_host is not None:
+            from phoenix_command.gui.dialogs.session_dialog import HostSessionDialog
+
+            if self._host_dialog is None:
+                self._host_dialog = HostSessionDialog(parent=self)
+                self._host_dialog.answer_submitted.connect(self._on_host_answer_submitted)
+                self._host_dialog.new_invite_requested.connect(self._on_new_invite_requested)
+            self._host_dialog.show()
+            self._host_dialog.raise_()
+            self._host_dialog.activateWindow()
+            self.statusBar().showMessage("Host: session active — create/send a new invite")
+            return
         if self._session_role:
             QMessageBox.warning(self, "Session Active", "Disconnect first.")
             return
@@ -389,6 +505,11 @@ class MainWindow(QMainWindow):
         host_name = self._host_dialog.display_name
         self._player_id = "host"
         meta = self._game_bridge.state.meta
+        from phoenix_command.gui.app_settings import get_host_guest_identities
+
+        # Snapshot current window guests before wiping the live roster.
+        self._set_saved_offline_players(meta.players)
+        meta.guest_identities = get_host_guest_identities()
         meta.host_name = host_name
         meta.players = [PlayerInfo("host", host_name, is_host=True)]
         self._p2p_host = P2PSessionHost(parent=self)
@@ -400,6 +521,7 @@ class MainWindow(QMainWindow):
         self._p2p_host.invite_ready.connect(self._on_invite_ready, _q)
         self._p2p_host.guest_connected.connect(self._on_guest_connected, _q)
         self._p2p_host.guest_disconnected.connect(self._on_host_guest_disconnected, _q)
+        self._p2p_host.slot_error.connect(self._on_host_slot_error, _q)
         self._p2p_host.connection_failed.connect(self._on_connection_failed, _q)
         self._p2p_host.ice_state_changed.connect(self._on_ice_state, _q)
         self._p2p_host.set_message_handler(self._on_host_sync_message)
@@ -412,15 +534,57 @@ class MainWindow(QMainWindow):
         self._host_dialog.show()
 
     def _on_invite_ready(self, slot_id: str, code: str) -> None:
+        if self._session_role is None:
+            return
         if self._host_dialog:
+            for stale_id in [
+                sid
+                for sid, info in list(self._host_dialog._slots.items())
+                if sid != slot_id and str(info.get("status") or "") == "disconnected"
+            ]:
+                self._host_dialog.remove_slot(stale_id)
             self._host_dialog.set_invite_code(code, slot_id=slot_id)
         self.statusBar().showMessage(f"Host: invite ready ({slot_id}) — send via Discord")
 
     def _on_new_invite_requested(self) -> None:
+        if self._host_dialog and hasattr(self._host_dialog, "mark_creating_invite"):
+            self._host_dialog.mark_creating_invite()
         if self._p2p_host:
             self._p2p_host.create_invite()
 
+    def _set_temporary_host_status(self, message: str, duration_ms: int = 10_000) -> None:
+        self._sticky_host_status = message
+        timer = self.__dict__.get("_sticky_host_status_timer")
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(lambda m=message: self._expire_temporary_host_status(m))
+            self._sticky_host_status_timer = timer
+        else:
+            timer.stop()
+            timer.timeout.connect(lambda m=message: self._expire_temporary_host_status(m))
+        timer.start(duration_ms)
+
+    def _expire_temporary_host_status(self, message: str) -> None:
+        if self._sticky_host_status == message:
+            self._sticky_host_status = None
+            self.statusBar().showMessage("Host: session active — create/send a new invite")
+
+    def _clear_temporary_host_status(self) -> None:
+        timer = self.__dict__.get("_sticky_host_status_timer")
+        if timer is not None:
+            timer.stop()
+        self._sticky_host_status = None
+
     def _on_guest_connected(self, slot_id: str) -> None:
+        if self._session_role is None:
+            return
+        self._guest_disconnect_status = None
+        timer = self._host_answer_timers.get(slot_id)
+        if timer is not None:
+            timer.stop()
+            self._host_answer_timers.pop(slot_id, None)
+        self._clear_temporary_host_status()
         # Do not overwrite an existing hello:* slot status (channel-open / HELLO race).
         if self._host_dialog:
             info = self._host_dialog._slots.get(slot_id) or {}
@@ -435,6 +599,46 @@ class MainWindow(QMainWindow):
         )
         self.statusBar().showMessage(f"Host: guest slot {slot_id} connected")
         self._maybe_qa_auto_hello(slot_id)
+
+    def _on_host_slot_error(self, slot_id: str, error: str) -> None:
+        """A bad pasted answer or slot signaling error — never kill the host session."""
+        if self._session_role is None:
+            return
+        timer = self._host_answer_timers.get(slot_id)
+        if timer is not None:
+            timer.stop()
+            self._host_answer_timers.pop(slot_id, None)
+        msg = f"Host slot {slot_id}: {error}"
+        self._set_temporary_host_status(msg)
+        if self._host_dialog:
+            self._host_dialog.set_slot_status(slot_id, f"answer invalid: {error}")
+        self.statusBar().showMessage(msg)
+
+    def _on_host_answer_timeout(self, slot_id: str) -> None:
+        self._host_answer_timers.pop(slot_id, None)
+        msg = f"Host slot {slot_id}: answer timeout — create a new invite"
+        self._set_temporary_host_status(msg)
+        if self._host_dialog:
+            self._host_dialog.set_slot_status(slot_id, "answer timeout — create a new invite")
+        self.statusBar().showMessage(msg)
+        if self._p2p_host:
+            self._p2p_host.discard_slot(slot_id)
+
+    def _set_saved_offline_players(self, players) -> None:
+        """Replace offline migration evidence with non-host players from one source."""
+        self._saved_offline_players = [
+            PlayerInfo(p.player_id, p.display_name, is_host=False)
+            for p in (players or [])
+            if getattr(p, "player_id", None)
+            and not getattr(p, "is_host", False)
+            and p.player_id != "host"
+        ]
+
+    def _offline_player_for(self, player_id: str) -> PlayerInfo | None:
+        for player in self._saved_offline_players:
+            if player.player_id == player_id:
+                return player
+        return None
 
     @staticmethod
     def _qa_auto_hello_enabled() -> bool:
@@ -456,11 +660,103 @@ class MainWindow(QMainWindow):
         return True
 
     def _handle_player_hello(self, slot_id: str, payload: dict) -> None:
-        player_id = payload.get("player_id") or f"guest-{uuid.uuid4().hex[:8]}"
-        display_name = payload.get("display_name", player_id)
-        if self._p2p_host:
-            self._p2p_host.bind_player(slot_id, player_id)
+        from phoenix_command.session.guest_identity import (
+            GuestIdentityRegistry,
+            normalize_display_name,
+        )
+
+        if not isinstance(payload, dict):
+            return
+        client_id = payload.get("client_id")
+        claimed_player_id = payload.get("player_id")
+        legacy_player_id = payload.get("legacy_player_id")
+        display_name = payload.get("display_name") or claimed_player_id or "Guest"
         meta = self._game_bridge.state.meta
+        registry = GuestIdentityRegistry.from_dict(meta.guest_identities)
+
+        player_id: str | None = None
+        if claimed_player_id == "host":
+            self._reject_guest_hello(
+                slot_id, display_name, "host", "guests cannot claim host identity"
+            )
+            return
+        if client_id:
+            from phoenix_command.session.guest_identity import is_valid_guest_client_id
+
+            if not is_valid_guest_client_id(client_id):
+                self._reject_guest_hello(slot_id, display_name, claimed_player_id, "invalid guest identity")
+                return
+            player_id = registry.player_id_for(str(client_id))
+            if player_id is None:
+                legacy_live = False
+                if legacy_player_id and legacy_player_id != "host" and self._p2p_host is not None:
+                    legacy_live = any(
+                        sid != slot_id
+                        for sid in self._p2p_host.slot_ids_for_player(str(legacy_player_id))
+                    )
+                # Evidence comes from the loaded save (offline roster), not the
+                # live connected roster which Host Session resets to [host].
+                last_seen = None
+                if legacy_player_id:
+                    last_seen = self._offline_player_for(str(legacy_player_id))
+                    if last_seen is None:
+                        last_seen = meta.get_player(str(legacy_player_id))
+                same_display = last_seen is not None and normalize_display_name(
+                    last_seen.display_name
+                ) == normalize_display_name(display_name)
+                # Migration is allowed only for a previously seen display name
+                # from the save/offline roster. A free old id by itself is not
+                # enough: a fresh device must not take it by first announcement.
+                if (
+                    legacy_player_id
+                    and legacy_player_id != "host"
+                    and not legacy_live
+                    and same_display
+                    and registry.available_for_migration(str(legacy_player_id))
+                ):
+                    player_id = registry.register_with_player_id(
+                        str(client_id), str(legacy_player_id)
+                    )
+                else:
+                    player_id = registry.register(str(client_id))
+            # The host registry is the source of truth for known client ids;
+            # a stale local claimed id must not reject the hello.
+            if self._p2p_host is not None:
+                already = [
+                    sid
+                    for sid in self._p2p_host.slot_ids_for_player(player_id)
+                    if sid != slot_id
+                ]
+                if already:
+                    self._reject_guest_hello(
+                        slot_id,
+                        display_name,
+                        player_id,
+                        "guest is already connected",
+                        client_id=str(client_id),
+                    )
+                    return
+        else:
+            if not self._qa_auto_hello_enabled():
+                self._reject_guest_hello(
+                    slot_id,
+                    display_name,
+                    claimed_player_id,
+                    "join rejected: this guest did not present a stable client identity",
+                )
+                return
+            # Explicit local QA only — never used in production.
+            player_id = claimed_player_id or f"guest-{uuid.uuid4().hex[:8]}"
+
+        assert player_id is not None
+        if self._p2p_host:
+            self._p2p_host.bind_player(
+                slot_id, player_id, str(client_id) if client_id else None
+            )
+            self._p2p_host.send_message_to_slot(
+                slot_id,
+                make_hello_ack(player_id, str(client_id) if client_id else None),
+            )
         if meta.get_player(player_id) is None:
             meta.players.append(PlayerInfo(player_id, display_name, is_host=False))
         else:
@@ -469,6 +765,11 @@ class MainWindow(QMainWindow):
                     p.display_name = display_name
         meta.connected_guests = [p.display_name for p in meta.players if not p.is_host]
         self._game_bridge.state.bump_revision()
+        if client_id:
+            meta.guest_identities = registry.to_dict()
+            from phoenix_command.gui.app_settings import set_host_guest_identities
+
+            set_host_guest_identities(registry.to_dict())
         if self._host_dialog:
             self._host_dialog.set_slot_status(slot_id, f"hello: {display_name}", player_id)
         self.hex_map_view.set_session_context(
@@ -489,12 +790,71 @@ class MainWindow(QMainWindow):
         self._notify_game_state_changed(domain="meta", immediate=True)
         self._notify_game_state_changed(domain="tokens", immediate=True)
 
-    def _handle_player_intent(self, payload: dict) -> None:
-        player_id = payload.get("player_id", "")
-        intent_id = payload.get("intent_id", "")
-        token_id = payload.get("token_id", "")
-        action = payload.get("action", "")
-        args = payload.get("args") or {}
+    def _reject_guest_hello(
+        self,
+        slot_id: str,
+        display_name: str,
+        player_id: str | None,
+        reason: str,
+        *,
+        client_id: str | None = None,
+    ) -> None:
+        if self._host_dialog:
+            self._host_dialog.set_slot_status(
+                slot_id, f"rejected: {reason}", player_id
+            )
+        self.statusBar().showMessage(f"Host: rejected {display_name} — {reason}")
+        if self._p2p_host:
+            nack = make_intent_nack("hello", reason, player_id=player_id or client_id)
+            self._p2p_host.reject_slot(slot_id, nack)
+
+    def _handle_player_intent(self, slot_id: str, payload: dict) -> None:
+        if not isinstance(payload, dict):
+            return
+        # Strict protocol shape: every scalar lookup participant must be str
+        # before identity comparison, hashing, or any dict access.
+        claimed_player_id = payload.get("player_id")
+        intent_id = payload.get("intent_id")
+        token_id = payload.get("token_id")
+        action = payload.get("action")
+        args = payload.get("args")
+        if (
+            not isinstance(claimed_player_id, str)
+            or not isinstance(intent_id, str)
+            or not isinstance(token_id, str)
+            or not isinstance(action, str)
+            or (args is not None and not isinstance(args, dict))
+        ):
+            self._send_slot_nack(
+                slot_id,
+                intent_id if isinstance(intent_id, str) else "",
+                "Intent rejected: invalid protocol field type",
+                claimed_player_id if isinstance(claimed_player_id, str) else None,
+            )
+            return
+        args = args or {}
+        if action == "update_shot_preview":
+            preview_data = args.get("preview")
+            if preview_data is not None and not isinstance(preview_data, dict):
+                self._send_slot_nack(
+                    slot_id,
+                    intent_id,
+                    "Intent rejected: invalid preview payload",
+                    claimed_player_id,
+                )
+                return
+        bound_player_id = None
+        if self._p2p_host is not None:
+            bound_player_id = self._p2p_host.player_id_for_slot(slot_id)
+        if not bound_player_id or claimed_player_id != bound_player_id:
+            self._send_slot_nack(
+                slot_id,
+                intent_id,
+                "Intent rejected: player identity does not match the connected slot",
+                claimed_player_id,
+            )
+            return
+        player_id = bound_player_id
         if action == "open_shot_preview":
             ok, msg = self._host_open_shot_preview(token_id, player_id, args=args)
             if not ok:
@@ -546,8 +906,17 @@ class MainWindow(QMainWindow):
     def _on_host_answer_submitted(self, slot_id: str, answer: str) -> None:
         if self._p2p_host:
             self._p2p_host.submit_answer(slot_id, answer)
+            timer = self._host_answer_timers.get(slot_id)
+            if timer is None:
+                timer = QTimer(self)
+                timer.setSingleShot(True)
+                timer.timeout.connect(lambda sid=slot_id: self._on_host_answer_timeout(sid))
+                self._host_answer_timers[slot_id] = timer
+            timer.start(60_000)
             if self._host_dialog:
-                self._host_dialog.set_slot_status(slot_id, "answer submitted")
+                self._host_dialog.set_slot_status(
+                    slot_id, "answer submitted — waiting for guest connection"
+                )
 
     def _join_session(self) -> None:
         if self._session_role:
@@ -561,13 +930,48 @@ class MainWindow(QMainWindow):
         if not dialog.exec():
             return
 
-        self._player_id = f"guest-{uuid.uuid4().hex[:8]}"
-        self._guest_display_name = dialog.display_name
+        # One stable per-profile client id (not keyed by display name) lets the
+        # host registry keep token ownership across reconnects (BUG-23 / 03).
+        # Deleting it in QSettings makes the next Join a new player; old token
+        # ownership stays on the host for manual reassignment.
+        from phoenix_command.gui.app_settings import (
+            get_guest_client_id,
+            get_guest_player_ids,
+            set_guest_client_id,
+            set_guest_player_id,
+        )
+        from phoenix_command.session.guest_identity import (
+            lookup_legacy_player_id,
+            player_id_for_client_id,
+            resolve_guest_client_id,
+        )
+
+        client_id, created = resolve_guest_client_id(get_guest_client_id())
+        display_name = dialog.display_name
+        legacy_player_id = lookup_legacy_player_id(get_guest_player_ids(), display_name)
+        if created:
+            set_guest_client_id(client_id)
+            set_guest_player_id("")
+        elif legacy_player_id:
+            # A stale persisted session/guest_player_id is not identity proof:
+            # only the host hello-ack can re-confirm it. The legacy claim is
+            # still sent in HELLO for the host to validate against its roster.
+            set_guest_player_id("")
+        self._guest_client_id = client_id
+        self._guest_legacy_player_id = legacy_player_id
+        self._player_id = legacy_player_id or player_id_for_client_id(client_id)
+        self._guest_display_name = display_name
+        self._update_guest_identity_status()
 
         self._join_dialog = dialog
         self._p2p_guest = P2PSessionGuest(parent=self)
         # Pre-register before connect so answerer already-open bootstrap can send HELLO.
-        self._p2p_guest.set_hello_credentials(self._player_id, self._guest_display_name)
+        self._p2p_guest.set_hello_credentials(
+            self._player_id,
+            self._guest_display_name,
+            self._guest_client_id,
+            legacy_player_id,
+        )
         from PyQt6.QtCore import Qt as _Qt
         _q = _Qt.ConnectionType.QueuedConnection
         self._p2p_guest.answer_ready.connect(self._on_answer_ready, _q)
@@ -590,43 +994,94 @@ class MainWindow(QMainWindow):
         if self._join_dialog:
             self._join_dialog.set_answer_code(code)
         self.statusBar().showMessage("Guest: send answer code to host via Discord")
+        from phoenix_command.session.p2p_guest import HOST_CONNECT_TIMEOUT_MS
+
+        self._guest_host_connect_timer.start(HOST_CONNECT_TIMEOUT_MS)
+
+    def _on_guest_host_connect_timeout(self) -> None:
+        if self._session_role == "guest" and self._p2p_guest is not None:
+            self._on_connection_failed(
+                "Host did not connect after the answer. "
+                "Ask the host to paste the answer or send a new invite."
+            )
+
+    def _stop_guest_host_connect_timeout(self) -> None:
+        if hasattr(self, "_guest_host_connect_timer"):
+            self._guest_host_connect_timer.stop()
 
     def _on_guest_connected_to_host(self) -> None:
+        # Do not stop the host-connect timer here: ICE connected only means the
+        # peer connection negotiated, not that the data channel is open yet.
         self.statusBar().showMessage("Guest: ICE connected — waiting for data channel")
 
     def _on_guest_channel_open(self) -> None:
-        self.statusBar().showMessage("Guest: connected to host")
+        self._stop_guest_host_connect_timeout()
+        # Do not spend the pending legacy record or persisted guest_player_id yet:
+        # only a host HELLO_ACK proves the host still assigns this id to us.
+        self.statusBar().showMessage(f"Guest: connected to host (player {self._player_id})")
+        if self._join_dialog:
+            self._join_dialog.close()
+            self._join_dialog = None
         if self._p2p_guest:
             name = getattr(self, "_guest_display_name", None)
             if name is None and self._join_dialog:
                 name = self._join_dialog.display_name
             name = name or "Player"
             # Retry HELLO only — primary send is already-open bootstrap.
-            self._p2p_guest.send_player_hello(self._player_id, name)
+            self._p2p_guest.send_player_hello(
+                self._player_id,
+                name,
+                getattr(self, "_guest_client_id", None),
+                getattr(self, "_guest_legacy_player_id", None),
+            )
             from PyQt6.QtCore import QTimer
             QTimer.singleShot(
                 400,
                 lambda n=name: self._p2p_guest
-                and self._p2p_guest.send_player_hello(self._player_id, n),
+                and self._p2p_guest.send_player_hello(
+                    self._player_id,
+                    n,
+                    getattr(self, "_guest_client_id", None),
+                    getattr(self, "_guest_legacy_player_id", None),
+                ),
             )
 
     def _on_guest_send_failed(self, error: str) -> None:
-        self.statusBar().showMessage(f"Guest: uplink send failed — retry ({error})")
+        self.statusBar().showMessage("Guest: uplink send failed — retry")
 
     def _on_guest_disconnected(self) -> None:
         """ICE/channel drop on guest side — leave guest mode entirely."""
         self._disconnect_session()
 
     def _on_host_guest_disconnected(self, slot_id: str) -> None:
-        """Guest channel closed — update slot UI and roster."""
+        """Guest channel closed — update slot UI, roster, drop dead invite."""
+        # After File→Disconnect, QueuedConnection can deliver this after role=None
+        # and must not overwrite the final "Disconnected" status (BUG-07).
+        if self._session_role is None:
+            return
+        self._clear_temporary_host_status()
         player_id = None
         if self._p2p_host:
             player_id = self._p2p_host.player_id_for_slot(slot_id)
+        rejected = False
         if self._host_dialog:
-            self._host_dialog.set_slot_status(slot_id, "disconnected")
+            slots = getattr(self._host_dialog, "_slots", {}) or {}
+            info = slots.get(slot_id) or {}
+            status = str(info.get("status") or "")
+            rejected = status.startswith("rejected:")
+            if not rejected:
+                self._host_dialog.set_slot_status(slot_id, "disconnected")
         meta = self._game_bridge.state.meta
         if player_id:
-            meta.players = [p for p in meta.players if p.player_id != player_id]
+            other_live = []
+            if self._p2p_host:
+                other_live = [
+                    sid
+                    for sid in self._p2p_host.slot_ids_for_player(player_id)
+                    if sid != slot_id
+                ]
+            if not other_live:
+                meta.players = [p for p in meta.players if p.player_id != player_id]
         meta.connected_guests = [p.display_name for p in meta.players if not p.is_host]
         self._game_bridge.state.bump_revision()
         if self._publisher:
@@ -634,28 +1089,118 @@ class MainWindow(QMainWindow):
         self.hex_map_view.set_session_context(
             self._session_role, self._player_id, meta.players
         )
-        self.statusBar().showMessage(f"Host: guest slot {slot_id} disconnected")
+        msg = f"Host: guest slot {slot_id} disconnected — File → Host Session for a new invite"
+        self._guest_disconnect_status = msg
+        # Host-only disconnect hint must not enter the shared Combat Log (BUG-19-04).
+        self.statusBar().showMessage(msg)
+        if self._p2p_host:
+            self._p2p_host.discard_slot(slot_id)
+        if self._host_dialog and hasattr(self._host_dialog, "remove_slot") and not rejected:
+            self._host_dialog.remove_slot(slot_id)
 
     def _on_connection_failed(self, error: str) -> None:
+        # Intentional Disconnect / close while invite ICE is still running must not
+        # pop a modal (host stop interrupts run_until_complete → noisy Future error).
+        host = getattr(self, "_p2p_host", None)
+        guest = getattr(self, "_p2p_guest", None)
+        if host is None and guest is None:
+            return
+        if host is not None and getattr(host, "_shutting_down", False):
+            return
+        if guest is not None and getattr(guest, "_shutting_down", False):
+            return
         QMessageBox.critical(self, "Connection Failed", error)
         self._disconnect_session()
 
     def _on_ice_state(self, state: str) -> None:
-        role = self._session_role or "local"
+        # After Disconnect, late ICE signals must not overwrite "Disconnected".
+        if self._session_role is None:
+            return
+        role = self._session_role
+        # Do not overwrite an explicit guest-disconnect notice with ICE closed/failed.
+        if (
+            role == "host"
+            and str(state).lower() in ("closed", "failed", "disconnected")
+            and getattr(self, "_sticky_host_status", None)
+        ):
+            self.statusBar().showMessage(self._sticky_host_status)
+            return
+        if (
+            role == "host"
+            and str(state).lower() in ("closed", "failed", "disconnected")
+            and getattr(self, "_guest_disconnect_status", None)
+        ):
+            self.statusBar().showMessage(self._guest_disconnect_status)
+            return
         self.statusBar().showMessage(f"{role.title()}: ICE {state}")
 
+    def _detach_p2p_signals(self, host=None, guest=None) -> None:
+        """Drop queued network signals before stop so they cannot rewrite status."""
+        if host is not None:
+            for signal, slot in (
+                (host.invite_ready, self._on_invite_ready),
+                (host.guest_connected, self._on_guest_connected),
+                (host.guest_disconnected, self._on_host_guest_disconnected),
+                (host.slot_error, self._on_host_slot_error),
+                (host.connection_failed, self._on_connection_failed),
+                (host.ice_state_changed, self._on_ice_state),
+            ):
+                try:
+                    signal.disconnect(slot)
+                except (TypeError, RuntimeError):
+                    pass
+            host.set_message_handler(lambda *_a, **_k: None)
+        if guest is not None:
+            for signal_name, slot in (
+                ("answer_ready", self._on_answer_ready),
+                ("connected", self._on_guest_connected_to_host),
+                ("channel_open", self._on_guest_channel_open),
+                ("disconnected", self._on_guest_disconnected),
+                ("connection_failed", self._on_connection_failed),
+                ("send_failed", self._on_guest_send_failed),
+                ("ice_state_changed", self._on_ice_state),
+            ):
+                signal = getattr(guest, signal_name, None)
+                if signal is None:
+                    continue
+                try:
+                    signal.disconnect(slot)
+                except (TypeError, RuntimeError):
+                    pass
+            if hasattr(guest, "set_message_handler"):
+                guest.set_message_handler(lambda *_a, **_k: None)
+
     def _disconnect_session(self) -> None:
-        if self._p2p_host:
-            self._p2p_host.stop_session()
-            self._p2p_host = None
-        if self._p2p_guest:
-            self._p2p_guest.stop_session()
-            self._p2p_guest = None
-        if self._relay_client:
-            self._relay_client.stop_session()
-            self._relay_client = None
-        self._publisher = None
+        self._stop_guest_host_connect_timeout()
+        for timer in self._host_answer_timers.values():
+            timer.stop()
+        self._host_answer_timers.clear()
+        self._clear_temporary_host_status()
+        self._guest_disconnect_status = None
+        self._saved_offline_players = []
+        self._update_guest_identity_status()
+        # Clear role first so any signal that still slips through is ignored.
         self._session_role = None
+        host = self._p2p_host
+        guest = self._p2p_guest
+        self._detach_p2p_signals(host=host, guest=guest)
+        self._p2p_host = None
+        if host is not None:
+            host.stop_session()
+            if host.isRunning():
+                host.wait(3000)
+        self._p2p_guest = None
+        if guest is not None:
+            guest.stop_session()
+            if guest.isRunning():
+                guest.wait(3000)
+        relay = self._relay_client
+        self._relay_client = None
+        if relay is not None:
+            relay.stop_session()
+            if getattr(relay, "isRunning", lambda: False)():
+                relay.wait(3000)
+        self._publisher = None
         self._player_id = "host"
         self._set_guest_mode(False)
         self._disconnect_action.setEnabled(False)
@@ -665,11 +1210,18 @@ class MainWindow(QMainWindow):
         if self._join_dialog:
             self._join_dialog.close()
             self._join_dialog = None
+        # Final status — must be last so late ICE/guest_disconnected cannot win.
         self.statusBar().showMessage("Disconnected")
 
     def closeEvent(self, event) -> None:
-        self._disconnect_session()
-        super().closeEvent(event)
+        if getattr(self, "_close_in_progress", False):
+            event.accept()
+            return
+        self._close_in_progress = True
+        try:
+            self._disconnect_session()
+        finally:
+            event.accept()
 
     def _characters_by_name(self) -> dict:
         return {c.name: c for c in self.characters}
@@ -728,14 +1280,20 @@ class MainWindow(QMainWindow):
         return result
 
     def _on_combat_status_hint(self, message: str) -> None:
+        # Local UI hints only — never put into shared Combat Log (guests would see host tips).
         self.statusBar().showMessage(message)
-        # Target: is also logged via set_declared_target ActionResult — avoid duplicate.
-        if message.startswith("Target:"):
-            return
-        self.combat_log.append_system(message)
 
     def _select_character_for_token(self, token_id: str) -> None:
         """Align roster / stats / body diagram with the combat-selected token."""
+        if not token_id:
+            self.character_list.setCurrentRow(-1)
+            stats = getattr(self, "stats_display", None)
+            if stats is not None:
+                stats.clear()
+            body = getattr(self, "body_diagram", None)
+            if body is not None:
+                body.clear()
+            return
         tok = self.hex_map_view.get_token_state().placements.get(token_id)
         if not tok or not tok.character_name:
             return
@@ -1033,6 +1591,7 @@ class MainWindow(QMainWindow):
             ic.token_runtime,
             weapon,
             ammo,
+            self._characters_by_name(),
         )
 
     def _pick_enemy_token_id(self, shooter_id: str) -> str | None:
@@ -1058,8 +1617,8 @@ class MainWindow(QMainWindow):
     def _on_advance_impulse(self) -> None:
         if not self._is_combat_authority():
             return
-        # Flush same-impulse fires before refill clears hit-before-fire / MPC stamps.
-        self._drain_impulse_fire_queue(interactive=False)
+        # §5.7: resolve all same-impulse queued fires in ascending MPC order at end of impulse.
+        self._drain_impulse_fire_queue(interactive=True)
         engine = self._combat_engine()
         due_proj, due_grenades, wound_logs = engine.advance_impulse()
         ic = self._game_bridge.state.impulse_combat
@@ -1075,7 +1634,7 @@ class MainWindow(QMainWindow):
             self.hex_map_view.set_impulse_combat_state(ic, rebuild=False)
             self.combat_zone.refresh_cards()
             self._refresh_selected_stats()
-        sel = ic.selected_token_id
+        sel = self.hex_map_view.get_selected_token_id()
         rt = ic.token_runtime.get(sel or "")
         ac_txt = f" AC {rt.ac_remaining:.1f}" if rt else ""
         self.statusBar().showMessage(
@@ -1279,6 +1838,7 @@ class MainWindow(QMainWindow):
             ic.token_runtime,
             weapon,
             ammo,
+            self._characters_by_name(),
         )
         return preview, ""
 
@@ -1433,8 +1993,10 @@ class MainWindow(QMainWindow):
         from phoenix_command.simulations import impulse_fire_queue
         from phoenix_command.models.gear import Grenade
 
-        # Stamp MPC before fire AC spend (§5.7).
-        mpc_stamp = impulse_fire_queue.mpc_stamp_before_fire_cost(shooter_rt)
+        # Stamp §5.7 Master Phasing Count (debt + fire AC on impulse CA).
+        mpc_stamp = impulse_fire_queue.mpc_stamp_before_fire_cost(
+            shooter_rt, fire_cost_ac=plan.fire_cost
+        )
         fuse_defer = 0
         if fire_kind == "grenade" and isinstance(weapon, Grenade):
             from phoenix_command.simulations.grenade_fuse import throw_fuse_impulses
@@ -1525,14 +2087,15 @@ class MainWindow(QMainWindow):
             self._notify_game_state_changed(domain="impulse_combat", immediate=True)
             return True, "resolved"
 
-        # Immediate ballistic / impact: enqueue then drain in MPC order.
+        # §5.7: enqueue for end-of-impulse MPC resolution (resolved on Advance Impulse).
         engine = self._combat_engine()
         engine.enqueue_impulse_fire(preview.shooter_token_id, preview, mpc_stamp)
         self.combat_log.append_system(
-            f"Fire queued MPC={mpc_stamp:g} ({shooter.name})"
+            f"Fire queued for end of impulse at MPC={mpc_stamp:g} ({shooter.name})"
         )
-        self.statusBar().showMessage(f"Fire queued MPC={mpc_stamp:g}")
-        self._drain_impulse_fire_queue(interactive=interactive)
+        self.statusBar().showMessage(
+            f"Fire queued (MPC={mpc_stamp:g}) — resolves on Advance Impulse"
+        )
         _finish_grenade_hand()
         self.hex_map_view._refresh_combat_ui()
         self._notify_game_state_changed(domain="impulse_combat", immediate=True)
@@ -1553,7 +2116,9 @@ class MainWindow(QMainWindow):
         preview = PendingShotPreview.from_dict(pf.preview_snapshot)
         ic = self._game_bridge.state.impulse_combat
         shooter_rt = ic.token_runtime.get(pf.shooter_token_id)
-        cancel, reason = impulse_fire_queue.fire_should_cancel(shooter_rt)
+        cancel, reason, alm_penalty = impulse_fire_queue.resolve_mpc_fire_gate(
+            shooter_rt, shot_mpc=pf.mpc_stamp
+        )
         if cancel:
             self.combat_log.append_system(
                 f"Fire cancelled (MPC={pf.mpc_stamp:g}): {reason}"
@@ -1581,10 +2146,7 @@ class MainWindow(QMainWindow):
             )
             return
 
-        if shooter_rt and shooter_rt.hit_before_fire_this_impulse:
-            note = "-10 ALM (hit before fire this impulse)"
-            if note not in preview.notes:
-                preview.notes = list(preview.notes) + [note]
+        impulse_fire_queue.apply_mpc_injury_modifiers_to_preview(preview, alm_penalty)
 
         outcome = self._dispatch_map_fire_with_blast_review(
             preview,
@@ -1596,6 +2158,7 @@ class MainWindow(QMainWindow):
             self.hex_map_view.get_map_state(),
             ic.token_runtime,
             interactive=interactive,
+            event_mpc=pf.mpc_stamp,
         )
         # Impact / no-fuse path should not schedule; keep safety for edge cases.
         if outcome.fuse_impulses > 0 and outcome.explosive_results and not outcome.blast_cancelled:
@@ -1628,6 +2191,7 @@ class MainWindow(QMainWindow):
         token_runtime,
         *,
         interactive: bool = True,
+        event_mpc: float | None = None,
     ):
         from phoenix_command.gui.app_settings import get_show_blast_modifier_dialog
         from phoenix_command.simulations.map_fire_dispatch import (
@@ -1649,6 +2213,7 @@ class MainWindow(QMainWindow):
             token_runtime,
             apply_blast=not review,
             abs_impulse=abs_impulse,
+            event_mpc=event_mpc,
         )
         package = outcome.pending_blast
         has_victims = package and any(p.victims for p in package.passes)
@@ -1679,6 +2244,7 @@ class MainWindow(QMainWindow):
                             token_runtime,
                             mods,
                             abs_impulse=abs_impulse,
+                            event_mpc=event_mpc,
                         )
                     )
             else:
@@ -1701,9 +2267,12 @@ class MainWindow(QMainWindow):
                         f"Explosive HIT (roll {expl.roll} vs {expl.odds}%)"
                     )
                 else:
+                    if expl.scatter_hexes == 1 and expl.scatter_direction is not None:
+                        dir_note = f"hex {expl.scatter_direction}"
+                    else:
+                        dir_note = "long" if expl.is_long else "short"
                     self.combat_log.append_miss(
-                        f"Explosive miss — scatter {expl.scatter_hexes} "
-                        f"({'long' if expl.is_long else 'short'})"
+                        f"Explosive miss — scatter {expl.scatter_hexes} ({dir_note})"
                     )
         for result in outcome.shot_results:
             self._append_shot_result(result)
@@ -2052,7 +2621,7 @@ class MainWindow(QMainWindow):
         self.hex_map_view.set_impulse_combat_state(ic)
         self.hex_map_view.set_editable(self._session_role != "guest")
         if mode == "combat":
-            sel = ic.selected_token_id
+            sel = self.hex_map_view.get_selected_token_id()
             rt = ic.token_runtime.get(sel or "")
             ac_txt = f" — AC {rt.ac_remaining:.1f}" if rt else ""
             self.statusBar().showMessage(f"Combat mode (Impulse {ic.impulse + 1}/4){ac_txt}")
@@ -2067,7 +2636,7 @@ class MainWindow(QMainWindow):
         tokens = self.hex_map_view.get_token_state()
         if ic.map_mode != "combat":
             return None
-        shooter_id = ic.selected_token_id
+        shooter_id = self.hex_map_view.get_selected_token_id()
         if not shooter_id:
             return None
         shooter_tok = tokens.placements.get(shooter_id)
@@ -2248,8 +2817,59 @@ class MainWindow(QMainWindow):
         if 0 <= row < len(self.characters):
             self.stats_display.set_character(self.characters[row])
 
+    def _resync_guest_list_selection(self) -> None:
+        """Force left-list highlight onto the owned combat token's character."""
+        if self._session_role != "guest" or not hasattr(self, "hex_map_view"):
+            return
+        selected_id = self.hex_map_view.get_selected_token_id()
+        tok = self.hex_map_view.get_token_state().placements.get(selected_id or "")
+        if tok is None or tok.controlled_by != self._player_id or not tok.character_name:
+            self.character_list.blockSignals(True)
+            self.character_list.clearSelection()
+            self.character_list.setCurrentRow(-1)
+            self.character_list.blockSignals(False)
+            return
+        for i, char in enumerate(self.characters):
+            if char.name != tok.character_name:
+                continue
+            self.character_list.blockSignals(True)
+            self.character_list.clearSelection()
+            self.character_list.setCurrentRow(i)
+            item = self.character_list.item(i)
+            if item is not None:
+                item.setSelected(True)
+            self.character_list.blockSignals(False)
+            self.stats_display.set_character(char)
+            self.body_diagram.set_character(char)
+            return
+
     def _on_character_selected(self, index):
         """Display character details when selected."""
+        if self._session_role == "guest":
+            if not hasattr(self, "hex_map_view"):
+                return
+            selected_id = self.hex_map_view.get_selected_token_id()
+            tok = self.hex_map_view.get_token_state().placements.get(selected_id or "")
+            if tok is None or tok.controlled_by != self._player_id:
+                # Restore owned token panels, then defer highlight so Qt's mouse
+                # selection cannot leave the blue bar on a foreign row.
+                self._select_character_for_token("")
+                if selected_id:
+                    self._select_character_for_token(selected_id)
+                QTimer.singleShot(0, self._resync_guest_list_selection)
+                return
+            if tok.character_name:
+                for i, char in enumerate(self.characters):
+                    if char.name == tok.character_name:
+                        self.stats_display.set_character(char)
+                        self.body_diagram.set_character(char)
+                        # Immediate + deferred: Qt may apply mouse selection after
+                        # currentRowChanged, leaving a foreign row highlighted.
+                        self._resync_guest_list_selection()
+                        if index != i:
+                            QTimer.singleShot(0, self._resync_guest_list_selection)
+                        break
+                return
         if 0 <= index < len(self.characters):
             self.stats_display.set_character(self.characters[index])
             self.body_diagram.set_character(self.characters[index])

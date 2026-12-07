@@ -152,6 +152,13 @@ class HexMapView(QWidget):
         self._route_overlay_items: list = []
         self._target_overlay_items: list = []
         self._combat_callbacks = None  # set by main window
+        # Debounce combat wheel facing so 60–120° is one Table 7B action (1 AC).
+        self._facing_wheel_accum = 0
+        self._facing_wheel_token: str | None = None
+        self._facing_wheel_timer = QTimer(self)
+        self._facing_wheel_timer.setSingleShot(True)
+        self._facing_wheel_timer.setInterval(280)
+        self._facing_wheel_timer.timeout.connect(self._flush_facing_wheel)
 
         self._scene = HexMapScene()
         self._annotations = AnnotationOverlayController(self._scene)
@@ -380,6 +387,24 @@ class HexMapView(QWidget):
     def wheelEvent(self, event: QWheelEvent) -> None:
         super().wheelEvent(event)
 
+    def _flush_facing_wheel(self) -> None:
+        tid = self._facing_wheel_token
+        steps = self._facing_wheel_accum
+        self._facing_wheel_accum = 0
+        self._facing_wheel_token = None
+        if not tid or steps == 0:
+            return
+        # Clamp to ±4 steps (120°); round magnitude up to at least 2 (60°).
+        sign = 1 if steps > 0 else -1
+        mag = min(4, max(2, abs(steps)))
+        steps = sign * mag
+        action = "facing_change_60_120"
+        rt = self._impulse_combat.token_runtime.get(tid)
+        if rt and rt.firing_stance_held:
+            action = "facing_change_60_firing"
+            steps = sign * min(2, mag)  # firing stance: 60° / 2 AC per book action
+        self.combat_action_requested.emit(tid, action, {"delta_steps": steps})
+
     def _try_rotate_selected_token(self, event) -> bool:
         """Rotate selected token with mouse wheel (edit free; combat = facing action)."""
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
@@ -388,18 +413,13 @@ class HexMapView(QWidget):
             return False
         in_combat = self._impulse_combat.map_mode == "combat"
         if in_combat:
-            # Combat: wheel spends facing AC via action (not free edit mutate).
+            # Accumulate notches briefly so 120° is one 1 AC facing action (Table 7B).
             delta = 1 if event.angleDelta().y() > 0 else -1
-            steps = delta * 2  # one wheel notch = 60°
-            action = "facing_change_60_120"
-            rt = self._impulse_combat.token_runtime.get(self._selected_token_id)
-            if rt and rt.firing_stance_held:
-                action = "facing_change_60_firing"
-            self.combat_action_requested.emit(
-                self._selected_token_id,
-                action,
-                {"delta_steps": steps},
-            )
+            if self._facing_wheel_token not in (None, self._selected_token_id):
+                self._flush_facing_wheel()
+            self._facing_wheel_token = self._selected_token_id
+            self._facing_wheel_accum += delta * 2  # one notch = 60° = 2 facing steps
+            self._facing_wheel_timer.start()
             return True
         if not self._editable:
             return False
@@ -1522,16 +1542,18 @@ class HexMapView(QWidget):
     def set_impulse_combat_state(
         self, state: ImpulseCombatState, *, rebuild: bool = True
     ) -> None:
+        # Keep local selection across sync — selected_token_id is not shared state.
+        local_sel = self._selected_token_id
         self._impulse_combat = state
-        self._impulse_combat.selected_token_id = state.selected_token_id
         status = {
             tid: rt.status_label()
             for tid, rt in state.token_runtime.items()
         }
         self._scene.set_token_status(status)
-        if state.selected_token_id:
-            self._selected_token_id = state.selected_token_id
-            self._scene.set_selected_token_id(state.selected_token_id)
+        if local_sel:
+            self._selected_token_id = local_sel
+            self._impulse_combat.selected_token_id = local_sel
+            self._scene.set_selected_token_id(local_sel)
         self._refresh_combat_ui()
         in_combat = state.map_mode == "combat"
         self._update_token_movability()
@@ -1542,6 +1564,10 @@ class HexMapView(QWidget):
         self._map_mode_panel.set_host(self._session_role != "guest")
         if rebuild:
             self._rebuild_scene()
+
+    def get_selected_token_id(self) -> str | None:
+        """Local UI selection (not synced). Prefer over impulse_combat.selected_token_id."""
+        return self._selected_token_id or self._impulse_combat.selected_token_id
 
     def set_session_context(
         self,
@@ -1574,19 +1600,23 @@ class HexMapView(QWidget):
                     base = f"[{tok.side_id}] {base}"
             labels[tid] = base
         self._combat_bar.set_tokens(labels)
-        sel = self._impulse_combat.selected_token_id
+        # Prefer local UI selection; only fall back if missing/invalid for this client.
+        sel = self._selected_token_id or self._impulse_combat.selected_token_id
         if not sel or sel not in labels:
             sel = next(iter(labels), None)
-            if sel:
-                self._impulse_combat.selected_token_id = sel
         if sel:
             self._selected_token_id = sel
+            self._impulse_combat.selected_token_id = sel
             self._scene.set_selected_token_id(sel)
             self._combat_bar.select_token(sel)
             if self._combat_callbacks:
                 self._combat_bar.set_available_actions(self._combat_callbacks(sel))
         else:
+            self._selected_token_id = None
+            self._impulse_combat.selected_token_id = None
+            self._scene.set_selected_token_id(None)
             self._combat_bar.set_available_actions([])
+            self.combat_token_changed.emit("")
         self._refresh_route_overlay()
         self._refresh_target_overlay()
 
@@ -1626,6 +1656,13 @@ class HexMapView(QWidget):
         self.combat_action_requested.emit(token_id, action, args)
 
     def _on_combat_token_selected(self, token_id: str) -> None:
+        if self._session_role == "guest" and token_id:
+            tok = self._scene.token_state.placements.get(token_id)
+            if tok is None or tok.controlled_by != self._player_id:
+                current = self._selected_token_id or self._impulse_combat.selected_token_id
+                if current:
+                    self._combat_bar.select_token(current)
+                return
         self._impulse_combat.selected_token_id = token_id
         self._selected_token_id = token_id
         self._scene.set_selected_token_id(token_id)
@@ -1688,7 +1725,18 @@ class HexMapView(QWidget):
             self._set_mode(EditMode.CONDITION)
 
     def _player_options(self) -> list[tuple[str, str]]:
-        return [(p.player_id, p.display_name) for p in self._players if not p.is_host]
+        options: list[tuple[str, str]] = [
+            (p.player_id, p.display_name) for p in self._players if not p.is_host
+        ]
+        known = {pid for pid, _ in options}
+        token_state = getattr(self._scene, "token_state", None)
+        placements = getattr(token_state, "placements", {}) or {}
+        for placement in placements.values():
+            owner = getattr(placement, "controlled_by", None)
+            if owner and owner != "host" and owner not in known:
+                options.append((owner, owner))
+                known.add(owner)
+        return options
 
     def _side_options(self) -> list[tuple[str, str]]:
         return list(self._impulse_combat.sides.items())

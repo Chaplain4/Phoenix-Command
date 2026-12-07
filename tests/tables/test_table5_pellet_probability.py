@@ -1,6 +1,7 @@
-"""Tests for Table 5A pellet hit probability calculations."""
+"""Tests for Table 5A pellet/shrapnel hit probability calculations ((N + 1)% inclusive)."""
 
-import pytest
+from unittest.mock import patch
+
 from phoenix_command.tables.core.table5_auto_pellet_shrapnel import Table5AutoPelletShrapnel
 
 
@@ -8,125 +9,121 @@ class TestPelletHitProbability:
     """Test pellet hit probability calculations."""
 
     def test_guaranteed_hits_no_modifier(self):
-        """Test guaranteed hits with no size modifier."""
         guaranteed, probability = Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(25, True, 0)
         assert guaranteed == 25
         assert probability == 0
 
     def test_guaranteed_hits_positive_modifier(self):
-        """Test guaranteed hits with positive size modifier (larger target)."""
         # Base 25 is at index 3, with +2 modifier goes to index 1 (44 hits)
         guaranteed, probability = Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(25, True, 2)
         assert guaranteed == 44
         assert probability == 0
 
     def test_guaranteed_hits_negative_modifier(self):
-        """Test guaranteed hits with negative size modifier (smaller target)."""
         # Base 25 is at index 3, with -2 modifier goes to index 5 (14 hits)
         guaranteed, probability = Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(25, True, -2)
         assert guaranteed == 14
         assert probability == 0
 
     def test_probabilistic_hits_no_modifier(self):
-        """Test probabilistic hits with no size modifier."""
+        # Printed 49 -> rolls 00..49 -> 50%
         guaranteed, probability = Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(49, False, 0)
         assert guaranteed == 0
-        assert probability == 49
+        assert probability == 50
 
     def test_probabilistic_hits_positive_modifier(self):
-        """Test probabilistic hits with positive size modifier (larger target)."""
-        # Base 49 is at index 17, with +1 modifier goes to index 16 (65%)
+        # Base 49 is at index 17, +1 -> index 16 (printed 65 -> 66%)
         guaranteed, probability = Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(49, False, 1)
         assert guaranteed == 0
-        assert probability == 65
+        assert probability == 66
 
     def test_probabilistic_hits_negative_modifier(self):
-        """Test probabilistic hits with negative size modifier (smaller target)."""
-        # Base 49 is at index 17, with -1 modifier goes to index 18 (37%)
+        # Base 49 is at index 17, -1 -> index 18 (printed 37 -> 38%)
         guaranteed, probability = Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(49, False, -1)
         assert guaranteed == 0
-        assert probability == 37
+        assert probability == 38
 
     def test_probabilistic_to_guaranteed_transition(self):
-        """Test transition from probabilistic to guaranteed with large positive modifier."""
-        # Base 49 is at index 17, with +3 modifier goes to index 14 (1 guaranteed hit)
         guaranteed, probability = Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(49, False, 3)
         assert guaranteed == 1
         assert probability == 0
 
     def test_probabilistic_to_guaranteed_transition_large(self):
-        """Test transition from probabilistic to guaranteed with very large positive modifier."""
-        # Base 37 is at index 18, with +10 modifier goes to index 8 (6 guaranteed hits)
         guaranteed, probability = Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(37, False, 10)
         assert guaranteed == 6
         assert probability == 0
 
     def test_guaranteed_stays_guaranteed_with_negative_modifier(self):
-        """Test that guaranteed hits stay guaranteed even with negative modifier."""
-        # Base 5 is at index 9, with -5 modifier goes to index 14 (1 guaranteed hit)
         guaranteed, probability = Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(5, True, -5)
         assert guaranteed == 1
         assert probability == 0
 
     def test_probabilistic_minimum_with_large_negative_modifier(self):
-        """Test probabilistic hits with very large negative modifier (very small target)."""
-        # Base 87 is at index 15, with -10 modifier goes to index 25 (4%)
+        # Base 87 at index 15, -10 -> index 25 (printed 4 -> 5%)
         guaranteed, probability = Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(87, False, -10)
         assert guaranteed == 0
-        assert probability == 4
+        assert probability == 5
 
-    def test_probabilistic_zero_with_extreme_negative_modifier(self):
-        """Test probabilistic hits reaching zero with extreme negative modifier."""
-        # Base 87 is at index 15, with -15 modifier goes to index 30 (0%)
+    def test_probabilistic_zero_cell_is_one_percent(self):
+        # Base 87 at index 15, -15 -> index 30 (printed '00' == 0 -> 1% on roll 00)
         guaranteed, probability = Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(87, False, -15)
         assert guaranteed == 0
-        assert probability == 0
+        assert probability == 1
 
     def test_guaranteed_maximum_with_large_positive_modifier(self):
-        """Test guaranteed hits reaching maximum with large positive modifier."""
-        # Base 14 is at index 5, with +5 modifier goes to index 0 (58 hits)
         guaranteed, probability = Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(14, True, 5)
         assert guaranteed == 58
         assert probability == 0
 
     def test_bphc_42_with_size_mod_2(self):
-        """Test BPHC=42 with size_modifier=2 (FIRING_OVER_COVER case)."""
-        # Base 42 should find index 18 (37), with +2 goes to 16 (87%)
+        # Base 42 -> index 17 (49), +2 -> index 15 (printed 87 -> 88%)
         guaranteed, probability = Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(42, False, 2)
         assert guaranteed == 0
-        assert probability == 87
+        assert probability == 88
 
     def test_bphc_42_with_size_mod_3(self):
-        """Test BPHC=42 with size_modifier=3 (BODY case)."""
-        # Base 42 should find index 17 (49), with +3 goes to 14 (1 guaranteed)
         guaranteed, probability = Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(42, False, 3)
         assert guaranteed == 1
         assert probability == 0
 
     def test_bphc_42_with_size_mod_4(self):
-        """Test BPHC=42 with size_modifier=4 (transition to guaranteed)."""
-        # Base 42 should find index 17 (49), with +4 goes to 13 (2 guaranteed)
         guaranteed, probability = Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(42, False, 4)
         assert guaranteed == 2
         assert probability == 0
 
 
 class TestShrapnelPelletHitsConsistency:
-    """Test that get_shrapnel_pellet_hits_5a behaves consistently with probability method."""
+    """Verify exact identity between preview probability and 0..99 rolls."""
 
     def test_guaranteed_hits_returns_value(self):
-        """Test that guaranteed hits always return the guaranteed value."""
-        # With guaranteed hits, should always return the value (no randomness)
-        result = Table5AutoPelletShrapnel.get_shrapnel_pellet_hits_5a(25, True, 0)
-        assert result == 25
+        assert Table5AutoPelletShrapnel.get_shrapnel_pellet_hits_5a(25, True, 0) == 25
 
     def test_probabilistic_to_guaranteed_returns_guaranteed(self):
-        """Test that crossing to guaranteed area returns guaranteed value."""
-        # BPHC=42 with size_mod=4 should cross to guaranteed and return 2
-        result = Table5AutoPelletShrapnel.get_shrapnel_pellet_hits_5a(42, False, 4)
-        assert result == 2
+        assert Table5AutoPelletShrapnel.get_shrapnel_pellet_hits_5a(42, False, 4) == 2
 
     def test_large_guaranteed_with_positive_modifier(self):
-        """Test large guaranteed hits with positive modifier."""
-        result = Table5AutoPelletShrapnel.get_shrapnel_pellet_hits_5a(14, True, 5)
-        assert result == 58
+        assert Table5AutoPelletShrapnel.get_shrapnel_pellet_hits_5a(14, True, 5) == 58
+
+    def test_roll_and_preview_match_across_0_to_99(self):
+        for base, mod, expected_pct in ((0, 0, 1), (28, 0, 29), (49, 0, 50), (87, 0, 88)):
+            guar, prob = Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(base, False, mod)
+            assert guar == 0 and prob == expected_pct
+            hits_sum = 0
+            for r in range(100):
+                with patch(
+                    "phoenix_command.tables.core.table5_auto_pellet_shrapnel.random.randint",
+                    return_value=r,
+                ):
+                    hits_sum += Table5AutoPelletShrapnel.get_shrapnel_pellet_hits_5a(base, False, mod)
+            assert hits_sum == prob
+
+
+def test_bshc_non_printed_value_rounds_up_to_next_printed_row() -> None:
+    """House rule: a BSHC missing from the printed column uses the next printed row
+    >= BSHC (29 -> 37 -> 38%, 94 -> 87 cap -> 88%), like Table 4G's generous rows."""
+    from phoenix_command.tables.core.table5_auto_pellet_shrapnel import Table5AutoPelletShrapnel
+
+    assert Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(29, False, 0) == (0, 38)
+    assert Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(94, False, 0) == (0, 88)
+    # Exact printed value is unchanged: 28 -> 29%.
+    assert Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(28, False, 0) == (0, 29)

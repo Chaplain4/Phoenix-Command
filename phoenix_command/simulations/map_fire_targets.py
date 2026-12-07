@@ -76,15 +76,32 @@ def tokens_in_arc(
     half_angle_deg: float = 30.0,
     same_layer_only: bool = False,
     ammo=None,
+    *,
+    fof_half_angle_deg: float = 30.0,
+    aim_q: int | None = None,
+    aim_r: int | None = None,
+    primary_range_hexes: float | None = None,
+    max_depth_hexes: float = 100.0,
 ) -> list[FireTargetInfo]:
-    """
-    Enemy tokens roughly in the shooter's facing cone.
+    """Enemy tokens inside the 60° Field of Fire (§2.3) and §3.4 Arc of Fire cone.
 
-    half_angle_deg is half the cone width from facing centerline.
+    When ``aim_q``/``aim_r`` are supplied (and not on ``shooter``'s own hex), the
+    ``half_angle_deg`` Arc of Fire cone is centered on the shooter->aim bearing
+    and intersected with the ``fof_half_angle_deg`` (30°) facing cone.
     """
     runtime = token_runtime or {}
     facing_angle = facing_to_radians(shooter.facing)
-    half = math.radians(half_angle_deg)
+    fof_half = math.radians(fof_half_angle_deg)
+    if (
+        aim_q is not None
+        and aim_r is not None
+        and axial_distance(shooter.q, shooter.r, aim_q, aim_r) > 0
+    ):
+        center_angle = _hex_bearing(shooter.q, shooter.r, aim_q, aim_r, map_state)
+        half = math.radians(min(2.0 * fof_half_angle_deg, half_angle_deg))
+    else:
+        center_angle = facing_angle
+        half = math.radians(min(fof_half_angle_deg, half_angle_deg))
     mph = _meters_per_hex(map_state)
     out: list[FireTargetInfo] = []
 
@@ -95,12 +112,19 @@ def tokens_in_arc(
         range_hex = rule_range_hexes(dist_m)
         if range_hex > max_range_hexes:
             continue
+        if primary_range_hexes is not None:
+            min_depth = max(0.0, float(primary_range_hexes) - max_depth_hexes)
+            max_depth = float(primary_range_hexes) + max_depth_hexes
+            if float(range_hex) < min_depth - 1e-9 or float(range_hex) > max_depth + 1e-9:
+                continue
         if axial_distance(shooter.q, shooter.r, tok.q, tok.r) == 0:
             bearing_ok = True
         else:
             brg = _hex_bearing(shooter.q, shooter.r, tok.q, tok.r, map_state)
-            # Epsilon so flat SE neighbor at exactly +30° stays inside a ±30° cone.
-            bearing_ok = _angle_diff(brg, facing_angle) <= half + 1e-9
+            # Epsilon so flat SE neighbor at +30° stays inside a ±30° cone.
+            in_fof = _angle_diff(brg, facing_angle) <= fof_half + 1e-9
+            in_arc = _angle_diff(brg, center_angle) <= half + 1e-9
+            bearing_ok = in_fof and in_arc
         if not bearing_ok:
             continue
 
@@ -228,19 +252,27 @@ def suggest_arc_hexes(max_range: int = 10) -> float:
 def infer_fire_kind(fire_mode: str, weapon, ammo) -> str:
     """Map weapon/ammo/mode to dispatcher kind."""
     from phoenix_command.models.enums import WeaponType
-    from phoenix_command.models.gear import Grenade
+    from phoenix_command.models.gear import Grenade, Weapon
+
+    if isinstance(weapon, Grenade):
+        return "grenade"
 
     if weapon and getattr(weapon, "weapon_type", None) == WeaponType.AUTOMATIC_GRENADE_LAUNCHER:
         return "agl" if fire_mode == "auto" else "explosive"
 
-    if isinstance(weapon, Grenade) or (
-        ammo is not None and getattr(ammo, "explosive_data", None)
+    # Weapon firing explosive ammo (RPG, M79, Carl Gustaf, …) — not a hand throw.
+    if (
+        isinstance(weapon, Weapon)
+        and ammo is not None
+        and getattr(ammo, "explosive_data", None)
     ):
         if fire_mode == "auto":
             return "agl"
+        return "explosive"
+
+    if ammo is not None and getattr(ammo, "explosive_data", None) and not weapon:
         return "grenade"
-    if weapon and getattr(weapon, "weapon_type", None) == WeaponType.AUTOMATIC_GRENADE_LAUNCHER:
-        return "agl"
+
     if is_pellet_ammo(ammo):
         return "shotgun_burst" if fire_mode == "auto" else "shotgun"
     if fire_mode == "auto":

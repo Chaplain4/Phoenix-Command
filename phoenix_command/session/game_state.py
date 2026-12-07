@@ -79,12 +79,15 @@ def apply_live_host_roster(
     players: list,
     connected_guests: list[str] | None = None,
     host_name: str | None = None,
+    guest_identities: dict[str, str] | None = None,
 ) -> GameState:
     """Restore P2P roster after Load Session so Controlled-by keeps guests."""
     loaded.meta.players = list(players)
     loaded.meta.connected_guests = list(connected_guests or [])
     if host_name:
         loaded.meta.host_name = host_name
+    if guest_identities is not None:
+        loaded.meta.guest_identities = dict(guest_identities)
     return loaded
 
 

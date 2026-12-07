@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 
 from PyQt6.QtCore import QPointF, Qt
-from PyQt6.QtGui import QBrush, QColor, QFont, QPen, QPixmap, QPolygonF
+from PyQt6.QtGui import QBrush, QColor, QFont, QPen, QPixmap, QPolygonF, QTransform
 from PyQt6.QtWidgets import (
     QGraphicsEllipseItem,
     QGraphicsItem,
@@ -61,6 +61,7 @@ class TokenGraphicsItem(QGraphicsPixmapItem):
         self._label.setPos(-20, self.pixmap().height() / 2)
         self._status = None
         self.set_status_text(status_text or "")
+        # Parent rotation is applied to labels — _apply_facing counter-rotates them (BUG-25).
         self._selection_ring = self._make_selection_ring()
         self._facing_arrow = self._make_facing_arrow()
         self._apply_facing()
@@ -87,6 +88,7 @@ class TokenGraphicsItem(QGraphicsPixmapItem):
         else:
             self._status.setPlainText(text)
             self._status.setVisible(bool(text))
+        self._sync_overlay_text(self.rotation())
 
     def _make_selection_ring(self) -> QGraphicsEllipseItem:
         w = self.pixmap().width()
@@ -140,14 +142,44 @@ class TokenGraphicsItem(QGraphicsPixmapItem):
 
     def _apply_facing(self):
         self.setTransformOriginPoint(self.boundingRect().center())
-        self.setRotation(facing_to_degrees(self.token.facing, self._orientation))
+        degrees = facing_to_degrees(self.token.facing, self._orientation)
+        self.setRotation(degrees)
         if self._facing_arrow:
             self._facing_arrow.setPos(self.pixmap().width() / 2, self.pixmap().height() / 2)
+        self._sync_overlay_text(degrees)
+
+    def _sync_overlay_text(self, token_degrees: float) -> None:
+        """Keep label/status upright and anchored under the token while it rotates.
+
+        Child text items inherit the token's rotation. Counter-rotate them by the
+        same angle and move their centers so the on-screen anchor stays put (BUG-25).
+        Facing arrow is not touched — it must rotate with the token.
+        """
+        w = float(self.pixmap().width())
+        h = float(self.pixmap().height())
+        pivot = QPointF(w / 2, h / 2)
+        undo = QTransform().rotate(-token_degrees)
+        anchors = (
+            (self._label, QPointF(-20, h / 2)),
+            (self._status, QPointF(-24, h / 2 + 14)),
+        )
+        for item, anchor in anchors:
+            if item is None:
+                continue
+            center = item.boundingRect().center()
+            item.setTransformOriginPoint(center)
+            item.setRotation(-token_degrees)
+            # Desired unrotated center in token-local coords, then rotate it into
+            # the token's pivot frame so the scene position matches the upright layout.
+            v = (anchor + center) - pivot
+            rotated = undo.map(v)
+            item.setPos(pivot + rotated - center)
 
     def set_preview_rotation(self, degrees: float) -> None:
         """Temporary continuous rotation while dragging the gizmo rotate handle."""
         self.setTransformOriginPoint(self.boundingRect().center())
         self.setRotation(degrees)
+        self._sync_overlay_text(degrees)
 
     def apply_pixmap_size(self, width: float, height: float) -> None:
         """Live-resize pixmap from native art during gizmo drag."""
@@ -174,9 +206,7 @@ class TokenGraphicsItem(QGraphicsPixmapItem):
             )
         if self._facing_arrow:
             self._facing_arrow.setPos(self.pixmap().width() / 2, self.pixmap().height() / 2)
-        self._label.setPos(-20, self.pixmap().height() / 2)
-        if self._status:
-            self._status.setPos(-24, self.pixmap().height() / 2 + 14)
+        self._sync_overlay_text(self.rotation())
 
     def set_token_selected(self, selected: bool) -> None:
         self.setSelected(selected)

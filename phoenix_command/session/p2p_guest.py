@@ -10,11 +10,24 @@ from typing import Callable
 from PyQt6.QtCore import QThread, Qt, pyqtSignal
 
 from phoenix_command.session.p2p_config import create_peer_connection
-from phoenix_command.session.signaling_manual import decode_signaling_payload, encode_signaling_payload
+from phoenix_command.session.signaling_manual import (
+    ANSWER_NOT_INVITE_MESSAGE,
+    INVITE_DAMAGED_MESSAGE,
+    SDP_NOT_USABLE_MESSAGE,
+    decode_signaling_payload,
+    encode_signaling_payload,
+    looks_like_sdp,
+)
 from phoenix_command.session.sync_protocol import MessageType, SyncMessage, encode_message, make_player_hello
 from phoenix_command.session.transport import MessageTransport
 
 logger = logging.getLogger(__name__)
+
+# Upper bound for invite → answer (BUG-24). ICE gathering has its own 10 s cap inside.
+CONNECT_TIMEOUT_S = 30.0
+# Upper bound for waiting for the host after the guest answer was produced (BUG-2026-11-19-02).
+# BUG-2026-12-03-05: 60 s now — Discord copy/paste and slower channel start need headroom.
+HOST_CONNECT_TIMEOUT_MS = 60_000
 
 
 class P2PSessionGuest(QThread):
@@ -46,6 +59,8 @@ class P2PSessionGuest(QThread):
         self._loop_ready = threading.Event()
         self._hello_player_id: str | None = None
         self._hello_display_name: str | None = None
+        self._hello_client_id: str | None = None
+        self._hello_legacy_player_id: str | None = None
         self._channel_bootstrapped = False
         self._outbound_queue: list[SyncMessage] = []
         self.message_received.connect(
@@ -55,10 +70,20 @@ class P2PSessionGuest(QThread):
     def set_message_handler(self, handler: Callable[[SyncMessage], None]) -> None:
         self._on_message = handler
 
-    def set_hello_credentials(self, player_id: str, display_name: str) -> None:
+    def set_hello_credentials(
+        self,
+        player_id: str,
+        display_name: str,
+        client_id: str | None = None,
+        legacy_player_id: str | None = None,
+    ) -> None:
         """Store hello payload before connect so bootstrap can send immediately."""
         self._hello_player_id = player_id
         self._hello_display_name = display_name
+        if client_id is not None:
+            self._hello_client_id = client_id
+        if legacy_player_id is not None:
+            self._hello_legacy_player_id = legacy_player_id
 
     def _dispatch_message(self, message: SyncMessage) -> None:
         if self._on_message is not None:
@@ -84,16 +109,36 @@ class P2PSessionGuest(QThread):
             self.connection_failed.emit("Guest event loop failed to start")
             return
         self._channel_bootstrapped = False
-        asyncio.run_coroutine_threadsafe(
+        future = asyncio.run_coroutine_threadsafe(
             self._connect(invite_code), self._loop
         )
+        # Keep the Future: an unread exception would otherwise vanish silently (BUG-24).
+        future.add_done_callback(self._on_connect_done)
+
+    def _on_connect_done(self, future) -> None:
+        if future.cancelled():
+            return
+        exc = future.exception()
+        if exc is not None:
+            logger.warning("Guest connect failed: %s", exc)
+            self.connection_failed.emit(
+                "Could not connect. Check the invite and host answer."
+            )
 
     async def _connect(self, invite_code: str) -> None:
         from aiortc import RTCSessionDescription
 
-        payload_type, offer_sdp = decode_signaling_payload(invite_code)
+        try:
+            payload_type, offer_sdp = decode_signaling_payload(invite_code)
+        except Exception as exc:
+            logger.warning("Invalid invite code: %s", exc)
+            self.connection_failed.emit(INVITE_DAMAGED_MESSAGE)
+            return
         if payload_type != "offer":
-            self.connection_failed.emit("Expected invite (offer) code from host")
+            self.connection_failed.emit(ANSWER_NOT_INVITE_MESSAGE)
+            return
+        if not looks_like_sdp(offer_sdp):
+            self.connection_failed.emit(SDP_NOT_USABLE_MESSAGE)
             return
 
         pc = create_peer_connection()
@@ -111,14 +156,37 @@ class P2PSessionGuest(QThread):
         def on_datachannel(channel) -> None:
             self._on_datachannel(channel)
 
+        try:
+            await asyncio.wait_for(
+                self._build_answer(pc, offer_sdp, RTCSessionDescription),
+                timeout=CONNECT_TIMEOUT_S,
+            )
+        except asyncio.TimeoutError:
+            logger.warning("Guest answer timed out after %.0fs", CONNECT_TIMEOUT_S)
+            self.connection_failed.emit(
+                "Connect timed out — check the invite and try again"
+            )
+            await self._close_pc(pc)
+        except Exception as exc:
+            logger.warning("Guest answer failed: %s", exc)
+            self.connection_failed.emit(INVITE_DAMAGED_MESSAGE)
+            await self._close_pc(pc)
+
+    async def _build_answer(self, pc, offer_sdp: str, rtc_session_description) -> None:
         await pc.setRemoteDescription(
-            RTCSessionDescription(sdp=offer_sdp, type="offer")
+            rtc_session_description(sdp=offer_sdp, type="offer")
         )
         answer = await pc.createAnswer()
         await pc.setLocalDescription(answer)
         await self._wait_ice_gathering(pc)
         code = encode_signaling_payload(pc.localDescription.sdp, "answer")
         self.answer_ready.emit(code)
+
+    async def _close_pc(self, pc) -> None:
+        try:
+            await pc.close()
+        except Exception:
+            logger.debug("Guest PC close after failed connect", exc_info=True)
 
     def _on_datachannel(self, channel) -> None:
         """Handle incoming host datachannel (testable without full WebRTC)."""
@@ -219,9 +287,15 @@ class P2PSessionGuest(QThread):
                 self.send_failed.emit(str(exc))
                 break
 
-    def send_player_hello(self, player_id: str, display_name: str) -> None:
+    def send_player_hello(
+        self,
+        player_id: str,
+        display_name: str,
+        client_id: str | None = None,
+        legacy_player_id: str | None = None,
+    ) -> None:
         """Update credentials and send HELLO if channel is already open."""
-        self.set_hello_credentials(player_id, display_name)
+        self.set_hello_credentials(player_id, display_name, client_id, legacy_player_id)
         if self._channel and self._channel.readyState == "open":
             if self._loop is not None:
                 asyncio.run_coroutine_threadsafe(self._async_send_hello(), self._loop)
@@ -237,6 +311,8 @@ class P2PSessionGuest(QThread):
         msg = make_player_hello(
             self._hello_player_id,
             self._hello_display_name or self._hello_player_id,
+            self._hello_client_id,
+            self._hello_legacy_player_id,
         )
         try:
             self._channel.send(encode_message(msg).decode("utf-8"))
@@ -253,13 +329,20 @@ class P2PSessionGuest(QThread):
             self._channel.send(encode_message(msg).decode("utf-8"))
 
     def stop_session(self) -> None:
-        if self._loop is None:
-            return
+        """Stop the asyncio loop and join this QThread (safe for window teardown)."""
+        if self.isRunning() and self._loop is None:
+            self._loop_ready.wait(2.0)
+        loop = self._loop
+        if loop is not None:
 
-        async def _close() -> None:
-            if self._pc:
-                await self._pc.close()
-            self._loop.stop()
+            async def _close() -> None:
+                if self._pc:
+                    await self._pc.close()
+                loop.stop()
 
-        asyncio.run_coroutine_threadsafe(_close(), self._loop)
-        self.wait(3000)
+            try:
+                asyncio.run_coroutine_threadsafe(_close(), loop)
+            except RuntimeError:
+                pass
+        if self.isRunning():
+            self.wait(3000)

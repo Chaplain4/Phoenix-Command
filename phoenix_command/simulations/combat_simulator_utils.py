@@ -4,7 +4,7 @@ import random
 from typing import Optional, List
 
 from phoenix_command.models.character import Character
-from phoenix_command.models.enums import ShotType, TargetExposure, AccuracyModifiers, IncapacitationEffect, SituationStanceModifier4B, BlastModifier, AdvancedHitLocation
+from phoenix_command.models.enums import ShotType, TargetExposure, AccuracyModifiers, IncapacitationEffect, SituationStanceModifier4B, BlastModifier, AdvancedHitLocation, WeaponType
 from phoenix_command.models.gear import Weapon, AmmoType, BallisticData, Armor, Grenade
 from phoenix_command.models.hit_result_advanced import ShotParameters, ShotResult, TargetGroup, BurstElevationResult, DamageResult
 from phoenix_command.tables.advanced_damage_tables.advanced_damage_calculator import AdvancedDamageCalculator
@@ -84,47 +84,84 @@ class CombatSimulatorUtils:
         return worst, worst_time
 
     @staticmethod
+    def cap_hits_proportionally(
+        original_hits: List[int],
+        cap: int,
+        tie_breakers: Optional[List[float]] = None,
+    ) -> List[int]:
+        """Cap total hits/pellets to ``cap`` proportionally to ``original_hits``.
+
+        Guarantees ``0 <= new_hits[i] <= original_hits[i]`` and ``sum(new_hits) == min(sum(pos), max(0, cap))``.
+        """
+        pos = [max(0, int(h)) for h in original_hits]
+        if cap <= 0 or not pos:
+            return [0] * len(pos)
+        total = sum(pos)
+        if total <= cap:
+            return pos
+
+        raw = [cap * h / total for h in pos]
+        base = [min(h, int(x)) for h, x in zip(pos, raw)]
+        rem = cap - sum(base)
+        ties = (
+            tie_breakers
+            if tie_breakers is not None and len(tie_breakers) == len(pos)
+            else [0.0] * len(pos)
+        )
+        order = sorted(
+            range(len(pos)),
+            key=lambda i: (raw[i] - base[i], ties[i], -i),
+            reverse=True,
+        )
+        for i in order:
+            if rem <= 0:
+                break
+            if base[i] < pos[i]:
+                base[i] += 1
+                rem -= 1
+        return base
+
+    @staticmethod
     def redistribute_hits_by_eal(
             shooter: Character,
             weapon: Weapon,
             target_hits: List[tuple[int, int, Character, int, TargetExposure, ShotParameters, bool]],
             sab_penalty: int,
-            log: List[str]
+            log: List[str],
+            precomputed_eals: Optional[List[int]] = None,
     ) -> List[tuple[int, int, Character, int, TargetExposure, ShotParameters, bool]]:
-        """Redistribute hits proportionally by EAL if total exceeds weapon ROF."""
-        total_hits = sum(h[1] for h in target_hits)
-        if total_hits <= weapon.full_auto_rof:
-            log.append(f"[Redistribute] Total hits {total_hits} <= ROF {weapon.full_auto_rof}, no redistribution needed")
+        """Cap pattern/bullet hits to weapon ROF proportionally to original hits (tie-break by EAL)."""
+        rof = int(weapon.full_auto_rof or 1)
+        total_hits = sum(max(0, h[1]) for h in target_hits)
+        if total_hits <= rof and all(h[1] > 0 for h in target_hits):
+            log.append(f"[Redistribute] Total hits {total_hits} <= ROF {rof}, no redistribution needed")
             return target_hits
 
-        log.append(f"[Redistribute] Total hits {total_hits} > ROF {weapon.full_auto_rof}, redistributing...")
+        log.append(f"[Redistribute] Total hits {total_hits} > ROF {rof}, redistributing...")
 
-        # Calculate EAL for each target
-        target_eals = []
-        for idx, hits, target, rng, exposure, shot_params, front in target_hits:
-            eal = CombatSimulatorUtils.calculate_eal(
-                shooter, target, weapon, rng, exposure, shot_params,
-                AccuracyModifiers.AUTO_ELEV, []  # Empty log for internal calculation
-            ) - sab_penalty
-            target_eals.append(eal)
-            log.append(f"  Target {target.name}: EAL={eal}")
+        if precomputed_eals is not None and len(precomputed_eals) == len(target_hits):
+            target_eals = list(precomputed_eals)
+        else:
+            target_eals = []
+            for idx, hits, target, rng, exposure, shot_params, front in target_hits:
+                eal = CombatSimulatorUtils.calculate_eal(
+                    shooter, target, weapon, rng, exposure, shot_params,
+                    AccuracyModifiers.AUTO_ELEV, []
+                ) - sab_penalty
+                target_eals.append(eal)
 
-        # Redistribute hits proportionally to EAL
-        total_eal = sum(target_eals)
+        capped = CombatSimulatorUtils.cap_hits_proportionally(
+            [h[1] for h in target_hits],
+            rof,
+            [float(e) for e in target_eals],
+        )
         redistributed_hits = []
-        remaining_rof = weapon.full_auto_rof
-
-        for i, (eal, (idx, hits, target, rng, exposure, shot_params, front)) in enumerate(
-                zip(target_eals, target_hits)):
-            if i == len(target_eals) - 1:
-                new_hits = remaining_rof
-            else:
-                proportion = eal / total_eal if total_eal > 0 else 1.0 / len(target_eals)
-                new_hits = max(1, int(weapon.full_auto_rof * proportion))
-                remaining_rof -= new_hits
-
-            log.append(f"  Target {target.name}: {hits} -> {new_hits} hits")
-            redistributed_hits.append((idx, new_hits, target, rng, exposure, shot_params, front))
+        for new_hits, eal, (idx, hits, target, rng, exposure, shot_params, front) in zip(
+            capped, target_eals, target_hits
+        ):
+            log.append(f"  Target {target.name} (EAL={eal}): {hits} -> {new_hits} hits")
+            if new_hits > 0:
+                redistributed_hits.append((idx, new_hits, target, rng, exposure, shot_params, front))
 
         return redistributed_hits
 
@@ -139,14 +176,16 @@ class CombatSimulatorUtils:
             arc_of_fire: float,
             sab_penalty: int,
             salm: Optional[int],
-            log: List[str]
+            log: List[str],
+            elevation_roll: Optional[int] = None,
     ) -> BurstElevationResult:
         """Check elevation for shotgun burst and get hits."""
         log.append(f"[Shotgun Burst Elevation] Target: {target.name}, Range: {range_hexes}, SALM: {salm}")
 
         if salm is not None:
             eal = CombatSimulatorUtils.calculate_shotgun_eal(
-                shooter, target, weapon, range_hexes, exposure, shot_params, salm, sab_penalty, log
+                shooter, target, weapon, range_hexes, exposure, shot_params, salm, sab_penalty, log,
+                is_burst=True,
             )
         else:
             eal = CombatSimulatorUtils.calculate_eal(
@@ -154,7 +193,9 @@ class CombatSimulatorUtils:
             ) - sab_penalty
             log.append(f"  SAB penalty: -{sab_penalty}, Final EAL: {eal}")
 
-        return CombatSimulatorUtils.check_elevation_and_calculate_hits(eal, exposure, weapon, arc_of_fire, log)
+        return CombatSimulatorUtils.check_elevation_and_calculate_hits(
+            eal, exposure, weapon, arc_of_fire, log, elevation_roll=elevation_roll
+        )
 
     @staticmethod
     def get_shotgun_data_at_range(
@@ -188,18 +229,27 @@ class CombatSimulatorUtils:
             shot_params: ShotParameters,
             salm: int,
             sab_penalty: int = 0,
-            log: List[str] = None
+            log: List[str] = None,
+            *,
+            is_burst: bool = False,
     ) -> int:
-        """Calculate EAL for shotgun using larger of Target Size ALM or SALM."""
+        """Calculate EAL for shotgun using larger of Target Size ALM or SALM.
+
+        Auto/burst uses Auto Elevation column (§3.5); single uses Target Size.
+        """
         if log is None:
             log = []
 
+        col = (
+            AccuracyModifiers.AUTO_ELEV
+            if is_burst
+            else AccuracyModifiers.TARGET_SIZE
+        )
         target_size_alm = Table4AdvancedOddsOfHitting.get_standard_target_size_modifier_4e(
-            exposure, AccuracyModifiers.AUTO_ELEV if sab_penalty else AccuracyModifiers.TARGET_SIZE
+            exposure, col
         )
         eal_base = CombatSimulatorUtils.calculate_eal(
-            shooter, target, weapon, range_hexes, exposure, shot_params,
-            AccuracyModifiers.AUTO_ELEV if sab_penalty else AccuracyModifiers.TARGET_SIZE, log
+            shooter, target, weapon, range_hexes, exposure, shot_params, col, log
         )
 
         effective_size_alm = max(target_size_alm, salm)
@@ -207,7 +257,7 @@ class CombatSimulatorUtils:
 
         log.append(f"[Shotgun EAL] Base EAL: {eal_base}, Target Size ALM: {target_size_alm}, SALM: {salm}")
         log.append(f"  Using max({target_size_alm}, {salm}) = {effective_size_alm}")
-        log.append(f"  SAB penalty: {sab_penalty}, Final EAL: {result}")
+        log.append(f"  Column: {col.name}, SAB penalty: {sab_penalty}, Final EAL: {result}")
 
         return result
 
@@ -221,7 +271,8 @@ class CombatSimulatorUtils:
             shot_params: ShotParameters,
             arc_of_fire: float,
             sab_penalty: int,
-            log: List[str]
+            log: List[str],
+            elevation_roll: Optional[int] = None,
     ) -> BurstElevationResult:
         """Check elevation and calculate hits for burst fire."""
         log.append(f"[Burst Elevation] Target: {target.name}, Range: {range_hexes}")
@@ -233,7 +284,47 @@ class CombatSimulatorUtils:
 
         log.append(f"  SAB penalty: -{sab_penalty}, Final EAL: {eal}")
 
-        return CombatSimulatorUtils.check_elevation_and_calculate_hits(eal, exposure, weapon, arc_of_fire, log)
+        return CombatSimulatorUtils.check_elevation_and_calculate_hits(
+            eal, exposure, weapon, arc_of_fire, log, elevation_roll=elevation_roll
+        )
+
+    _MA_STANCES = (
+        SituationStanceModifier4B.STANDING,
+        SituationStanceModifier4B.STANDING_AND_BRACED,
+        SituationStanceModifier4B.KNEELING,
+        SituationStanceModifier4B.KNEELING_AND_BRACED,
+        SituationStanceModifier4B.PRONE,
+        SituationStanceModifier4B.PRONE_AND_BRACED,
+        SituationStanceModifier4B.FIRING_FROM_THE_HIP,
+    )
+
+    @staticmethod
+    def stance_for_min_arc(shot_params: ShotParameters) -> Optional[SituationStanceModifier4B]:
+        """First stance modifier that Table 9C (Effective MA) understands."""
+        for mod in shot_params.situation_stance_modifiers:
+            if mod in CombatSimulatorUtils._MA_STANCES:
+                return mod
+        return None
+
+    @staticmethod
+    def resolve_final_arc(
+        min_arc: float,
+        weapon_type: WeaponType,
+        stance: Optional[SituationStanceModifier4B],
+        strength: int,
+        is_moving: bool,
+        arc_of_fire: Optional[float] = None,
+    ) -> tuple[float, float]:
+        """§6.4 / Table 9C: return ``(effective_ma, final_arc)``.
+
+        Single source for roll, probability and map-preview paths so the previewed
+        Table 5A odds always match the arc that is actually rolled.
+        """
+        effective_ma = EffectiveMinimumArc().get_effective_ma(
+            min_arc, weapon_type, stance, strength, False, is_moving
+        )
+        final_arc = max(arc_of_fire, effective_ma) if arc_of_fire is not None else effective_ma
+        return effective_ma, final_arc
 
     @staticmethod
     def setup_burst_fire(
@@ -257,24 +348,15 @@ class CombatSimulatorUtils:
 
         shot_params = target_group.shot_params_list[0]
 
-        stance = None
-        for mod in shot_params.situation_stance_modifiers:
-            if mod in (SituationStanceModifier4B.STANDING, SituationStanceModifier4B.STANDING_AND_BRACED,
-                      SituationStanceModifier4B.KNEELING, SituationStanceModifier4B.KNEELING_AND_BRACED,
-                      SituationStanceModifier4B.PRONE, SituationStanceModifier4B.PRONE_AND_BRACED,
-                      SituationStanceModifier4B.FIRING_FROM_THE_HIP):
-                stance = mod
-                break
-        
-        is_moving = shot_params.shooter_speed_hex_per_impulse > 0
-        
-        effective_ma = EffectiveMinimumArc().get_effective_ma(
-            min_arc, weapon.weapon_type, stance, shooter.strength, False, is_moving
-        )
-        
-        log.append(f"  Stance: {stance}, Moving: {is_moving}, Effective MA: {effective_ma}")
+        stance = CombatSimulatorUtils.stance_for_min_arc(shot_params)
 
-        final_arc = max(arc_of_fire, effective_ma) if arc_of_fire is not None else effective_ma
+        is_moving = shot_params.shooter_speed_hex_per_impulse > 0
+
+        effective_ma, final_arc = CombatSimulatorUtils.resolve_final_arc(
+            min_arc, weapon.weapon_type, stance, shooter.strength, is_moving, arc_of_fire
+        )
+
+        log.append(f"  Stance: {stance}, Moving: {is_moving}, Effective MA: {effective_ma}")
         log.append(f"  Requested arc: {arc_of_fire}, Final arc of fire: {final_arc}")
 
         return sab_penalty, final_arc
@@ -402,16 +484,19 @@ class CombatSimulatorUtils:
             log.append("  No incapacitation chance")
             return None
         
+        # §2.7: incapacitated if roll < IC (0–99). §5.13: same Knockout Roll
+        # indexes the Incapacitation Effects Table (no second roll).
         roll = random.randint(0, 99)
-        log.append(f"  Incapacitation chance: {chance}%, Roll: {roll}")
+        log.append(f"  Incapacitation chance: {chance}%, Knockout Roll: {roll}")
 
         if roll >= chance:
             log.append(f"  Roll {roll} >= {chance}, no incapacitation")
             return None
-        
-        effect_roll = random.randint(0, 99)
-        effect = Table8HealingAndRecovery.get_incapacitation_effect(pd_with_shock, target.knockout_value, effect_roll)
-        log.append(f"  Effect roll: {effect_roll}, Result: {effect.name if effect else 'None'}")
+
+        effect = Table8HealingAndRecovery.get_incapacitation_effect(
+            pd_with_shock, target.knockout_value, roll
+        )
+        log.append(f"  Effect from KO roll {roll}: {effect.name if effect else 'None'}")
 
         return effect
 
@@ -461,9 +546,8 @@ class CombatSimulatorUtils:
             )
             damage_result.damage = 0
             incap_effect = None
-            recovery = Table8HealingAndRecovery.get_critical_time_period_and_recovery_chance_8a(
-                target.physical_damage_total, target.health
-            )
+            # PD 0 / no flesh hit → no CTP clock (Table 8A starts at DT 5).
+            recovery = None
             return damage_result, incap_effect, recovery, None, None
 
         epen = pen_after_cover
@@ -625,16 +709,19 @@ class CombatSimulatorUtils:
         exposure: TargetExposure,
         weapon: Weapon,
         arc_of_fire: float,
-        log: List[str]
+        log: List[str],
+        elevation_roll: Optional[int] = None,
     ) -> BurstElevationResult:
         """Check elevation and calculate hits for burst fire."""
-        odds = Table4AdvancedOddsOfHitting.get_odds_of_hitting_4g(eal, ShotType.BURST)
-        roll = random.randint(0, 99)
+        threshold = Table4AdvancedOddsOfHitting.get_hit_roll_threshold_4g(eal, ShotType.BURST)
+        odds = Table4AdvancedOddsOfHitting.get_hit_probability_percent_4g(eal, ShotType.BURST)
+        roll = elevation_roll if elevation_roll is not None else random.randint(0, 99)
+        thr_txt = f"{threshold:02d}" if threshold is not None else "—"
 
-        log.append(f"  Elevation check: EAL {eal}, Odds {odds}%, Roll {roll}")
+        log.append(f"  Elevation check: EAL {eal}, Threshold {thr_txt} ({odds}%), Roll {roll}")
 
-        if roll > odds:
-            log.append(f"  Miss! Roll {roll} > Odds {odds}")
+        if threshold is None or roll > threshold:
+            log.append(f"  Miss! Roll {roll} > Threshold {thr_txt}")
             return BurstElevationResult(hit=False, eal=eal, odds=odds, roll=roll, hits=0)
         
         auto_width_modifier = Table4AdvancedOddsOfHitting.get_standard_target_size_modifier_4e(
@@ -714,7 +801,7 @@ class CombatSimulatorUtils:
                 pellet_hits = Table5AutoPelletShrapnel.get_shrapnel_pellet_hits_5a(
                     int(bphc), False, target_size_modifier
                 )
-                pellet_roll = random.randint(0, 99)
+                pellet_roll = int(Table5AutoPelletShrapnel.last_roll)
                 log.append(f"  {target.name}: BPHC {bphc}, Size mod {target_size_modifier}, Roll {pellet_roll}, Hits: {pellet_hits}")
 
             if pellet_hits > 0:
@@ -728,23 +815,25 @@ class CombatSimulatorUtils:
         pellet_count: int,
         log: List[str]
     ) -> List[tuple[int, int, Character, int, TargetExposure, ShotParameters, bool, int]]:
-        """Redistribute pellet hits if total exceeds pellet count."""
-        total_hits = sum(h[1] for h in pellet_hits_data)
-        if total_hits <= pellet_count:
+        """Redistribute pellet hits if total exceeds pellet count (§3.7)."""
+        total_hits = sum(max(0, h[1]) for h in pellet_hits_data)
+        if total_hits <= pellet_count and all(h[1] > 0 for h in pellet_hits_data):
             return pellet_hits_data
-        
+
         log.append(f"  Redistributing pellets: {total_hits} > {pellet_count}")
+        capped = CombatSimulatorUtils.cap_hits_proportionally(
+            [h[1] for h in pellet_hits_data],
+            pellet_count,
+            [-float(h[3]) for h in pellet_hits_data],
+        )
 
         redistributed = []
-        remaining = pellet_count
-        for i, (idx, hits, target, rng, exposure, params, front, pellet_roll) in enumerate(pellet_hits_data):
-            if i == len(pellet_hits_data) - 1:
-                new_hits = remaining
-            else:
-                new_hits = max(1, int(pellet_count * (hits / total_hits)))
-                remaining -= new_hits
+        for new_hits, (idx, hits, target, rng, exposure, params, front, pellet_roll) in zip(
+            capped, pellet_hits_data
+        ):
             log.append(f"    {target.name}: {hits} -> {new_hits}")
-            redistributed.append((idx, new_hits, target, rng, exposure, params, front, pellet_roll))
+            if new_hits > 0:
+                redistributed.append((idx, new_hits, target, rng, exposure, params, front, pellet_roll))
         return redistributed
 
     @staticmethod
@@ -862,6 +951,11 @@ class CombatSimulatorUtils:
         """Process shrapnel hits from explosion."""
         log.append(f"[Shrapnel] Target: {target.name}, BSHC: {bshc}, Range: {range_from_burst}")
 
+        dc = ammo.get_explosion_dc(range_from_burst)
+        if dc <= 0:
+            log.append("  Shrapnel skipped (DC=0 / concussion-only ring)")
+            return []
+
         target_size_modifier = Table4AdvancedOddsOfHitting.get_standard_target_size_modifier_4e(
             exposure, AccuracyModifiers.AUTO_WIDTH
         )
@@ -872,6 +966,9 @@ class CombatSimulatorUtils:
             base_hits = int(bshc)
             is_guaranteed = False
 
+        guaranteed_shrap, prob_pct = Table5AutoPelletShrapnel.get_pellet_hit_probability_5a(
+            base_hits, is_guaranteed, target_size_modifier
+        )
         shrapnel_hits = Table5AutoPelletShrapnel.get_shrapnel_pellet_hits_5a(
             base_hits, is_guaranteed, target_size_modifier
         )
@@ -880,14 +977,14 @@ class CombatSimulatorUtils:
 
         if shrapnel_hits == 0:
             log.append("  No shrapnel hits")
-            # Combat Log MISS only when ≥1 hit was possible (chance existed).
-            if base_hits > 0 or is_guaranteed:
+            # Combat Log MISS only when >=1 hit was possible (chance existed).
+            if guaranteed_shrap > 0 or prob_pct > 0:
                 return [
                     ShotResult(
                         hit=False,
                         eal=0,
-                        odds=base_hits if not is_guaranteed else 100,
-                        roll=0,
+                        odds=100 if guaranteed_shrap > 0 else prob_pct,
+                        roll=int(Table5AutoPelletShrapnel.last_roll),
                         target=target,
                         log="No shrapnel hits",
                         damage_source="shrapnel",
@@ -896,7 +993,6 @@ class CombatSimulatorUtils:
             return []
 
         pen = ammo.get_explosion_pen(range_from_burst)
-        dc = ammo.get_explosion_dc(range_from_burst)
         log.append(f"  Shrapnel PEN: {pen}, DC: {dc}")
 
         results = []

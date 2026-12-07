@@ -28,18 +28,52 @@ def test_4g_exact_eal_0_single():
     assert T4.get_odds_of_hitting_4g(0, ShotType.SINGLE) == 1
 
 
+def test_4g_eal_neg2_single_is_one_percent():
+    """Sheet cell '00' at EAL -2 is roll threshold 0 (1% on 00..99); -3 is blank (None / 0%)."""
+    assert T4.get_hit_roll_threshold_4g(-2, ShotType.SINGLE) == 0
+    assert T4.get_odds_of_hitting_4g(-2, ShotType.SINGLE) == 0
+    assert T4.get_hit_probability_percent_4g(-2, ShotType.SINGLE) == 1
+
+    assert T4.get_hit_roll_threshold_4g(-3, ShotType.SINGLE) is None
+    assert T4.get_odds_of_hitting_4g(-3, ShotType.SINGLE) == 0
+    assert T4.get_hit_probability_percent_4g(-3, ShotType.SINGLE) == 0
+
+
+def test_4g_trent_worked_examples():
+    """LEG10200 §2.6 Trent EAL 20 Single -> 67 (68%); §3.4 Trent EAL 21 Burst -> 86 (87%)."""
+    assert T4.get_hit_roll_threshold_4g(20, ShotType.SINGLE) == 67
+    assert T4.get_hit_probability_percent_4g(20, ShotType.SINGLE) == 68
+    assert T4.get_hit_roll_threshold_4g(21, ShotType.BURST) == 86
+    assert T4.get_hit_probability_percent_4g(21, ShotType.BURST) == 87
+
+
 def test_4g_below_min_eal():
+    assert T4.get_hit_roll_threshold_4g(-22, ShotType.SINGLE) is None
+    assert T4.get_hit_roll_threshold_4g(-22, ShotType.BURST) is None
+    assert T4.get_hit_roll_threshold_4g(-23, ShotType.BURST) is None
     assert T4.get_odds_of_hitting_4g(-22, ShotType.SINGLE) == 0
     assert T4.get_odds_of_hitting_4g(-23, ShotType.SINGLE) == 0
 
 
 def test_4g_above_max_eal():
     assert T4.get_odds_of_hitting_4g(29, ShotType.SINGLE) == 99
+    assert T4.get_hit_probability_percent_4g(29, ShotType.SINGLE) == 100
 
 
-def test_4g_floor_non_exact_eal():
-    """EAL -7 is between -6 and -8, floors to -8 -> burst 3."""
-    assert T4.get_odds_of_hitting_4g(-7, ShotType.BURST) == 3
+def test_4g_burst_skipped_rows_hold_until_next_printed_row():
+    """Printed rows hold down to the next printed row; -22 is blank (None)."""
+    assert T4.get_hit_roll_threshold_4g(-7, ShotType.BURST) == 4
+    assert T4.get_hit_roll_threshold_4g(-8, ShotType.BURST) == 3
+    assert T4.get_hit_roll_threshold_4g(-9, ShotType.BURST) == 3
+    assert T4.get_hit_roll_threshold_4g(-10, ShotType.BURST) == 2
+    assert T4.get_hit_roll_threshold_4g(-11, ShotType.BURST) == 2
+    assert T4.get_hit_roll_threshold_4g(-14, ShotType.BURST) == 2
+    assert T4.get_hit_roll_threshold_4g(-16, ShotType.BURST) == 1
+    assert T4.get_hit_roll_threshold_4g(-17, ShotType.BURST) == 0
+    assert T4.get_hit_roll_threshold_4g(-21, ShotType.BURST) == 0
+    assert T4.get_hit_probability_percent_4g(-21, ShotType.BURST) == 1
+    assert T4.get_hit_roll_threshold_4g(-22, ShotType.BURST) is None
+    assert T4.get_hit_probability_percent_4g(-22, ShotType.BURST) == 0
 
 
 def test_4g_burst_eal_20():
