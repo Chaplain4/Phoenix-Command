@@ -82,6 +82,8 @@ def tokens_in_arc(
     aim_r: int | None = None,
     primary_range_hexes: float | None = None,
     max_depth_hexes: float = 100.0,
+    house_rules: dict | None = None,
+    revision: int = 0,
 ) -> list[FireTargetInfo]:
     """Enemy tokens inside the 60° Field of Fire (§2.3) and §3.4 Arc of Fire cone.
 
@@ -133,8 +135,17 @@ def tokens_in_arc(
         pen: float | None = None
         if ammo is not None and hasattr(ammo, "get_pen"):
             pen = float(ammo.get_pen(range_hex))
+        from phoenix_command.session.domains.house_rules import house_rules_from_dict
+
         ctx = build_map_shot_context(
-            shooter, shooter_rt, tok, target_rt, map_state, pen=pen
+            shooter,
+            shooter_rt,
+            tok,
+            target_rt,
+            map_state,
+            pen=pen,
+            house_rules=house_rules if house_rules is not None else house_rules_from_dict(),
+            revision=revision,
         )
         los = ctx.los
         out.append(

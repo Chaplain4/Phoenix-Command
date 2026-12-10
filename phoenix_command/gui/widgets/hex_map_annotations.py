@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 
 from PyQt6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, Qt
-from PyQt6.QtGui import QBrush, QColor, QImage, QPainter, QPen, QPixmap
+from PyQt6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QGraphicsPixmapItem
 
 from phoenix_command.gui.utils.hex_geometry import background_target_rect
@@ -37,6 +37,11 @@ class AnnotationOverlayController:
         self._annotate_image = None
         self._annotate_last = None
         self._painting = False
+
+    def drop_scene_refs(self) -> None:
+        """Drop live pixmap item only; keep brush image / painting state for rebuild."""
+        # Scene.clear() already deleted the C++ item — do not removeItem.
+        self._annotate_live_item = None
 
     def ensure_image(self) -> tuple[QImage, float, float]:
         grid = self._scene.map_state.grid
@@ -85,6 +90,13 @@ class AnnotationOverlayController:
         self._annotate_last = cur
         self.refresh_preview()
 
+    def cancel(self) -> None:
+        """Discard in-progress brush without writing to the layer."""
+        self._painting = False
+        self._annotate_last = None
+        self._annotate_image = None
+        self.clear_preview()
+
     def finish(self) -> bool:
         self._painting = False
         self._annotate_last = None
@@ -102,6 +114,10 @@ class AnnotationOverlayController:
         return True
 
     def erase_rect(self, x0: float, y0: float, x1: float, y1: float) -> bool:
+        layer = self._scene.map_state.get_active_layer()
+        before = (layer.annotations_b64 or "") if layer is not None else ""
+        if not before:
+            return False
         img, bx, by = self.ensure_image()
         left = int(min(x0, x1) - bx)
         top = int(min(y0, y1) - by)
@@ -112,7 +128,10 @@ class AnnotationOverlayController:
         painter.fillRect(left, top, width, height, QColor(0, 0, 0, 0))
         painter.end()
         self.refresh_preview()
-        return self.finish()
+        if not self.finish():
+            return False
+        after = (layer.annotations_b64 or "") if layer is not None else ""
+        return after != before
 
     def refresh_preview(self) -> None:
         if self._annotate_image is None:

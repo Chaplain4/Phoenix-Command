@@ -4,10 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from phoenix_command.session.domains.combat_state import CombatLogEntry, CombatState, CombatZoneState
-from phoenix_command.session.domains.impulse_combat_state import ImpulseCombatState
-from phoenix_command.session.domains.map_state import MapState
-from phoenix_command.session.domains.token_state import TokenState
+from phoenix_command.session.domains.combat_state import CombatState, CombatZoneState
 from phoenix_command.session.game_state import GameState
 from phoenix_command.session.serialization import character_from_dict, character_to_dict
 
@@ -95,6 +92,9 @@ class GameStateBridge:
                 player_id=getattr(window, "_player_id", "host"),
                 players=self.state.meta.players,
             )
+        sync = getattr(window, "_sync_geometry_los_action", None)
+        if callable(sync):
+            sync()
 
     def apply_remote_state(self, state: GameState, window: "MainWindow") -> None:
         self.state = state

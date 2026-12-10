@@ -303,7 +303,8 @@ def _agl_preview_setup(weapon, range_hexes: int, stance_mods: list[str] | None =
     shooter = _shooter()
     runtime = {"s": TokenCombatRuntime(), "e1": TokenCombatRuntime()}
     out = enrich_preview_targets(
-        preview, shooter_tok, tokens, ms, runtime, weapon, ammo, {"Shooter": shooter}
+        preview, shooter_tok, tokens, ms, runtime, weapon, ammo, {"Shooter": shooter},
+        house_rules={"geometry.los": "on"}, revision=0,
     )
     return out, shooter_tok, tokens, ms, runtime, shooter, ammo
 
@@ -403,7 +404,8 @@ def test_agl_preview_stance_edit_replaces_note_and_matches_roll() -> None:
     # Simulate dialog edit: change stance_mods and re-enrich (like _host_update_shot_preview).
     preview.stance_mods = [SituationStanceModifier4B.PRONE_AND_BRACED.name]
     preview = enrich_preview_targets(
-        preview, shooter_tok, tokens, ms, runtime, m19, ammo, {"Shooter": shooter}
+        preview, shooter_tok, tokens, ms, runtime, m19, ammo, {"Shooter": shooter},
+        house_rules={"geometry.los": "on"}, revision=0,
     )
     notes = [n for n in preview.notes if n.startswith("AGL auto:")]
     assert len(notes) == 1

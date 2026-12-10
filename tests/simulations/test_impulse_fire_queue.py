@@ -68,7 +68,7 @@ def test_hit_before_fire_adds_minus_10_alm_in_context() -> None:
     )
     rt = TokenCombatRuntime(hit_before_fire_this_impulse=True)
     tgt_rt = TokenCombatRuntime()
-    ctx = build_map_shot_context(shooter, rt, target, tgt_rt, MapState())
+    ctx = build_map_shot_context(shooter, rt, target, tgt_rt, MapState(), house_rules={"geometry.los": "on"}, revision=0)
     mods = list(ctx.shot_params.custom_eal_modifiers or [])
     labels = [m[0] for m in mods]
     assert any("Hit before fire" in lab for lab in labels)

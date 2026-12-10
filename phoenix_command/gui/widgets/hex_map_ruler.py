@@ -46,8 +46,17 @@ class RulerOverlayController:
         self.clear()
 
     def clear(self) -> None:
+        """Remove graphics items only; keep start/end/drag measurement data."""
         for item in self._items:
-            self._scene.removeItem(item)
+            try:
+                if item.scene() is self._scene:
+                    self._scene.removeItem(item)
+            except RuntimeError:
+                pass
+        self._items.clear()
+
+    def drop_scene_refs(self) -> None:
+        """Null item list after scene.clear() without removeItem (C++ already gone)."""
         self._items.clear()
 
     def draw(self) -> None:

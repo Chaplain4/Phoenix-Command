@@ -109,6 +109,8 @@ def build_map_shot_context(
     target_rt: TokenCombatRuntime,
     map_state: MapState | None,
     *,
+    house_rules: dict,
+    revision: int,
     pen: float | None = None,
     weapon: Weapon | None = None,
 ) -> MapShotContext:
@@ -137,6 +139,8 @@ def build_map_shot_context(
         target_rt,
         pen=pen,
         shooter_stance=shooter_rt.stance,
+        house_rules=house_rules,
+        revision=revision,
     )
 
     grid = map_state.grid if map_state else None

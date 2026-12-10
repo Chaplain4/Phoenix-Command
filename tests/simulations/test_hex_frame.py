@@ -88,7 +88,7 @@ def test_los_blocked_for_all_six_edges_both_key_sides():
             ms = MapState(layers=[layer], active_layer_id="g")
             shooter = TokenPlacement(token_id="s", q=0, r=0, layer_id="g")
             target = TokenPlacement(token_id="t", q=nq, r=nr, layer_id="g")
-            los = check_los(ms, shooter, target, pen=None)
+            los = check_los(ms, shooter, target, pen=None, house_rules={"geometry.los": "on"}, revision=0)
             assert los.blocked is True, f"edge={edge} side={side}"
 
 

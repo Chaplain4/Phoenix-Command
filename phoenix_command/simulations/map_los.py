@@ -34,6 +34,8 @@ def check_los(
     target: TokenPlacement,
     target_rt: TokenCombatRuntime | None = None,
     *,
+    house_rules: dict,
+    revision: int,
     pen: float | None = None,
     shooter_stance: str | None = None,
     source_height: float | None = None,
@@ -57,7 +59,15 @@ def check_los(
         if elev_s != elev_t:
             notes.append(f"Cross-layer shot (elev {elev_s} → {elev_t})")
 
-    crossings = gather_barrier_crossings(map_state, shooter, target)
+    crossings = gather_barrier_crossings(
+        map_state,
+        shooter,
+        target,
+        house_rules=house_rules,
+        shooter_stance=shooter_st,
+        target_stance=target_rt.stance,
+        revision=revision,
+    )
     analysis = classify_cover_for_shot(
         crossings,
         pen=pen,

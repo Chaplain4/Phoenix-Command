@@ -421,6 +421,207 @@ class CustomBarrierMaterial:
         )
 
 
+def _quantize_px_pair(pt: tuple[float, float] | list[float]) -> tuple[float, float]:
+    from phoenix_command.geometry.primitives import quantize_px
+
+    return quantize_px(float(pt[0])), quantize_px(float(pt[1]))
+
+
+@dataclass
+class GeoMaterialRef:
+    """Material / height slab for free geometry elements."""
+
+    material: str = "wall_cinder_block"
+    thickness: float = 8.0
+    protection_factor: float | None = None
+    blocks_los: bool | None = None
+    z_low: float = 0.0
+    z_high: float = 2.5
+
+    def to_dict(self) -> dict:
+        result: dict[str, Any] = {
+            "material": self.material,
+            "thickness": self.thickness,
+            "z_low": self.z_low,
+            "z_high": self.z_high,
+        }
+        if self.protection_factor is not None:
+            result["protection_factor"] = self.protection_factor
+        if self.blocks_los is not None:
+            result["blocks_los"] = self.blocks_los
+        return result
+
+    @classmethod
+    def from_dict(cls, data: dict | None) -> "GeoMaterialRef":
+        data = data or {}
+        pf = data.get("protection_factor")
+        blocks_los = data.get("blocks_los", None)
+        if blocks_los is not None:
+            blocks_los = bool(blocks_los)
+        return cls(
+            material=str(data.get("material", "wall_cinder_block")),
+            thickness=float(data.get("thickness", 8.0)),
+            protection_factor=float(pf) if pf is not None else None,
+            blocks_los=blocks_los,
+            z_low=float(data.get("z_low", 0.0)),
+            z_high=float(data.get("z_high", 2.5)),
+        )
+
+
+@dataclass
+class GeoOpening:
+    """Window / doorway / door cut along a GeoWall (no door leaf in chunk 1)."""
+
+    kind: str = "doorway"  # window | doorway | door
+    s0: float = 0.0
+    s1: float = 0.9
+    sill_height: float = 0.0
+    head_height: float = 2.1
+    state: str = "closed"
+
+    def to_dict(self) -> dict:
+        return {
+            "kind": self.kind,
+            "s0": self.s0,
+            "s1": self.s1,
+            "sill_height": self.sill_height,
+            "head_height": self.head_height,
+            "state": self.state,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "GeoOpening":
+        return cls(
+            kind=str(data.get("kind", "doorway")),
+            s0=float(data.get("s0", 0.0)),
+            s1=float(data.get("s1", 0.9)),
+            sill_height=float(data.get("sill_height", 0.0)),
+            head_height=float(data.get("head_height", 2.1)),
+            state=str(data.get("state", "closed")),
+        )
+
+
+@dataclass
+class GeoWall:
+    """Freeform wall polyline in scene pixels."""
+
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    points: list[tuple[float, float]] = field(default_factory=list)
+    closed: bool = False
+    width_m: float = 0.15
+    mat: GeoMaterialRef = field(default_factory=GeoMaterialRef)
+    blocks_movement: bool = True
+    openings: list[GeoOpening] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "points": [_quantize_px_pair(p) for p in self.points],
+            "closed": self.closed,
+            "width_m": self.width_m,
+            "mat": self.mat.to_dict(),
+            "blocks_movement": self.blocks_movement,
+            "openings": [o.to_dict() for o in self.openings],
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "GeoWall":
+        pts = [
+            (float(p[0]), float(p[1]))
+            for p in data.get("points", [])
+            if isinstance(p, (list, tuple)) and len(p) >= 2
+        ]
+        return cls(
+            id=str(data.get("id") or uuid.uuid4()),
+            points=pts,
+            closed=bool(data.get("closed", False)),
+            width_m=float(data.get("width_m", 0.15)),
+            mat=GeoMaterialRef.from_dict(data.get("mat")),
+            blocks_movement=bool(data.get("blocks_movement", True)),
+            openings=[GeoOpening.from_dict(o) for o in data.get("openings", [])],
+        )
+
+
+@dataclass
+class GeoBody:
+    """Closed polygon obstacle (furniture, column) in scene pixels."""
+
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    polygon: list[tuple[float, float]] = field(default_factory=list)
+    mat: GeoMaterialRef = field(
+        default_factory=lambda: GeoMaterialRef(
+            material="common_furniture", thickness=1.0, z_high=0.75
+        )
+    )
+    blocks_movement: bool = True
+    climbable: bool = False
+    label: str = ""
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "polygon": [_quantize_px_pair(p) for p in self.polygon],
+            "mat": self.mat.to_dict(),
+            "blocks_movement": self.blocks_movement,
+            "climbable": self.climbable,
+            "label": self.label,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "GeoBody":
+        poly = [
+            (float(p[0]), float(p[1]))
+            for p in data.get("polygon", [])
+            if isinstance(p, (list, tuple)) and len(p) >= 2
+        ]
+        return cls(
+            id=str(data.get("id") or uuid.uuid4()),
+            polygon=poly,
+            mat=GeoMaterialRef.from_dict(data.get("mat")),
+            blocks_movement=bool(data.get("blocks_movement", True)),
+            climbable=bool(data.get("climbable", False)),
+            label=str(data.get("label", "")),
+        )
+
+
+def empty_layer_geometry() -> dict[str, Any]:
+    return {"version": 1, "walls": {}, "bodies": {}}
+
+
+def geometry_to_dict(geometry: dict[str, Any] | None) -> dict[str, Any]:
+    """Serialize MapLayer.geometry; always includes version/walls/bodies."""
+    geo = geometry or empty_layer_geometry()
+    walls_in = geo.get("walls") or {}
+    bodies_in = geo.get("bodies") or {}
+    walls_out: dict[str, Any] = {}
+    for wid, wall in walls_in.items():
+        if isinstance(wall, GeoWall):
+            walls_out[str(wid)] = wall.to_dict()
+        elif isinstance(wall, dict):
+            walls_out[str(wid)] = GeoWall.from_dict({**wall, "id": wall.get("id", wid)}).to_dict()
+    bodies_out: dict[str, Any] = {}
+    for bid, body in bodies_in.items():
+        if isinstance(body, GeoBody):
+            bodies_out[str(bid)] = body.to_dict()
+        elif isinstance(body, dict):
+            bodies_out[str(bid)] = GeoBody.from_dict({**body, "id": body.get("id", bid)}).to_dict()
+    return {"version": int(geo.get("version", 1)), "walls": walls_out, "bodies": bodies_out}
+
+
+def geometry_from_dict(data: dict | None) -> dict[str, Any]:
+    if not data:
+        return empty_layer_geometry()
+    walls = {
+        str(k): GeoWall.from_dict({**v, "id": v.get("id", k)} if isinstance(v, dict) else {"id": k})
+        for k, v in (data.get("walls") or {}).items()
+    }
+    bodies = {
+        str(k): GeoBody.from_dict({**v, "id": v.get("id", k)} if isinstance(v, dict) else {"id": k})
+        for k, v in (data.get("bodies") or {}).items()
+    }
+    return {"version": int(data.get("version", 1)), "walls": walls, "bodies": bodies}
+
+
 @dataclass
 class MapLayer:
     """One elevation layer of the map."""
@@ -439,6 +640,8 @@ class MapLayer:
     walls: dict[str, WallSegment] = field(default_factory=dict)
     stairs: dict[str, LayerStair] = field(default_factory=dict)
     conditions: dict[str, HexCondition] = field(default_factory=dict)
+    # Free geometry (schema map ≥4); empty dict shape always serializable.
+    geometry: dict[str, Any] = field(default_factory=empty_layer_geometry)
     default_visibility: str = "GOOD_VISIBILITY"
     visible: bool = True
     opacity: float = 1.0
@@ -457,6 +660,7 @@ class MapLayer:
             "walls": {k: v.to_dict() for k, v in self.walls.items()},
             "stairs": {k: v.to_dict() for k, v in self.stairs.items()},
             "conditions": {k: v.to_dict() for k, v in self.conditions.items()},
+            "geometry": geometry_to_dict(self.geometry),
             "default_visibility": self.default_visibility,
             "visible": self.visible,
             "opacity": self.opacity,
@@ -498,6 +702,7 @@ class MapLayer:
                 k: HexCondition.from_dict(v)
                 for k, v in data.get("conditions", {}).items()
             },
+            geometry=geometry_from_dict(data.get("geometry")),
             default_visibility=data.get("default_visibility", "GOOD_VISIBILITY"),
             visible=bool(data.get("visible", True)),
             opacity=float(data.get("opacity", 1.0)),
@@ -513,6 +718,8 @@ class MapState:
     active_layer_id: str = ""
     hide_inactive_layers: bool = False
     custom_barriers: dict[str, CustomBarrierMaterial] = field(default_factory=dict)
+    # Stable map identity for edit history (not Python id(); not part of revision).
+    uid: str = field(default_factory=lambda: str(uuid.uuid4()))
     # Edge index convention: screen_cw_v1 matches GUI hex_corners / nearest_edge.
     edge_convention: str = "screen_cw_v1"
     # True when field was present on load / set by migrate / new map. If False
@@ -552,6 +759,8 @@ class MapState:
 
     def to_dict(self) -> dict:
         self.ensure_default_layer()
+        if not self.uid:
+            self.uid = str(uuid.uuid4())
         result: dict[str, Any] = {
             "grid": self.grid.to_dict(),
             "layers": [layer.to_dict() for layer in self.layers],
@@ -560,6 +769,7 @@ class MapState:
             "custom_barriers": {
                 k: v.to_dict() for k, v in self.custom_barriers.items()
             },
+            "uid": self.uid,
         }
         # Only stamp convention when it was explicit (file/migrate/new map).
         # Omitting keeps CLI `--from engine` usable after open→save of legacy files.
@@ -581,12 +791,14 @@ class MapState:
             convention = str(data.get("edge_convention") or "")
             migrated_from = str(data.get("edge_keys_migrated_from") or "")
             grid = HexGridConfig.from_dict(data.get("grid", {}))
+            uid = str(data.get("uid") or "").strip() or str(uuid.uuid4())
             state = cls(
                 grid=grid,
                 layers=layers,
                 active_layer_id=data.get("active_layer_id", ""),
                 hide_inactive_layers=bool(data.get("hide_inactive_layers", False)),
                 custom_barriers=custom,
+                uid=uid,
                 edge_convention=convention or "screen_cw_v1",
                 edge_convention_explicit=had_convention,
                 edge_keys_migrated_from=migrated_from,

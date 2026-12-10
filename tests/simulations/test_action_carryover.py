@@ -158,7 +158,7 @@ def test_map_shot_context_duck_flags() -> None:
     target = TokenPlacement(token_id="t", q=3, r=0, character_name="B")
     s_rt = TokenCombatRuntime(ducking=True, aim_ac_accumulated=2.0)
     t_rt = TokenCombatRuntime(ducking=True)
-    ctx = build_map_shot_context(shooter, s_rt, target, t_rt, MapState())
+    ctx = build_map_shot_context(shooter, s_rt, target, t_rt, MapState(), house_rules={"geometry.los": "on"}, revision=0)
     assert ctx.shot_params.reflexive_duck_shooter is True
     assert ctx.shot_params.reflexive_duck_target is True
     assert any("ducking" in n.lower() for n in ctx.visibility_notes)

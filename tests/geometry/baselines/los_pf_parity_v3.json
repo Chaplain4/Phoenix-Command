@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "note": "Chunk1 baseline: LOS/PF before free-geometry cover changes. Do not rewrite in chunk2 without intentional bump.",
+  "fixture": "tests/fixtures/qa-p-mid.json",
+  "pairs": [
+    {
+      "shooter": "t1",
+      "target": "t2",
+      "n_crossings": 0,
+      "crossing_pfs": [],
+      "crossing_labels": [],
+      "blocked": false,
+      "through_cover": false,
+      "nonblocking": false,
+      "los_clear": true,
+      "los_blocked": false
+    },
+    {
+      "shooter": "t2",
+      "target": "t1",
+      "n_crossings": 0,
+      "crossing_pfs": [],
+      "crossing_labels": [],
+      "blocked": false,
+      "through_cover": false,
+      "nonblocking": false,
+      "los_clear": true,
+      "los_blocked": false
+    }
+  ],
+  "synthetic_empty": {
+    "shooter": "s",
+    "target": "t",
+    "n_crossings": 0,
+    "crossing_pfs": [],
+    "crossing_labels": [],
+    "blocked": false,
+    "through_cover": false,
+    "nonblocking": false,
+    "los_clear": true,
+    "los_blocked": false
+  },
+  "synthetic_legacy_wall": {
+    "desc": "legacy edge wall between (0,0) and (2,0); opaque without PEN → LOS blocked",
+    "wall_key": "1,0:0",
+    "n_crossings": 1,
+    "crossing_pfs": [
+      4.0
+    ],
+    "crossing_labels": [
+      "Wall (1,0:0) PF=4.0"
+    ],
+    "blocked": true,
+    "through_cover": false,
+    "nonblocking": false,
+    "los_clear": false,
+    "los_blocked": true
+  }
+}

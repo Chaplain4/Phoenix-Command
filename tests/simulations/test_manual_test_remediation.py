@@ -44,7 +44,8 @@ def test_enrich_preview_targets_grenade_no_name_error() -> None:
     target = TokenPlacement(token_id="t", q=3, r=0, layer_id=layer.id, character_name="T")
     tokens = TokenState(placements={"s": shooter, "t": target})
     result = enrich_preview_targets(
-        preview, shooter, tokens, ms, {}, grenade, grenade
+        preview, shooter, tokens, ms, {}, grenade, grenade,
+        house_rules={"geometry.los": "on"}, revision=0,
     )
     assert result.fire_kind in ("grenade", "agl", "explosive")
     assert result.target_token_ids
@@ -58,18 +59,20 @@ def test_filter_ids_by_los_respects_pen() -> None:
     target = TokenPlacement(token_id="t", q=2, r=0, layer_id=layer.id)
     tokens = TokenState(placements={"s": shooter, "t": target})
     clear_optical, blocked_optical = filter_ids_by_los(
-        shooter, ["t"], tokens, ms, {}, ammo=None
+        shooter, ["t"], tokens, ms, {}, ammo=None,
+        house_rules={"geometry.los": "on"}, revision=0,
     )
     assert "t" in blocked_optical
     assert clear_optical == []
     from phoenix_command.item_database.weapons import ammo_556nato_m16a2_fmj
 
     clear_pen, _ = filter_ids_by_los(
-        shooter, ["t"], tokens, ms, {}, ammo=ammo_556nato_m16a2_fmj
+        shooter, ["t"], tokens, ms, {}, ammo=ammo_556nato_m16a2_fmj,
+        house_rules={"geometry.los": "on"}, revision=0,
     )
     assert "t" in clear_pen
     pen = float(ammo_556nato_m16a2_fmj.get_pen(2))
-    assert not check_los(ms, shooter, target, pen=pen).blocked
+    assert not check_los(ms, shooter, target, pen=pen, house_rules={"geometry.los": "on"}, revision=0).blocked
 
 
 def test_enrich_preview_targets_grenade_none_range_hexes() -> None:
@@ -90,7 +93,8 @@ def test_enrich_preview_targets_grenade_none_range_hexes() -> None:
     target = TokenPlacement(token_id="t", q=3, r=0, layer_id=layer.id, character_name="T")
     tokens = TokenState(placements={"s": shooter, "t": target})
     result = enrich_preview_targets(
-        preview, shooter, tokens, ms, {}, rgd_5, rgd_5
+        preview, shooter, tokens, ms, {}, rgd_5, rgd_5,
+        house_rules={"geometry.los": "on"}, revision=0,
     )
     assert result.fire_kind == "grenade"
     assert "t" in result.target_token_ids

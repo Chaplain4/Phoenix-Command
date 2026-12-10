@@ -31,7 +31,6 @@ from phoenix_command.session.persistence import (
     save_map_file,
     save_game_state,
 )
-from phoenix_command.session.game_state import GameState
 from phoenix_command.session.publisher import GameStatePublisher
 from phoenix_command.session.sync_protocol import (
     MessageType,
@@ -159,6 +158,11 @@ class MainWindow(QMainWindow):
         self._blast_review_action.setChecked(get_show_blast_modifier_dialog())
         self._blast_review_action.toggled.connect(self._on_blast_review_toggled)
 
+        self._geo_los_action = options_menu.addAction("Free-geometry &LOS (geometry.los)")
+        self._geo_los_action.setCheckable(True)
+        self._geo_los_action.toggled.connect(self._on_geometry_los_toggled)
+        self._sync_geometry_los_action()
+
         help_menu = menubar.addMenu("&Help")
         help_menu.addAction("&Documentation")
         help_menu.addAction("&About")
@@ -191,6 +195,7 @@ class MainWindow(QMainWindow):
         self.hex_map_view.aim_hex_picked.connect(self._on_aim_hex_picked)
         self.hex_map_view.combat_status_hint.connect(self._on_combat_status_hint)
         self.hex_map_view.combat_token_changed.connect(self._select_character_for_token)
+        self.hex_map_view.status_message.connect(self.statusBar().showMessage)
         self.hex_map_view.set_action_provider(self._token_available_actions)
         self._shot_preview_dialog = None
         self._center_tabs.addTab(self.combat_zone, "Combat")
@@ -1570,7 +1575,6 @@ class MainWindow(QMainWindow):
         return names
 
     def _re_enrich_shot_preview(self, preview):
-        from phoenix_command.session.domains.impulse_combat_state import TokenCombatRuntime
 
         tokens = self.hex_map_view.get_token_state()
         shooter = tokens.placements.get(preview.shooter_token_id)
@@ -1592,6 +1596,7 @@ class MainWindow(QMainWindow):
             weapon,
             ammo,
             self._characters_by_name(),
+            **self._game_bridge.state.los_call_kwargs(),
         )
 
     def _pick_enemy_token_id(self, shooter_id: str) -> str | None:
@@ -1707,7 +1712,7 @@ class MainWindow(QMainWindow):
         gear_name: str | None = None,
     ):
         import uuid
-        from phoenix_command.models.gear import AmmoType, Weapon
+        from phoenix_command.models.gear import Weapon
         from phoenix_command.session.domains.impulse_combat_state import (
             PendingShotPreview,
             TokenCombatRuntime,
@@ -1782,6 +1787,7 @@ class MainWindow(QMainWindow):
             map_state,
             pen=pen,
             weapon=weapon if isinstance(weapon, Weapon) else None,
+            **self._game_bridge.state.los_call_kwargs(),
         )
         if ctx.los and ctx.los.blocked:
             return None, "No LOS to target"
@@ -1839,6 +1845,7 @@ class MainWindow(QMainWindow):
             weapon,
             ammo,
             self._characters_by_name(),
+            **self._game_bridge.state.los_call_kwargs(),
         )
         return preview, ""
 
@@ -2179,6 +2186,31 @@ class MainWindow(QMainWindow):
 
         set_show_blast_modifier_dialog(checked)
 
+    def _sync_geometry_los_action(self) -> None:
+        """Keep Options → Free-geometry LOS checkbox aligned with meta (no revision bump)."""
+        action = getattr(self, "_geo_los_action", None)
+        if action is None:
+            return
+        from PyQt6.QtCore import QSignalBlocker
+
+        rules = self._game_bridge.state.meta.house_rules
+        checked = str(rules.get("geometry.los", "on")).lower() not in (
+            "off",
+            "0",
+            "false",
+        )
+        with QSignalBlocker(action):
+            action.setChecked(checked)
+
+    def _on_geometry_los_toggled(self, checked: bool) -> None:
+        """Options → Free-geometry LOS writes meta.house_rules and syncs."""
+        state = self._game_bridge.state
+        rules = dict(state.meta.house_rules)
+        rules["geometry.los"] = "on" if checked else "off"
+        state.meta.house_rules = rules
+        state.bump_revision()
+        self._notify_game_state_changed(domain="meta", immediate=True)
+
     def _dispatch_map_fire_with_blast_review(
         self,
         preview,
@@ -2214,6 +2246,7 @@ class MainWindow(QMainWindow):
             apply_blast=not review,
             abs_impulse=abs_impulse,
             event_mpc=event_mpc,
+            **self._game_bridge.state.los_call_kwargs(),
         )
         package = outcome.pending_blast
         has_victims = package and any(p.victims for p in package.passes)
@@ -2245,6 +2278,7 @@ class MainWindow(QMainWindow):
                             mods,
                             abs_impulse=abs_impulse,
                             event_mpc=event_mpc,
+                            **self._game_bridge.state.los_call_kwargs(),
                         )
                     )
             else:
@@ -2385,6 +2419,7 @@ class MainWindow(QMainWindow):
                 tok,
                 ic.token_runtime.get(tid, TokenCombatRuntime()),
                 map_state,
+                **self._game_bridge.state.los_call_kwargs(),
             )
             per = dict(preview.per_target.get(tid, {}))
             per["range_hexes"] = ctx.range_rule_hexes
@@ -2412,7 +2447,6 @@ class MainWindow(QMainWindow):
         from phoenix_command.simulations.map_fire_dispatch import (
             resolve_pending_grenade_explosion,
         )
-        from phoenix_command.models.gear import Grenade
 
         tokens = self.hex_map_view.get_token_state()
         shooter_tok = tokens.placements.get(expl.shooter_token_id)
@@ -2444,6 +2478,7 @@ class MainWindow(QMainWindow):
             self.hex_map_view.get_map_state(),
             ic.token_runtime,
             abs_impulse=self._combat_engine().absolute_impulse_index(),
+            **self._game_bridge.state.los_call_kwargs(),
         )
         self._apply_map_fire_outcome(outcome)
 
@@ -2658,6 +2693,7 @@ class MainWindow(QMainWindow):
             target_tok,
             target_rt,
             map_state,
+            **self._game_bridge.state.los_call_kwargs(),
         )
         return ctx, shooter_tok.character_name, target_tok.character_name
 

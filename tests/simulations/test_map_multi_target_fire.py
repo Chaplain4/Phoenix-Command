@@ -1,6 +1,6 @@
 """Tests for map multi-target fire helpers and dispatch."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from phoenix_command.models.character import Character
 from phoenix_command.models.enums import (
@@ -317,7 +317,8 @@ def test_enrich_preview_sets_burst_targets() -> None:
     weapon = _weapon()
     ammo = _ammo()
     enriched = enrich_preview_targets(
-        preview, shooter, tokens, map_state, {}, weapon, ammo
+        preview, shooter, tokens, map_state, {}, weapon, ammo,
+        house_rules={"geometry.los": "on"}, revision=0,
     )
     assert enriched.fire_kind == "burst"
     assert "e1" in enriched.target_token_ids or "e2" in enriched.target_token_ids
@@ -355,7 +356,8 @@ def test_burst_cone_aim_centered_inside_60_deg_fof() -> None:
         aim_r=-1,
     )
     enriched = enrich_preview_targets(
-        preview, shooter, tokens, map_state, {}, _weapon(), _ammo()
+        preview, shooter, tokens, map_state, {}, _weapon(), _ammo(),
+        house_rules={"geometry.los": "on"}, revision=0,
     )
     assert "e_in" in enriched.target_token_ids
     assert "e_out" not in enriched.target_token_ids
@@ -373,7 +375,8 @@ def test_burst_cone_aim_centered_inside_60_deg_fof() -> None:
         aim_r=-1,
     )
     enriched_wide = enrich_preview_targets(
-        preview_wide, shooter, tokens, map_state, {}, _weapon(), _ammo()
+        preview_wide, shooter, tokens, map_state, {}, _weapon(), _ammo(),
+        house_rules={"geometry.los": "on"}, revision=0,
     )
     assert "e_out" not in enriched_wide.target_token_ids
 

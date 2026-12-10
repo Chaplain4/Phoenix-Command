@@ -1,8 +1,7 @@
 """Tests for map fire AC: stance vs aim decoupling."""
 
 from phoenix_command.models.character import Character
-from phoenix_command.models.enums import Caliber, Country, SituationStanceModifier4B, WeaponType
-from phoenix_command.models.gear import Weapon
+from phoenix_command.models.enums import SituationStanceModifier4B
 from phoenix_command.session.domains.impulse_combat_state import (
     PendingShotPreview,
     TokenCombatRuntime,
@@ -137,7 +136,7 @@ def test_build_map_shot_context_hip_from_stance() -> None:
     shooter = TokenPlacement(token_id="s", q=0, r=0)
     target = TokenPlacement(token_id="t", q=2, r=0)
     rt = TokenCombatRuntime()
-    ctx = build_map_shot_context(shooter, rt, target, rt, None)
+    ctx = build_map_shot_context(shooter, rt, target, rt, None, house_rules={"geometry.los": "on"}, revision=0)
     assert ctx.shot_params.aim_time_ac == 1
     assert SituationStanceModifier4B.FIRING_FROM_THE_HIP in ctx.shot_params.situation_stance_modifiers
     assert any("Hip fire" in n for n in ctx.visibility_notes)
@@ -147,5 +146,5 @@ def test_build_map_shot_context_firing_stance_no_hip() -> None:
     shooter = TokenPlacement(token_id="s", q=0, r=0)
     target = TokenPlacement(token_id="t", q=2, r=0)
     rt = TokenCombatRuntime(firing_stance_held=True)
-    ctx = build_map_shot_context(shooter, rt, target, rt, None)
+    ctx = build_map_shot_context(shooter, rt, target, rt, None, house_rules={"geometry.los": "on"}, revision=0)
     assert SituationStanceModifier4B.FIRING_FROM_THE_HIP not in ctx.shot_params.situation_stance_modifiers

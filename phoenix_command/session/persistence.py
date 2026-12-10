@@ -20,7 +20,7 @@ from phoenix_command.session.serialization import (
 
 MAP_FILE_KIND = "phoenix_command_map"
 CHARACTER_FILE_KIND = "phoenix_command_character"
-MAP_SCHEMA_VERSION = 3
+MAP_SCHEMA_VERSION = 4  # + MapLayer.geometry (free walls/bodies); v3 loads with empty geometry
 CHARACTER_SCHEMA_VERSION = 1
 
 
@@ -108,9 +108,12 @@ def load_map_file(
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if data.get("file_kind") not in (MAP_FILE_KIND, None):
         raise ValueError(f"Not a map file (file_kind={data.get('file_kind')!r})")
-    if data.get("schema_version", 1) > MAP_SCHEMA_VERSION:
+    schema = int(data.get("schema_version", 1) or 1)
+    if schema > MAP_SCHEMA_VERSION:
         raise ValueError(
-            f"Unsupported map schema version {data.get('schema_version')}"
+            f"Unsupported map schema version {schema} "
+            f"(this build supports up to {MAP_SCHEMA_VERSION}). "
+            "Upgrade Phoenix Command to open this map."
         )
     map_state = MapState.from_dict(data.get("map", {}))
     tokens = TokenState.from_dict(data.get("tokens", {}))

@@ -606,6 +606,9 @@ def _cover_from_blast(
     blast_r: int,
     victim_tok: TokenPlacement,
     victim_rt: TokenCombatRuntime | None,
+    *,
+    house_rules: dict | None = None,
+    revision: int = 0,
 ) -> list[BlastModifier]:
     if map_state is None:
         return []
@@ -618,12 +621,16 @@ def _cover_from_blast(
     )
     if blast_q == victim_tok.q and blast_r == victim_tok.r:
         return []
+    from phoenix_command.session.domains.house_rules import house_rules_from_dict
+
     los = check_los(
         map_state,
         blast_tok,
         victim_tok,
         victim_rt,
         source_height=BLAST_SOURCE_HEIGHT_M,
+        house_rules=house_rules if house_rules is not None else house_rules_from_dict(),
+        revision=revision,
     )
     if los.blocked:
         return [BlastModifier.BEHIND_SOLID_COVER]
@@ -647,6 +654,9 @@ def derive_blast_modifiers(
     token_rt: TokenCombatRuntime | None = None,
     enclosure_max_hexes: int | None = None,
     explosive_ammo: Any | None = None,
+    *,
+    house_rules: dict | None = None,
+    revision: int = 0,
 ) -> list[BlastModifier]:
     """One Table 5B environment row plus stacked posture/protection."""
     if enclosure_max_hexes is None:
@@ -664,5 +674,15 @@ def derive_blast_modifiers(
         mods.append(BlastModifier.PRONE)
     if has_combat_suit_protection(victim_char):
         mods.append(BlastModifier.IN_COMBAT_SUIT)
-    mods.extend(_cover_from_blast(map_state, blast_q, blast_r, victim_tok, rt))
+    mods.extend(
+        _cover_from_blast(
+            map_state,
+            blast_q,
+            blast_r,
+            victim_tok,
+            rt,
+            house_rules=house_rules,
+            revision=revision,
+        )
+    )
     return mods

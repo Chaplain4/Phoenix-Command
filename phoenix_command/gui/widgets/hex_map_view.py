@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from PyQt6.QtCore import QPointF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QBrush,
@@ -14,7 +16,8 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QGraphicsRectItem,
+    QGraphicsEllipseItem,
+    QGraphicsLineItem,
     QGraphicsView,
     QHBoxLayout,
     QLabel,
@@ -35,14 +38,13 @@ from phoenix_command.gui.dialogs.map_dialogs import (
     TokenDialog,
 )
 from phoenix_command.gui.utils.hex_geometry import (
+    axial_to_pixel,
     clamp_token_display_size,
     degrees_to_facing,
-    hex_corners,
     is_in_bounds,
     iter_offset_rect,
     nearest_edge,
     pixel_to_axial,
-    pixel_to_offset,
 )
 from phoenix_command.gui.widgets.editor_category_panel import EditorCategoryPanel
 from phoenix_command.gui.widgets.hex_map_annotations import AnnotationOverlayController
@@ -57,6 +59,11 @@ from phoenix_command.gui.widgets.hex_map_modes import (
     EditorCategory,
 )
 from phoenix_command.gui.widgets.map_mode_panel import MapModePanel
+from phoenix_command.gui.widgets.map_interaction import (
+    CancelReason,
+    MapInteractionController,
+    PaintState,
+)
 from phoenix_command.gui.widgets.hex_map_ruler import RulerOverlayController
 from phoenix_command.gui.widgets.hex_map_scene import HexMapScene
 from phoenix_command.gui.widgets.token_graphics import TokenGraphicsItem
@@ -101,6 +108,7 @@ class HexMapView(QWidget):
     aim_hex_picked = pyqtSignal(int, int, str)  # q, r, layer_id
     combat_status_hint = pyqtSignal(str)
     combat_token_changed = pyqtSignal(str)  # roster/stats sync in MainWindow
+    status_message = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -111,6 +119,13 @@ class HexMapView(QWidget):
         self._obstacle_template = Obstacle()
         self._wall_template = WallSegment()
         self._door_state = "closed"
+        self._geo_wall_draft = None  # GeoWallDraft | None
+        self._geo_cursor: tuple[float, float] | None = None
+        self._geo_draft_items: list = []
+        from phoenix_command.gui.widgets.edit_history import EditHistory
+
+        self._edit_history = EditHistory(limit=50)
+        self._show_legacy_walls = True
         self._editable = True
         self._character_names: list[str] = []
         self._zoom = 1.0
@@ -118,22 +133,6 @@ class HexMapView(QWidget):
         self._bg_selected = False
         self._gizmo: TransformGizmoItem | None = None
         self._gizmo_target: str | None = None  # "background" | "token" | None
-        self._gizmo_dragging = False
-
-        # Drag-paint state
-        self._painting = False
-        self._last_cell: tuple[int, int] | None = None
-        self._last_edge: tuple[str, int] | None = None
-        self._dirty = False
-
-        # Rubber-band fill/erase state (terrain, obstacle, wall-hex, eraser)
-        self._rubber_drag = False
-        self._rubber_start: tuple[int, int] | None = None
-        self._rubber_end: tuple[int, int] | None = None
-        self._rubber_band: QGraphicsRectItem | None = None
-        self._rubber_kind: str | None = None  # terrain | obstacle | wall_hex | erase
-        self._rubber_scene_start: QPointF | None = None
-        self._rubber_scene_end: QPointF | None = None
 
         # Middle-button pan state
         self._panning = False
@@ -149,8 +148,10 @@ class HexMapView(QWidget):
         self._combat_ruler_armed = False
         self._pick_aim_hex = False
         self._fire_overlay_items: list = []
+        self._fire_overlay_preview = None  # last set_fire_overlay arg; cleared on invalidate
         self._route_overlay_items: list = []
         self._target_overlay_items: list = []
+        self._in_redraw = False
         self._combat_callbacks = None  # set by main window
         # Debounce combat wheel facing so 60–120° is one Table 7B action (1 AC).
         self._facing_wheel_accum = 0
@@ -160,9 +161,14 @@ class HexMapView(QWidget):
         self._facing_wheel_timer.setInterval(280)
         self._facing_wheel_timer.timeout.connect(self._flush_facing_wheel)
 
-        self._scene = HexMapScene()
+        # Parent scene to this widget so sip keeps C++ alive for the view lifetime.
+        self._scene = HexMapScene(self)
         self._annotations = AnnotationOverlayController(self._scene)
         self._ruler = RulerOverlayController(self._scene)
+        self._ix = MapInteractionController(self)
+        # Any scene.rebuild path: drop refs after clear; redraw overlays after items.
+        self._scene.rebuilt.connect(self._drop_scene_item_refs)
+        self._scene.rebuild_finished.connect(self._on_rebuild_finished)
         self._scene.on_token_moved_callback = self._emit_map_changed
         self._scene.on_token_edit_callback = self._edit_token_item
         self._scene.on_token_delete_callback = self._delete_token_item
@@ -215,6 +221,9 @@ class HexMapView(QWidget):
             ("Wall", EditMode.WALL),
             ("Window", EditMode.WINDOW),
             ("Door", EditMode.DOOR),
+            ("Geo Wall", EditMode.GEO_WALL),
+            ("Geo Body", EditMode.GEO_BODY),
+            ("Geo Open", EditMode.GEO_OPENING),
             ("Token", EditMode.TOKEN),
             ("Stair", EditMode.STAIR),
             ("Ruler", EditMode.RULER),
@@ -309,6 +318,13 @@ class HexMapView(QWidget):
     # --- Event filter ---
 
     def eventFilter(self, obj, event):
+        try:
+            return self._event_filter_inner(obj, event)
+        except Exception:
+            self._ix.cancel_all(CancelReason.EXCEPTION, commit=False)
+            raise
+
+    def _event_filter_inner(self, obj, event):
         if obj is self._map_container:
             if event.type() in (event.Type.Resize, event.Type.Show):
                 QTimer.singleShot(0, self._position_category_panel)
@@ -353,18 +369,15 @@ class HexMapView(QWidget):
                     self._view.verticalScrollBar().value() - int(delta.y())
                 )
                 return True
+            pos = self._view.mapToScene(event.position().toPoint())
+            if self._mode == EditMode.GEO_WALL and self._geo_wall_draft is not None:
+                self._geo_cursor = (pos.x(), pos.y())
+                self._refresh_geo_draft_overlay()
             if (
                 self._mode == EditMode.RULER
                 or self._combat_ruler_armed
                 or self._can_edit_map()
-            ) and (
-                self._painting
-                or self._rubber_drag
-                or self._ruler.dragging
-                or self._annotations.painting
-                or self._gizmo_dragging
-            ):
-                pos = self._view.mapToScene(event.position().toPoint())
+            ) and self._ix.is_active:
                 return self._on_lmb_move(pos.x(), pos.y())
 
         if et == event.Type.MouseButtonRelease:
@@ -375,10 +388,7 @@ class HexMapView(QWidget):
                 self._mode == EditMode.RULER
                 or self._combat_ruler_armed
                 or self._can_edit_map()
-                or self._annotations.painting
-                or self._rubber_drag
-                or self._painting
-                or self._gizmo_dragging
+                or self._ix.is_active
             ):
                 return self._on_lmb_release()
 
@@ -442,6 +452,176 @@ class HexMapView(QWidget):
             return self._pick_move_token_id is not None
         return self._editable
 
+    @property
+    def interaction(self) -> MapInteractionController:
+        return self._ix
+
+    @property
+    def _painting(self) -> bool:
+        """Compat for QA probes: True while Wall/Window/Door paint drag is active."""
+        from phoenix_command.gui.widgets.map_interaction import InteractionState
+
+        return self._ix.state is InteractionState.PAINT
+
+    @property
+    def _gesture(self):
+        """Compat for QA probes: open paint GestureEdit or None."""
+        paint = self._ix.paint
+        return paint.gesture if paint is not None else None
+
+    # --- MapInteractionHost ---
+
+    def map_token(self) -> str:
+        return self._map_token()
+
+    def active_layer_id(self) -> str:
+        layer = self._scene.map_state.get_active_layer()
+        return layer.id if layer else ""
+
+    def edit_mode(self) -> EditMode:
+        return self._mode
+
+    def placement_style(self) -> str:
+        return self._placement_style
+
+    def map_scene(self):
+        return self._scene
+
+    def map_state(self):
+        return self._scene.map_state
+
+    def edit_history(self):
+        return self._edit_history
+
+    def annotations(self):
+        return self._annotations
+
+    def ruler(self):
+        return self._ruler
+
+    def gizmo(self):
+        return self._gizmo
+
+    def status(self, msg: str) -> None:
+        self.status_message.emit(msg)
+
+    def rebuild_scene(self) -> None:
+        self._rebuild_scene()
+
+    def emit_map_changed(self) -> None:
+        self.map_changed.emit()
+
+    def paint_cell(self, x: float, y: float, q: int, r: int, paint: PaintState) -> None:
+        self._paint_at_unlocked(x, y, q, r, paint)
+
+    def commit_rubber_cells(self, kind: str, c0: int, r0: int, c1: int, r1: int) -> None:
+        # Use history.revision (not len) — limit eviction keeps len flat.
+        rev = self._edit_history.revision
+        if kind == "terrain":
+            self._fill_terrain_rect(c0, r0, c1, r1)
+        elif kind == "terrain_erase":
+            self._erase_terrain_rect(c0, r0, c1, r1)
+        elif kind == "obstacle":
+            self._fill_obstacle_rect(c0, r0, c1, r1)
+        elif kind == "wall_hex":
+            self._fill_wall_hex_rect(c0, r0, c1, r1)
+        elif kind == "objects_erase":
+            self._erase_objects_rect(c0, r0, c1, r1)
+        elif kind == "condition":
+            self._fill_condition_rect(c0, r0, c1, r1)
+        self._rebuild_scene()
+        if self._edit_history.revision > rev:
+            self.map_changed.emit()
+
+    def commit_rubber_scene(
+        self, kind: str, x0: float, y0: float, x1: float, y1: float
+    ) -> None:
+        if kind == "annotate_erase":
+            if self._erase_annotations_rect(x0, y0, x1, y1):
+                self.map_changed.emit()
+            return
+        if kind == "geo_body":
+            layer = self._scene.map_state.get_active_layer()
+            if layer is not None and abs(x1 - x0) + abs(y1 - y0) > 2:
+                from phoenix_command.gui.widgets.edit_history import layer_edit
+                from phoenix_command.gui.widgets.geo_tools import add_rect_body
+
+                rev = self._edit_history.revision
+                with layer_edit(
+                    self._edit_history, layer, self._map_token(), "geo body"
+                ):
+                    add_rect_body(layer, x0, y0, x1, y1)
+                self._rebuild_scene()
+                if self._edit_history.revision > rev:
+                    self.map_changed.emit()
+
+    def commit_annotate_brush(self) -> bool:
+        return self._annotations.finish()
+
+    def commit_gizmo(self, state) -> None:
+        self._commit_gizmo(state)
+
+    def apply_gizmo_live(self, state) -> None:
+        self._apply_gizmo_live(state)
+
+    def restore_gizmo(self, snapshot) -> None:
+        """Restore live item + gizmo frame after cancel (Esc / mismatch).
+
+        If the gizmo target vanished or changed during the drag, refresh from
+        model instead of applying a stale snapshot frame.
+        """
+        from PyQt6 import sip
+
+        if snapshot is None:
+            return
+        target = self._gizmo_target
+        tid = self._selected_token_id
+        target_gone = (
+            target == "token"
+            and (not tid or tid not in self._scene.token_state.placements)
+        ) or (
+            target == "background"
+            and self._scene.background_transform_state() is None
+        )
+        if target_gone:
+            # SCENE_REBUILD skips restore_gizmo — avoid cancel_all ↔ restore recursion.
+            from phoenix_command.gui.widgets.map_interaction import InteractionState
+
+            if self._ix.state is InteractionState.GIZMO:
+                self._ix.cancel_all(CancelReason.SCENE_REBUILD, commit=False)
+            self._gizmo_target = None
+            if self._gizmo is not None and not sip.isdeleted(self._gizmo):
+                if self._gizmo.scene() is not None:
+                    self._scene.removeItem(self._gizmo)
+            self._gizmo = None
+            return
+        self._apply_gizmo_live(snapshot)
+        if self._gizmo is None or sip.isdeleted(self._gizmo):
+            self._gizmo = None
+            return
+        try:
+            self._gizmo.end_drag()
+        except RuntimeError:
+            self._gizmo = None
+            return
+        if self._gizmo is None or sip.isdeleted(self._gizmo):
+            return
+        self._gizmo.set_state(snapshot)
+
+    def clear_ruler_overlay(self) -> None:
+        self._ruler.finish()
+        self._combat_ruler_armed = False
+
+    def begin_ruler(self, q: int, r: int) -> None:
+        self._ruler.begin(q, r)
+
+    def update_ruler(self, q: int, r: int) -> None:
+        self._ruler.update(q, r)
+
+    def finish_ruler(self) -> None:
+        self._ruler.finish()
+        self._combat_ruler_armed = False
+
     def _on_lmb_press(self, x: float, y: float) -> bool:
         grid = self._scene.map_state.grid
         q, r = pixel_to_axial(x, y, grid)
@@ -465,7 +645,6 @@ class HexMapView(QWidget):
                 action,
                 {"target_q": q, "target_r": r},
             )
-            # Chain route keeps pick mode; other picks are one-shot.
             if action != "plan_route_chain":
                 self._pick_move_token_id = None
                 self._pick_move_action = None
@@ -478,66 +657,14 @@ class HexMapView(QWidget):
             return True
 
         if self._mode == EditMode.RULER or self._combat_ruler_armed:
-            self._ruler.begin(q, r)
+            self._ix.begin_ruler_at(q, r)
             return True
 
         if self._impulse_combat.map_mode == "combat":
             return self._on_combat_lmb(q, r)
 
-        if self._mode == EditMode.ANNOTATE_BRUSH:
-            self._annotations.start_brush(x, y)
-            return True
-
-        if self._mode == EditMode.ANNOTATE_ERASER:
-            self._rubber_drag = True
-            self._rubber_kind = "annotate_erase"
-            self._rubber_scene_start = QPointF(x, y)
-            self._rubber_scene_end = QPointF(x, y)
-            self._show_annotation_rubber_band(x, y, x, y)
-            return True
-
         if self._mode == EditMode.SELECT:
             return self._on_token_select_press(x, y, q, r)
-
-        if self._mode == EditMode.TERRAIN:
-            col, row = pixel_to_offset(x, y, grid)
-            self._rubber_drag = True
-            self._rubber_kind = "terrain"
-            self._rubber_start = (col, row)
-            self._show_rubber_band(col, row, col, row)
-            return True
-
-        if self._mode == EditMode.TERRAIN_ERASER:
-            col, row = pixel_to_offset(x, y, grid)
-            self._rubber_drag = True
-            self._rubber_kind = "terrain_erase"
-            self._rubber_start = (col, row)
-            self._show_rubber_band(col, row, col, row)
-            return True
-
-        if self._mode == EditMode.OBSTACLE:
-            col, row = pixel_to_offset(x, y, grid)
-            self._rubber_drag = True
-            self._rubber_kind = "obstacle"
-            self._rubber_start = (col, row)
-            self._show_rubber_band(col, row, col, row)
-            return True
-
-        if self._mode == EditMode.WALL and self._placement_style == "hex":
-            col, row = pixel_to_offset(x, y, grid)
-            self._rubber_drag = True
-            self._rubber_kind = "wall_hex"
-            self._rubber_start = (col, row)
-            self._show_rubber_band(col, row, col, row)
-            return True
-
-        if self._mode == EditMode.ERASER:
-            col, row = pixel_to_offset(x, y, grid)
-            self._rubber_drag = True
-            self._rubber_kind = "objects_erase"
-            self._rubber_start = (col, row)
-            self._show_rubber_band(col, row, col, row)
-            return True
 
         if self._mode == EditMode.TOKEN:
             self._place_token(q, r)
@@ -547,188 +674,59 @@ class HexMapView(QWidget):
             self._place_stair(q, r)
             return True
 
-        if self._mode in (EditMode.WALL, EditMode.WINDOW, EditMode.DOOR):
-            self._painting = True
-            self._dirty = False
-            self._last_cell = None
-            self._last_edge = None
-            self._paint_at(x, y, q, r)
+        if self._mode == EditMode.GEO_WALL:
+            from PyQt6.QtWidgets import QApplication
+
+            shift = bool(
+                QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier
+            )
+            self._geo_wall_click(x, y, shift=shift)
             return True
 
-        if self._mode == EditMode.CONDITION:
-            col, row = pixel_to_offset(x, y, grid)
-            self._rubber_drag = True
-            self._rubber_kind = "condition"
-            self._rubber_start = (col, row)
-            self._show_rubber_band(col, row, col, row)
+        if self._mode == EditMode.GEO_OPENING:
+            self._geo_opening_click(x, y)
+            return True
+
+        if self._ix.press(x, y):
             return True
 
         return False
 
     def _on_lmb_move(self, x: float, y: float) -> bool:
-        grid = self._scene.map_state.grid
-
-        if self._gizmo_dragging and self._gizmo is not None:
-            state = self._gizmo.update_drag(QPointF(x, y))
-            self._apply_gizmo_live(state)
-            return True
-
-        if self._annotations.painting:
-            self._annotations.continue_brush(x, y)
-            return True
-
-        if self._rubber_drag and self._rubber_kind == "annotate_erase" and self._rubber_scene_start is not None:
-            self._rubber_scene_end = QPointF(x, y)
-            self._show_annotation_rubber_band(
-                self._rubber_scene_start.x(),
-                self._rubber_scene_start.y(),
-                x,
-                y,
-            )
-            return True
-
-        if self._rubber_drag and self._rubber_start is not None:
-            col, row = pixel_to_offset(x, y, grid)
-            c0, r0 = self._rubber_start
-            self._show_rubber_band(c0, r0, col, row)
-            return True
-
-        if self._ruler.dragging and self._ruler.start is not None:
-            q, r = pixel_to_axial(x, y, grid)
-            if is_in_bounds(q, r, grid):
-                self._ruler.update(q, r)
-            return True
-
-        if self._painting:
-            q, r = pixel_to_axial(x, y, grid)
-            if is_in_bounds(q, r, grid):
-                self._paint_at(x, y, q, r)
-            return True
-
-        return False
+        return self._ix.move(x, y)
 
     def _on_lmb_release(self) -> bool:
-        if self._gizmo_dragging and self._gizmo is not None:
-            state = self._gizmo.end_drag()
-            self._gizmo_dragging = False
-            self._commit_gizmo(state)
-            return True
-
-        if self._annotations.painting:
-            if self._annotations.finish():
-                self._rebuild_scene()
-                self.map_changed.emit()
-            return True
-
-        if self._rubber_drag and self._rubber_kind == "annotate_erase" and self._rubber_scene_start is not None:
-            self._remove_rubber_band()
-            start = self._rubber_scene_start
-            end = self._rubber_scene_end or start
-            self._rubber_drag = False
-            self._rubber_scene_start = None
-            self._rubber_scene_end = None
-            self._rubber_kind = None
-            self._erase_annotations_rect(start.x(), start.y(), end.x(), end.y())
-            self.map_changed.emit()
-            return True
-
-        if self._rubber_drag and self._rubber_start is not None:
-            self._remove_rubber_band()
-            c0, r0 = self._rubber_start
-            c1, r1 = self._rubber_end if self._rubber_end else self._rubber_start
-            kind = self._rubber_kind
-            self._rubber_drag = False
-            self._rubber_start = None
-            self._rubber_end = None
-            self._rubber_kind = None
-            if kind == "terrain":
-                self._fill_terrain_rect(c0, r0, c1, r1)
-            elif kind == "terrain_erase":
-                self._erase_terrain_rect(c0, r0, c1, r1)
-            elif kind == "obstacle":
-                self._fill_obstacle_rect(c0, r0, c1, r1)
-            elif kind == "wall_hex":
-                self._fill_wall_hex_rect(c0, r0, c1, r1)
-            elif kind == "objects_erase":
-                self._erase_objects_rect(c0, r0, c1, r1)
-            elif kind == "condition":
-                self._fill_condition_rect(c0, r0, c1, r1)
-            self._rebuild_scene()
-            self.map_changed.emit()
-            return True
-
-        if self._ruler.dragging:
-            self._ruler.finish()
-            self._combat_ruler_armed = False
-            return True
-
-        if self._painting:
-            self._painting = False
-            if self._dirty:
-                self._rebuild_scene()
-                self.map_changed.emit()
-            self._last_cell = None
-            self._last_edge = None
-            return True
-
-        return False
-
-    # --- Rubber band ---
-
-    def _show_rubber_band(self, c0: int, r0: int, c1: int, r1: int) -> None:
-        self._rubber_end = (c1, r1)
-        grid = self._scene.map_state.grid
-        self._remove_rubber_band()
-
-        from phoenix_command.gui.utils.hex_geometry import offset_to_axial
-
-        all_corners: list[tuple[float, float]] = []
-        for col in range(min(c0, c1), max(c0, c1) + 1):
-            for row in range(min(r0, r1), max(r0, r1) + 1):
-                if 0 <= col < grid.cols and 0 <= row < grid.rows:
-                    q, r = offset_to_axial(col, row, grid)
-                    all_corners.extend(hex_corners(q, r, grid))
-
-        if not all_corners:
-            return
-        xs = [c[0] for c in all_corners]
-        ys = [c[1] for c in all_corners]
-        rect = QGraphicsRectItem(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
-        rect.setPen(QPen(QColor(0, 120, 255), 2, Qt.PenStyle.DashLine))
-        rect.setBrush(QBrush(QColor(0, 120, 255, 40)))
-        rect.setZValue(2000)
-        self._scene.addItem(rect)
-        self._rubber_band = rect
-
-    def _show_annotation_rubber_band(self, x0: float, y0: float, x1: float, y1: float) -> None:
-        self._remove_rubber_band()
-        rect = QGraphicsRectItem(
-            min(x0, x1),
-            min(y0, y1),
-            abs(x1 - x0),
-            abs(y1 - y0),
-        )
-        rect.setPen(QPen(QColor(0, 120, 255), 2, Qt.PenStyle.DashLine))
-        rect.setBrush(QBrush(QColor(0, 120, 255, 40)))
-        rect.setZValue(2000)
-        self._scene.addItem(rect)
-        self._rubber_band = rect
-
-    def _remove_rubber_band(self) -> None:
-        if self._rubber_band is not None:
-            self._scene.removeItem(self._rubber_band)
-            self._rubber_band = None
+        return self._ix.release()
 
     # --- Painting ---
 
     def _paint_at(self, x: float, y: float, q: int, r: int) -> None:
+        """Compat: paint one cell inside the open PAINT gesture."""
+        paint = self._ix.paint
+        if paint is None or not paint.gesture.is_open:
+            return
+        self._ix._paint_step(x, y, q, r)
+
+    def _paint_at_unlocked(
+        self, x: float, y: float, q: int, r: int, paint: PaintState | None = None
+    ) -> None:
+        from phoenix_command.gui.widgets.edit_history import require_layer_edit
+
+        require_layer_edit(action="paint")
         grid = self._scene.map_state.grid
-        layer = self._scene.map_state.get_active_layer()
         key = f"{q},{r}"
+        if paint is None:
+            paint = self._ix.paint
+        if paint is None:
+            return
+        layer = self._scene.map_state.get_layer(paint.layer_id)
+        if layer is None:
+            # Missing mid-stroke layer — surface to controller (cancel), do not stick in PAINT.
+            raise RuntimeError("GestureEdit.step: paint layer missing")
 
         if self._mode == EditMode.WALL:
             if self._placement_style == "hex":
-                if self._last_cell == (q, r):
+                if paint.last_cell == (q, r):
                     return
                 layer.walls[hex_wall_key(q, r)] = WallSegment(
                     material=self._wall_template.material,
@@ -736,13 +734,13 @@ class HexMapView(QWidget):
                     height=self._wall_template.height,
                     protection_factor=self._wall_template.protection_factor,
                 )
-                self._last_cell = (q, r)
-                self._dirty = True
+                paint.last_cell = (q, r)
+                paint.dirty = True
                 self._rebuild_scene()
                 return
             edge = nearest_edge(x, y, q, r, grid)
             edge_key = (key, edge)
-            if self._last_edge == edge_key:
+            if paint.last_edge == edge_key:
                 return
             wall_key = f"{q},{r}:{edge}"
             layer.walls[wall_key] = WallSegment(
@@ -751,14 +749,14 @@ class HexMapView(QWidget):
                 height=self._wall_template.height,
                 protection_factor=self._wall_template.protection_factor,
             )
-            self._last_edge = edge_key
-            self._dirty = True
+            paint.last_edge = edge_key
+            paint.dirty = True
             self._rebuild_scene()
 
         elif self._mode == EditMode.WINDOW:
             edge = nearest_edge(x, y, q, r, grid)
             edge_key = (key, edge)
-            if self._last_edge == edge_key:
+            if paint.last_edge == edge_key:
                 return
             wall_key = f"{q},{r}:{edge}"
             wall = layer.walls.get(wall_key, WallSegment())
@@ -772,14 +770,14 @@ class HexMapView(QWidget):
                 existing.sill_height = opening.sill_height
                 existing.head_height = opening.head_height
             layer.walls[wall_key] = wall
-            self._last_edge = edge_key
-            self._dirty = True
+            paint.last_edge = edge_key
+            paint.dirty = True
             self._rebuild_scene()
 
         elif self._mode == EditMode.DOOR:
             edge = nearest_edge(x, y, q, r, grid)
             edge_key = (key, edge)
-            if self._last_edge == edge_key:
+            if paint.last_edge == edge_key:
                 return
             wall_key = f"{q},{r}:{edge}"
             wall = layer.walls.get(wall_key, WallSegment())
@@ -791,77 +789,360 @@ class HexMapView(QWidget):
                 idx = states.index(door.state) if door.state in states else 0
                 door.state = states[(idx + 1) % len(states)]
             layer.walls[wall_key] = wall
-            self._last_edge = edge_key
-            self._dirty = True
+            paint.last_edge = edge_key
+            paint.dirty = True
             self._rebuild_scene()
 
+    @property
+    def _geo_undo_stack(self):
+        """Compat for tests: public undo stack view."""
+        return self._edit_history.undo_entries
+
+    def _map_token(self) -> str:
+        ms = self._scene.map_state
+        uid = getattr(ms, "uid", "") or ""
+        if not uid:
+            import uuid
+
+            ms.uid = str(uuid.uuid4())
+        return str(ms.uid)
+
+    def _begin_paint_gesture(self, label: str) -> None:
+        """Compat for tests: open a PAINT interaction without a mouse press."""
+        self._ix.begin_paint_for_tests(label)
+
+    def _end_paint_gesture(self) -> None:
+        paint = self._ix.paint
+        if paint is not None and paint.gesture.is_open:
+            paint.gesture.end()
+        self._ix._clear_state()
+
+    def _reset_geo_undo(self) -> None:
+        self._ix.cancel_all(CancelReason.RESET_HISTORY, commit=False)
+        self._edit_history.clear()
+
+    def _apply_history_step(self, direction: str) -> bool:
+        from phoenix_command.gui.widgets.edit_history import (
+            DIR_UNDO,
+            apply_entry,
+        )
+
+        # Mid-drag: cancel stroke first; this Ctrl+Z/Y does not count for atomic drop.
+        reason = CancelReason.UNDO if direction == DIR_UNDO else CancelReason.REDO
+        cancelled = self._ix.cancel_all(reason, commit=False)
+        if cancelled.was_active:
+            verb = "Undo" if direction == DIR_UNDO else "Redo"
+            self.status_message.emit(f"{verb}: cancelled paint stroke")
+            return False
+
+        ms = self._scene.map_state
+        if ms is None:
+            return False
+        token = self._map_token()
+        verb = "Undo" if direction == DIR_UNDO else "Redo"
+        discarded = self._edit_history.discard_invalid_tops(
+            map_token=token,
+            layer_exists=lambda lid: ms.get_layer(lid) is not None,
+            direction=direction,
+        )
+        if discarded:
+            self._edit_history.clear_pending_conflict()
+            self.status_message.emit(
+                f"{verb}: discarded invalid entry ({discarded[-1]})"
+            )
+        stack = self._edit_history.stack_for(direction)
+        if not stack:
+            return False
+
+        active_id = ms.active_layer_id
+        match_idx = self._edit_history.find_index_for_layer(
+            active_id, token, direction=direction
+        )
+        if match_idx is None:
+            name = self._edit_history.peek_other_layer_name(
+                active_id,
+                token,
+                lambda lid: getattr(ms.get_layer(lid), "name", None) or lid,
+                direction=direction,
+            )
+            if name:
+                self.status_message.emit(f"{verb}: switch to layer {name}")
+            return False
+
+        if direction == DIR_UNDO:
+            entry = self._edit_history.pop_undo(match_idx)
+        else:
+            entry = self._edit_history.pop_redo(match_idx)
+
+        restored, skipped = apply_entry(
+            entry, ms.get_layer, direction=direction
+        )
+        # Atomic full conflict: keep on source stack; second press drops by identity.
+        if entry.atomic and restored == 0 and skipped > 0:
+            pending = self._edit_history._pending_conflict
+            if pending is entry:
+                self._edit_history.clear_pending_conflict()
+                self.status_message.emit(
+                    f"{verb}: dropped conflicting entry ({skipped} keys)"
+                )
+                return True
+            if direction == DIR_UNDO:
+                self._edit_history.push_undo(entry)
+            else:
+                self._edit_history.push_redo(entry)
+            self._edit_history._pending_conflict = entry
+            self.status_message.emit(
+                f"{verb}: nothing restored, skipped {skipped} (conflict)"
+            )
+            return True
+
+        self._edit_history.clear_pending_conflict()
+        if direction == DIR_UNDO:
+            self._edit_history.push_redo(entry)
+        else:
+            self._edit_history.push_undo(entry)
+
+        if restored > 0:
+            self._rebuild_scene()
+            self.map_changed.emit()
+        if restored == 0 and skipped > 0:
+            self.status_message.emit(
+                f"{verb}: nothing restored, skipped {skipped}"
+            )
+        elif skipped > 0:
+            self.status_message.emit(
+                f"{verb}: restored {restored}, skipped {skipped}"
+            )
+        else:
+            self.status_message.emit(f"{verb}: restored {restored}")
+        return True
+
+    def _undo_geo(self) -> bool:
+        from phoenix_command.gui.widgets.edit_history import DIR_UNDO
+
+        return self._apply_history_step(DIR_UNDO)
+
+    def _redo_geo(self) -> bool:
+        from phoenix_command.gui.widgets.edit_history import DIR_REDO
+
+        return self._apply_history_step(DIR_REDO)
+
+    def _clear_geo_draft_items(self) -> None:
+        for item in self._geo_draft_items:
+            if item.scene() is self._scene:
+                self._scene.removeItem(item)
+        self._geo_draft_items.clear()
+
+    def _refresh_geo_draft_overlay(self) -> None:
+        self._clear_geo_draft_items()
+        draft = self._geo_wall_draft
+        if draft is None or not draft.points:
+            return
+        pen = QPen(QColor(40, 140, 220, 220), 2, Qt.PenStyle.DashLine)
+        pts = list(draft.points)
+        for i in range(len(pts) - 1):
+            ax, ay = pts[i]
+            bx, by = pts[i + 1]
+            line = QGraphicsLineItem(ax, ay, bx, by)
+            line.setPen(pen)
+            line.setZValue(500)
+            self._scene.addItem(line)
+            self._geo_draft_items.append(line)
+        for px, py in pts:
+            dot = QGraphicsEllipseItem(px - 3, py - 3, 6, 6)
+            dot.setBrush(QBrush(QColor(40, 140, 220)))
+            dot.setPen(QPen(QColor(20, 60, 120), 1))
+            dot.setZValue(501)
+            self._scene.addItem(dot)
+            self._geo_draft_items.append(dot)
+        if self._geo_cursor is not None and pts:
+            cx, cy = self._geo_cursor
+            lx, ly = pts[-1]
+            rubber = QGraphicsLineItem(lx, ly, cx, cy)
+            rubber.setPen(QPen(QColor(40, 140, 220, 160), 1, Qt.PenStyle.DotLine))
+            rubber.setZValue(500)
+            self._scene.addItem(rubber)
+            self._geo_draft_items.append(rubber)
+
+    def _geo_wall_click(self, x: float, y: float, *, shift: bool) -> None:
+        from phoenix_command.gui.widgets.geo_tools import (
+            GeoWallDraft,
+            snap_to_nearby_endpoint,
+        )
+
+        layer = self._scene.map_state.get_active_layer()
+        if layer is None:
+            return
+        if self._geo_wall_draft is None:
+            self._geo_wall_draft = GeoWallDraft()
+        sx, sy = snap_to_nearby_endpoint(x, y, layer)
+        # Drop near-duplicate from double-click / jitter
+        if self._geo_wall_draft.points:
+            lx, ly = self._geo_wall_draft.points[-1]
+            if math.hypot(sx - lx, sy - ly) < 1.5:
+                self._refresh_geo_draft_overlay()
+                return
+        snap_deg = 15.0 if shift else None
+        self._geo_wall_draft.add_point(sx, sy, snap_deg=snap_deg)
+        meters = self._geo_wall_draft.length_m(self._scene.map_state.grid)
+        n = len(self._geo_wall_draft.points)
+        self.status_message.emit(f"{n} pts, {meters:.2f} m")
+        self._refresh_geo_draft_overlay()
+
+    def _finish_geo_wall(self) -> None:
+        from phoenix_command.gui.widgets.edit_history import layer_edit
+        from phoenix_command.gui.widgets.geo_tools import commit_wall_draft
+
+        layer = self._scene.map_state.get_active_layer()
+        draft = self._geo_wall_draft
+        self._geo_wall_draft = None
+        self._geo_cursor = None
+        self._clear_geo_draft_items()
+        if layer is None or draft is None:
+            return
+        with layer_edit(self._edit_history, layer, self._map_token(), "geo wall"):
+            wall = commit_wall_draft(
+                layer,
+                draft,
+                material=self._wall_template.material or "wall_cinder_block",
+                thickness=float(self._wall_template.thickness or 8.0),
+            )
+        self.status_message.emit("")
+        if wall is not None:
+            self._rebuild_scene()
+            self.map_changed.emit()
+
+    def _geo_opening_click(self, x: float, y: float) -> None:
+        from phoenix_command.gui.widgets.edit_history import layer_edit
+        from phoenix_command.gui.widgets.geo_tools import (
+            add_opening_on_wall,
+            nearest_wall_for_opening,
+        )
+
+        layer = self._scene.map_state.get_active_layer()
+        if layer is None:
+            return
+        found = nearest_wall_for_opening(layer, x, y)
+        if found is None:
+            return
+        wid, _wall = found
+        with layer_edit(self._edit_history, layer, self._map_token(), "geo open"):
+            add_opening_on_wall(
+                layer,
+                wid,
+                kind="window",
+                click_xy=(x, y),
+                grid=self._scene.map_state.grid,
+                width_m=0.9,
+            )
+        self._rebuild_scene()
+        self.map_changed.emit()
+
     def _fill_terrain_rect(self, c0: int, r0: int, c1: int, r1: int) -> None:
+        from phoenix_command.gui.widgets.edit_history import layer_edit
+
         grid = self._scene.map_state.grid
         layer = self._scene.map_state.get_active_layer()
+        if layer is None:
+            return
         preset = TERRAIN_PRESETS.get(self._terrain_preset, TERRAIN_PRESETS["open"])
-        for q, r in iter_offset_rect(c0, r0, c1, r1, grid):
-            key = f"{q},{r}"
-            layer.terrain[key] = TerrainTile(
-                terrain_type=preset.id,
-                movement_cost=preset.movement_cost,
-                color=preset.color,
-            )
+        with layer_edit(self._edit_history, layer, self._map_token(), "terrain"):
+            for q, r in iter_offset_rect(c0, r0, c1, r1, grid):
+                key = f"{q},{r}"
+                layer.terrain[key] = TerrainTile(
+                    terrain_type=preset.id,
+                    movement_cost=preset.movement_cost,
+                    color=preset.color,
+                )
 
     def _fill_obstacle_rect(self, c0: int, r0: int, c1: int, r1: int) -> None:
+        from phoenix_command.gui.widgets.edit_history import layer_edit
+
         grid = self._scene.map_state.grid
         layer = self._scene.map_state.get_active_layer()
+        if layer is None:
+            return
         tpl = self._obstacle_template
-        for q, r in iter_offset_rect(c0, r0, c1, r1, grid):
-            layer.obstacles[f"{q},{r}"] = Obstacle(
-                height=tpl.height,
-                material=tpl.material,
-                thickness=tpl.thickness,
-                protection_factor=tpl.protection_factor,
-                blocks_movement=tpl.blocks_movement,
-                blocks_los=tpl.blocks_los,
-            )
+        with layer_edit(self._edit_history, layer, self._map_token(), "obstacle"):
+            for q, r in iter_offset_rect(c0, r0, c1, r1, grid):
+                layer.obstacles[f"{q},{r}"] = Obstacle(
+                    height=tpl.height,
+                    material=tpl.material,
+                    thickness=tpl.thickness,
+                    protection_factor=tpl.protection_factor,
+                    blocks_movement=tpl.blocks_movement,
+                    blocks_los=tpl.blocks_los,
+                )
 
     def _fill_wall_hex_rect(self, c0: int, r0: int, c1: int, r1: int) -> None:
+        from phoenix_command.gui.widgets.edit_history import layer_edit
+
         grid = self._scene.map_state.grid
         layer = self._scene.map_state.get_active_layer()
+        if layer is None:
+            return
         tpl = self._wall_template
-        for q, r in iter_offset_rect(c0, r0, c1, r1, grid):
-            layer.walls[hex_wall_key(q, r)] = WallSegment(
-                material=tpl.material,
-                thickness=tpl.thickness,
-                height=tpl.height,
-                protection_factor=tpl.protection_factor,
-            )
+        with layer_edit(self._edit_history, layer, self._map_token(), "wall hex"):
+            for q, r in iter_offset_rect(c0, r0, c1, r1, grid):
+                layer.walls[hex_wall_key(q, r)] = WallSegment(
+                    material=tpl.material,
+                    thickness=tpl.thickness,
+                    height=tpl.height,
+                    protection_factor=tpl.protection_factor,
+                )
 
     def _fill_condition_rect(self, c0: int, r0: int, c1: int, r1: int) -> None:
+        from phoenix_command.gui.widgets.edit_history import layer_edit
+
         grid = self._scene.map_state.grid
         layer = self._scene.map_state.get_active_layer()
-        for q, r in iter_offset_rect(c0, r0, c1, r1, grid):
-            key = f"{q},{r}"
-            if self._condition_visibility and self._condition_visibility != layer.default_visibility:
-                layer.conditions[key] = HexCondition(visibility=[self._condition_visibility])
-            else:
-                layer.conditions.pop(key, None)
+        if layer is None:
+            return
+        with layer_edit(self._edit_history, layer, self._map_token(), "condition"):
+            for q, r in iter_offset_rect(c0, r0, c1, r1, grid):
+                key = f"{q},{r}"
+                if (
+                    self._condition_visibility
+                    and self._condition_visibility != layer.default_visibility
+                ):
+                    layer.conditions[key] = HexCondition(
+                        visibility=[self._condition_visibility]
+                    )
+                else:
+                    layer.conditions.pop(key, None)
 
     def _erase_terrain_rect(self, c0: int, r0: int, c1: int, r1: int) -> None:
+        from phoenix_command.gui.widgets.edit_history import layer_edit
+
         grid = self._scene.map_state.grid
         layer = self._scene.map_state.get_active_layer()
-        for q, r in iter_offset_rect(c0, r0, c1, r1, grid):
-            key = f"{q},{r}"
-            layer.terrain.pop(key, None)
-            layer.conditions.pop(key, None)
+        if layer is None:
+            return
+        with layer_edit(self._edit_history, layer, self._map_token(), "terrain erase"):
+            for q, r in iter_offset_rect(c0, r0, c1, r1, grid):
+                key = f"{q},{r}"
+                layer.terrain.pop(key, None)
+                layer.conditions.pop(key, None)
 
     def _erase_objects_rect(self, c0: int, r0: int, c1: int, r1: int) -> None:
+        from phoenix_command.gui.widgets.edit_history import layer_edit
+        from phoenix_command.gui.widgets.geo_tools import erase_geometry_in_hex
+
         grid = self._scene.map_state.grid
         layer = self._scene.map_state.get_active_layer()
-        for q, r in iter_offset_rect(c0, r0, c1, r1, grid):
-            key = f"{q},{r}"
-            layer.obstacles.pop(key, None)
-            layer.stairs.pop(key, None)
-            layer.conditions.pop(key, None)
-            layer.walls.pop(hex_wall_key(q, r), None)
-            for edge in range(6):
-                layer.walls.pop(f"{q},{r}:{edge}", None)
+        if layer is None:
+            return
+        cells: list[tuple[int, int]] = list(iter_offset_rect(c0, r0, c1, r1, grid))
+        with layer_edit(self._edit_history, layer, self._map_token(), "erase"):
+            for q, r in cells:
+                key = f"{q},{r}"
+                layer.obstacles.pop(key, None)
+                layer.stairs.pop(key, None)
+                layer.conditions.pop(key, None)
+                layer.walls.pop(hex_wall_key(q, r), None)
+                for edge in range(6):
+                    layer.walls.pop(f"{q},{r}:{edge}", None)
+                erase_geometry_in_hex(layer, q, r, grid)
 
     def _select_token_at(self, q: int, r: int) -> None:
         active = self._scene.map_state.get_active_layer()
@@ -876,12 +1157,17 @@ class HexMapView(QWidget):
             self._impulse_combat.selected_token_id = found
         self._refresh_gizmo()
 
+    def _start_gizmo_drag(self, kind, pos: QPointF) -> None:
+        assert self._gizmo is not None
+        snap = self._gizmo.state()
+        self._gizmo.begin_drag(kind, pos)
+        self._ix.begin_gizmo(snap)
+
     def _on_map_select_press(self, x: float, y: float) -> bool:
         if self._gizmo is not None and self._gizmo_target == "background":
             kind = self._gizmo.hit_test(QPointF(x, y))
             if kind is not None:
-                self._gizmo.begin_drag(kind, QPointF(x, y))
-                self._gizmo_dragging = True
+                self._start_gizmo_drag(kind, QPointF(x, y))
                 return True
         if self._scene.hit_active_background(x, y):
             self._bg_selected = True
@@ -890,8 +1176,7 @@ class HexMapView(QWidget):
             self._refresh_gizmo()
             if self._gizmo is not None:
                 kind = self._gizmo.hit_test(QPointF(x, y)) or HandleKind.BODY
-                self._gizmo.begin_drag(kind, QPointF(x, y))
-                self._gizmo_dragging = True
+                self._start_gizmo_drag(kind, QPointF(x, y))
             return True
         self._bg_selected = False
         self._clear_gizmo()
@@ -901,14 +1186,12 @@ class HexMapView(QWidget):
         if self._gizmo is not None and self._gizmo_target == "token":
             kind = self._gizmo.hit_test(QPointF(x, y))
             if kind is not None:
-                self._gizmo.begin_drag(kind, QPointF(x, y))
-                self._gizmo_dragging = True
+                self._start_gizmo_drag(kind, QPointF(x, y))
                 return True
         self._select_token_at(q, r)
         if self._selected_token_id and self._gizmo is not None:
             kind = self._gizmo.hit_test(QPointF(x, y)) or HandleKind.BODY
-            self._gizmo.begin_drag(kind, QPointF(x, y))
-            self._gizmo_dragging = True
+            self._start_gizmo_drag(kind, QPointF(x, y))
         return True
 
     def _token_transform_state(self, token_id: str) -> TransformState | None:
@@ -921,6 +1204,10 @@ class HexMapView(QWidget):
         return TransformState(cx, cy, w, h, item.rotation())
 
     def _ensure_gizmo(self) -> TransformGizmoItem:
+        from PyQt6 import sip
+
+        if self._gizmo is not None and sip.isdeleted(self._gizmo):
+            self._gizmo = None
         if self._gizmo is None:
             self._gizmo = TransformGizmoItem()
             self._scene.addItem(self._gizmo)
@@ -929,10 +1216,14 @@ class HexMapView(QWidget):
         return self._gizmo
 
     def _clear_gizmo(self) -> None:
-        self._gizmo_dragging = False
+        from PyQt6 import sip
+        from phoenix_command.gui.widgets.map_interaction import InteractionState
+
+        if self._ix.state is InteractionState.GIZMO:
+            self._ix.cancel_all(CancelReason.MODE_CHANGE, commit=False)
         self._gizmo_target = None
         if self._gizmo is not None:
-            if self._gizmo.scene() is not None:
+            if not sip.isdeleted(self._gizmo) and self._gizmo.scene() is not None:
                 self._scene.removeItem(self._gizmo)
             self._gizmo = None
 
@@ -960,7 +1251,13 @@ class HexMapView(QWidget):
             return
 
         if self._category == EditorCategory.TOKENS and self._selected_token_id:
-            state = self._token_transform_state(self._selected_token_id)
+            tid = self._selected_token_id
+            if tid not in self._scene.token_state.placements:
+                self._selected_token_id = None
+                self._clear_gizmo()
+                self._scene.set_use_token_selection_ring(True)
+                return
+            state = self._token_transform_state(tid)
             if state is None:
                 self._clear_gizmo()
                 self._scene.set_use_token_selection_ring(True)
@@ -1040,12 +1337,13 @@ class HexMapView(QWidget):
             return
         self._refresh_gizmo()
 
-    def _erase_annotations_rect(self, x0: float, y0: float, x1: float, y1: float) -> None:
+    def _erase_annotations_rect(self, x0: float, y0: float, x1: float, y1: float) -> bool:
         if self._annotations.erase_rect(x0, y0, x1, y1):
             self._rebuild_scene()
+            return True
+        return False
 
     def _place_token(self, q: int, r: int) -> None:
-        import uuid
         layer = self._scene.map_state.get_active_layer()
         dialog = TokenDialog(
             character_names=self._character_names,
@@ -1067,6 +1365,8 @@ class HexMapView(QWidget):
             self.map_changed.emit()
 
     def _place_stair(self, q: int, r: int) -> None:
+        from phoenix_command.gui.widgets.edit_history import layers_edit
+
         layer = self._scene.map_state.get_active_layer()
         key = f"{q},{r}"
         existing = layer.stairs.get(key)
@@ -1079,32 +1379,82 @@ class HexMapView(QWidget):
             parent=self,
         )
         if dialog.exec():
-            if existing:
-                target_layer = self._scene.map_state.get_layer(existing.target_layer_id)
-                if target_layer:
-                    target_layer.stairs.pop(key, None)
             stair = dialog.get_stair()
-            layer.stairs[key] = stair
+            touched = [layer]
+            old_target = None
+            if existing:
+                old_target = self._scene.map_state.get_layer(existing.target_layer_id)
+                if old_target is not None and old_target not in touched:
+                    touched.append(old_target)
             target_layer = self._scene.map_state.get_layer(stair.target_layer_id)
-            if target_layer:
-                target_layer.stairs[key] = type(stair)(
-                    target_layer_id=layer.id,
-                    label=stair.label,
-                    source_layer_id=layer.id,
-                )
+            if target_layer is not None and target_layer not in touched:
+                touched.append(target_layer)
+            with layers_edit(
+                self._edit_history, touched, self._map_token(), "stair"
+            ):
+                if old_target is not None:
+                    old_target.stairs.pop(key, None)
+                layer.stairs[key] = stair
+                if target_layer is not None:
+                    target_layer.stairs[key] = type(stair)(
+                        target_layer_id=layer.id,
+                        label=stair.label,
+                        source_layer_id=layer.id,
+                    )
             self._rebuild_scene()
             self.map_changed.emit()
 
-    def _rebuild_scene(self) -> None:
-        # Scene.rebuild() clears all items; drop overlay refs without removeItem.
+    def _drop_scene_item_refs(self) -> None:
+        """Null dangling QGraphicsItem refs after scene.clear(). Idempotent.
+
+        Graphics only — does not cancel_all or touch gesture logical state.
+        """
         self._fire_overlay_items.clear()
-        self._ruler.clear()
-        self._annotations.invalidate()
-        # Gizmo is a scene item — cleared by rebuild(); drop dangling ref.
+        self._route_overlay_items.clear()
+        self._target_overlay_items.clear()
+        self._geo_draft_items.clear()
+        self._ruler.drop_scene_refs()
+        self._annotations.drop_scene_refs()
         self._gizmo = None
-        self._gizmo_dragging = False
-        self._scene.rebuild()
+        self._ix.on_scene_rebuilt()
+
+    def _on_rebuild_finished(self) -> None:
+        """After items are back: redraw overlays, then gizmo on top. No cancel_all."""
+        self._redraw_transient_overlays()
         self._refresh_gizmo()
+
+    def _redraw_transient_overlays(self) -> None:
+        """Restore ruler / annotate / geo draft / rubber / combat overlays after rebuild.
+
+        Must not call rebuild (directly or via helpers). Guarded against re-entrancy.
+        """
+        if self._in_redraw:
+            return
+        self._in_redraw = True
+        try:
+            # Only draw when measurement / gesture data still present (IDLE after cancel → no-op).
+            if self._ruler.dragging and self._ruler.start is not None:
+                self._ruler.draw()
+            if self._annotations.painting:
+                self._annotations.refresh_preview()
+            self._refresh_geo_draft_overlay()
+            self._ix.restore_rubber_band()
+            # Combat overlays: early-return when inactive (perf during paint rebuilds).
+            if self._impulse_combat.map_mode == "combat":
+                self._refresh_route_overlay()
+                self._refresh_target_overlay()
+                if self._fire_overlay_preview is not None:
+                    self.set_fire_overlay(self._fire_overlay_preview)
+        finally:
+            self._in_redraw = False
+
+    def _clear_fire_overlay_preview(self) -> None:
+        self._fire_overlay_preview = None
+
+    def _rebuild_scene(self) -> None:
+        # Drop refs, then rebuild; rebuild_finished redraws overlays + gizmo.
+        self._drop_scene_item_refs()
+        self._scene.rebuild()
 
     def _emit_map_changed(self) -> None:
         self.map_changed.emit()
@@ -1221,6 +1571,8 @@ class HexMapView(QWidget):
     # --- Mode / dialogs ---
 
     def _set_placement_style(self, style: str) -> None:
+        if style != self._placement_style and self._ix.is_active:
+            self._ix.cancel_all(CancelReason.STYLE_CHANGE, commit=False)
         self._placement_style = style
         self._edge_btn.setChecked(style == "edge")
         self._hex_btn.setChecked(style == "hex")
@@ -1263,8 +1615,8 @@ class HexMapView(QWidget):
         self._scene.set_editable(token_movable)
 
     def _set_mode(self, mode: EditMode) -> None:
-        if self._ruler.dragging:
-            self._ruler.finish()
+        if mode != self._mode:
+            self._ix.cancel_all(CancelReason.MODE_CHANGE, commit=False)
         # Keep current category when the mode is already valid there (SELECT is shared).
         if mode not in CATEGORY_MODES.get(self._category, []):
             for cat, modes in CATEGORY_MODES.items():
@@ -1292,6 +1644,8 @@ class HexMapView(QWidget):
             return
         layer_id = self._layer_combo.itemData(index)
         if layer_id:
+            self._ix.cancel_all(CancelReason.LAYER_CHANGE, commit=False)
+            self._edit_history.clear_pending_conflict()
             self._scene.map_state.active_layer_id = layer_id
             self._rebuild_scene()
 
@@ -1336,13 +1690,79 @@ class HexMapView(QWidget):
             self._wall_template = dialog.get_wall()
 
     def _open_map_size_dialog(self) -> None:
-        dialog = MapSizeDialog(self._scene.map_state.grid, parent=self)
-        if dialog.exec():
-            dialog.apply_to(self._scene.map_state.grid)
-            self._scene._update_scene_rect()
-            self._rebuild_scene()
-            self._zoom_fit()
-            self.map_changed.emit()
+        from PyQt6.QtWidgets import QMessageBox
+
+        from phoenix_command.gui.widgets.geo_tools import map_has_free_geometry
+
+        grid = self._scene.map_state.grid
+        prev_mph = float(grid.meters_per_hex)
+        prev_orient = str(grid.orientation or "flat")
+        dialog = MapSizeDialog(grid, parent=self)
+        if not dialog.exec():
+            return
+        new_mph = float(dialog.meters_spin.value())
+        new_orient = str(dialog.orientation_combo.currentData() or "flat")
+        scale_touch = (
+            abs(new_mph - prev_mph) > 1e-9 or new_orient != prev_orient
+        )
+        if scale_touch and map_has_free_geometry(self._scene.map_state):
+            reply = QMessageBox.question(
+                self,
+                "Confirm grid scale",
+                "Free geometry is stored in scene pixels. Changing meters/hex "
+                "or orientation changes physical sizes (walls are not "
+                "recomputed). Continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+        dialog.apply_to(grid)
+        self._scene._update_scene_rect()
+        self._rebuild_scene()
+        self._zoom_fit()
+        self.map_changed.emit()
+
+    def keyPressEvent(self, event) -> None:
+        from PyQt6.QtCore import Qt as _Qt
+
+        if event.modifiers() & _Qt.KeyboardModifier.ControlModifier and event.key() == _Qt.Key.Key_Z:
+            # Always route through _undo_geo (cancels mid-drag).
+            self._undo_geo()
+            event.accept()
+            return
+        if event.modifiers() & _Qt.KeyboardModifier.ControlModifier and event.key() == _Qt.Key.Key_Y:
+            self._redo_geo()
+            event.accept()
+            return
+        if (
+            self._mode == EditMode.GEO_WALL
+            and event.key() in (_Qt.Key.Key_Return, _Qt.Key.Key_Enter)
+        ):
+            self._finish_geo_wall()
+            event.accept()
+            return
+        if event.key() == _Qt.Key.Key_Escape:
+            if not self._ix.is_idle:
+                self._ix.cancel_all(CancelReason.ESC, commit=False)
+                self.status_message.emit("Cancelled")
+                event.accept()
+                return
+            if self._mode == EditMode.GEO_WALL:
+                self._geo_wall_draft = None
+                self._geo_cursor = None
+                self._clear_geo_draft_items()
+                self.status_message.emit("")
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if self._mode == EditMode.GEO_WALL and self._geo_wall_draft is not None:
+            self._finish_geo_wall()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
 
     def set_editable(self, editable: bool) -> None:
         self._editable = editable
@@ -1371,6 +1791,10 @@ class HexMapView(QWidget):
         self._pick_aim_hex = True
 
     def clear_fire_overlay(self) -> None:
+        self._clear_fire_items()
+        self._clear_fire_overlay_preview()
+
+    def _clear_fire_items(self) -> None:
         for item in self._fire_overlay_items:
             try:
                 if item.scene() is not None:
@@ -1399,7 +1823,6 @@ class HexMapView(QWidget):
 
     def _refresh_route_overlay(self) -> None:
         from PyQt6.QtWidgets import QGraphicsEllipseItem, QGraphicsLineItem
-        from phoenix_command.gui.utils.hex_geometry import axial_to_pixel
 
         self.clear_route_overlay()
         if self._impulse_combat.map_mode != "combat":
@@ -1438,7 +1861,6 @@ class HexMapView(QWidget):
 
     def _refresh_target_overlay(self) -> None:
         from PyQt6.QtWidgets import QGraphicsEllipseItem
-        from phoenix_command.gui.utils.hex_geometry import axial_to_pixel
 
         self.clear_target_overlay()
         if self._impulse_combat.map_mode != "combat":
@@ -1466,11 +1888,12 @@ class HexMapView(QWidget):
         """Draw arc/pattern/aim markers for an open shot preview."""
         from PyQt6.QtWidgets import QGraphicsEllipseItem, QGraphicsPolygonItem
         from PyQt6.QtGui import QPolygonF
-        from phoenix_command.gui.utils.hex_geometry import axial_to_pixel
         from phoenix_command.simulations.hex_tactical import facing_to_radians
         import math
 
-        self.clear_fire_overlay()
+        # Items only — then store cache so rebuild_finished can restore.
+        self._clear_fire_items()
+        self._fire_overlay_preview = preview
         if preview is None:
             return
         tokens = self._scene.token_state
@@ -1621,9 +2044,12 @@ class HexMapView(QWidget):
         self._refresh_target_overlay()
 
     def _on_map_mode_changed(self, mode: str) -> None:
+        prev = self._impulse_combat.map_mode
         self._impulse_combat.map_mode = mode
         self.map_mode_changed.emit(mode)
         in_combat = mode == "combat"
+        if prev == "combat" and not in_combat:
+            self.clear_fire_overlay()
         self._update_token_movability()
         self._toolbar.setVisible(not in_combat)
         self._sync_combat_toolbar_state(self._editable and not in_combat)
@@ -1750,7 +2176,20 @@ class HexMapView(QWidget):
     def set_map_state(self, map_state: MapState | None) -> None:
         if map_state is None:
             map_state = MapState()
+        prev_uid = getattr(self._scene.map_state, "uid", None)
+        new_uid = getattr(map_state, "uid", None)
+        if map_state is not self._scene.map_state:
+            self._ix.cancel_all(CancelReason.SET_MAP, commit=False)
+            self._reset_geo_undo()
+        else:
+            # Abort in-progress drag so Load/Layers/reload does not commit.
+            self._ix.cancel_all(CancelReason.SET_MAP, commit=False)
+        if prev_uid != new_uid or map_state is not self._scene.map_state:
+            # Other map / different uid — do not resurrect fire markers.
+            self._clear_fire_overlay_preview()
+        self._edit_history.clear_pending_conflict()
         self._scene.set_map_state(map_state)
+        # rebuild_finished already redraws overlays + gizmo.
         self._hide_inactive_check.blockSignals(True)
         self._hide_inactive_check.setChecked(map_state.hide_inactive_layers)
         self._hide_inactive_check.blockSignals(False)
@@ -1759,12 +2198,28 @@ class HexMapView(QWidget):
     def set_token_state(self, token_state: TokenState | None) -> None:
         if token_state is None:
             token_state = TokenState()
+        prev_tid = self._selected_token_id
+        prev_target = self._gizmo_target
+        # Update selection before rebuild so rebuild_finished / gizmo see new ids.
+        if prev_tid and prev_tid not in token_state.placements:
+            self._selected_token_id = None
+            self._gizmo_target = None
+            self._scene.set_selected_token_id(None)
+        elif prev_target == "token" and prev_tid and prev_tid in token_state.placements:
+            self._selected_token_id = prev_tid
+            self._scene.set_selected_token_id(prev_tid)
         self._scene.set_token_state(token_state)
 
     def new_map(self) -> None:
+        self._ix.cancel_all(CancelReason.NEW_MAP, commit=False)
+        self._reset_geo_undo()
+        self._clear_fire_overlay_preview()
+        # New Map = clean MapState() with default grid ([t465u]).
         self._scene.map_state = MapState()
         self._scene.map_state.ensure_default_layer()
         self._scene.token_state = TokenState()
+        self._selected_token_id = None
+        self._gizmo_target = None
         self._ruler.finish()
         self._scene._update_scene_rect()
         self._refresh_layer_combo()
@@ -1772,6 +2227,11 @@ class HexMapView(QWidget):
         self._rebuild_scene()
         self._zoom_reset()
         self.map_changed.emit()
+
+    def focusOutEvent(self, event) -> None:
+        # PAINT: commit; rubber/other: cancel (policy §2.4).
+        self._ix.cancel_all(CancelReason.FOCUS_OUT)
+        super().focusOutEvent(event)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)

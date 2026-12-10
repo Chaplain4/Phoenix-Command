@@ -1,7 +1,7 @@
 """Tests for map-derived shot context."""
 
 from phoenix_command.session.domains.impulse_combat_state import TokenCombatRuntime
-from phoenix_command.session.domains.map_state import HexGridConfig, HexCondition, MapLayer, MapState
+from phoenix_command.session.domains.map_state import HexGridConfig, HexCondition, MapState
 from phoenix_command.session.domains.token_state import TokenPlacement
 from phoenix_command.models.enums import VisibilityModifier4C
 from phoenix_command.simulations.map_shot_context import build_map_shot_context
@@ -17,8 +17,7 @@ def test_range_converts_meters_to_rule_hexes() -> None:
         TokenCombatRuntime(),
         target,
         TokenCombatRuntime(),
-        map_state,
-    )
+        map_state, house_rules={"geometry.los": "on"}, revision=0)
     assert ctx.range_rule_hexes == 2
 
 
@@ -33,8 +32,7 @@ def test_visibility_from_hex_conditions() -> None:
         TokenCombatRuntime(),
         target,
         TokenCombatRuntime(),
-        map_state,
-    )
+        map_state, house_rules={"geometry.los": "on"}, revision=0)
     assert VisibilityModifier4C.SMOKE_HAZE_FOG in ctx.shot_params.visibility_modifiers
 
 
@@ -49,6 +47,5 @@ def test_braced_stance_modifier() -> None:
         shooter_rt,
         target,
         TokenCombatRuntime(),
-        MapState(),
-    )
+        MapState(), house_rules={"geometry.los": "on"}, revision=0)
     assert SituationStanceModifier4B.KNEELING_AND_BRACED in ctx.shot_params.situation_stance_modifiers

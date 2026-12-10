@@ -1,14 +1,28 @@
 """Root GameState document with versioned domains."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
+from typing import Any
 
 from phoenix_command.session.domains.combat_state import CombatState
+from phoenix_command.session.domains.house_rules import house_rules_from_dict
 from phoenix_command.session.domains.impulse_combat_state import ImpulseCombatState
 from phoenix_command.session.domains.map_state import MapState
 from phoenix_command.session.domains.session_meta import SessionMeta
 from phoenix_command.session.domains.token_state import TokenState
 
 SCHEMA_VERSION = 1
+
+
+def los_call_kwargs(state: GameState | None = None) -> dict[str, Any]:
+    """Kwargs for check_los / build_map_shot_context (house_rules + revision)."""
+    if state is None:
+        return {"house_rules": house_rules_from_dict(), "revision": 0}
+    return {
+        "house_rules": dict(state.meta.house_rules),
+        "revision": int(state.revision or 0),
+    }
 
 
 @dataclass
@@ -22,6 +36,9 @@ class GameState:
     map: MapState | None = None
     tokens: TokenState | None = None
     impulse_combat: ImpulseCombatState = field(default_factory=ImpulseCombatState)
+
+    def los_call_kwargs(self) -> dict[str, Any]:
+        return los_call_kwargs(self)
 
     def to_dict(self) -> dict:
         result = {

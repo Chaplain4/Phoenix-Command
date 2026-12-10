@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from phoenix_command.models.enums import AdvancedHitLocation, TargetExposure
-from phoenix_command.session.domains.impulse_combat_state import TokenCombatRuntime
 from phoenix_command.session.domains.map_state import (
     MapLayer,
     MapState,
@@ -239,12 +238,35 @@ def _obstacle_crossing(
     )
 
 
+def _geo_los_enabled(house_rules: dict | None) -> bool:
+    if not house_rules:
+        return True
+    return str(house_rules.get("geometry.los", "on")).lower() not in (
+        "off",
+        "0",
+        "false",
+        "no",
+    )
+
+
+def _token_center_m(map_state: MapState, token: TokenPlacement, world):
+    from phoenix_command.gui.utils.hex_geometry import axial_to_pixel
+
+    x, y = axial_to_pixel(token.q, token.r, map_state.grid)
+    return world.px_to_m(x, y)
+
+
 def gather_barrier_crossings(
     map_state: MapState | None,
     shooter: TokenPlacement,
     target: TokenPlacement,
+    *,
+    house_rules: dict | None = None,
+    shooter_stance: str | None = None,
+    target_stance: str | None = None,
+    revision: int = 0,
 ) -> list[BarrierCrossing]:
-    """Collect material slabs along shooter→target hex line."""
+    """Collect material slabs along shooter→target hex line (+ free geo when on)."""
     if not map_state:
         return []
     custom = _custom(map_state)
@@ -362,7 +384,67 @@ def gather_barrier_crossings(
             if c:
                 crossings.append(c)
 
+    # Free geometry (meters) — central ray; house_rules geometry.los=off → skip.
+    if _geo_los_enabled(house_rules):
+        crossings.extend(
+            _gather_geo_crossings(
+                map_state,
+                shooter,
+                target,
+                mid_layers,
+                custom,
+                revision=revision,
+                shooter_stance=shooter_stance or "standing",
+                target_stance=target_stance or "standing",
+            )
+        )
+
     return crossings
+
+
+def _gather_geo_crossings(
+    map_state: MapState,
+    shooter: TokenPlacement,
+    target: TokenPlacement,
+    mid_layers: list[MapLayer],
+    custom: dict,
+    *,
+    revision: int,
+    shooter_stance: str,
+    target_stance: str,
+) -> list[BarrierCrossing]:
+    from phoenix_command.geometry.los import crossings_between
+    from phoenix_command.geometry.world import GeoWorld
+
+    out: list[BarrierCrossing] = []
+    cache: dict = {}
+    z0 = muzzle_height(shooter_stance)
+    # Aim at body mid of target stance for slab filter.
+    t_lo, t_hi = stance_height_range(target_stance)
+    z1 = 0.5 * (t_lo + t_hi)
+    for layer in mid_layers:
+        geo = getattr(layer, "geometry", None) or {}
+        walls = geo.get("walls") or {}
+        bodies = geo.get("bodies") or {}
+        if not walls and not bodies:
+            continue
+        world = GeoWorld.from_layer(layer, map_state.grid, revision=revision, cache=cache)
+        p0 = _token_center_m(map_state, shooter, world)
+        p1 = _token_center_m(map_state, target, world)
+        for gc in crossings_between(
+            world, p0, z0, p1, z1, layer=layer, custom_barriers=custom
+        ):
+            out.append(
+                BarrierCrossing(
+                    pf=gc.pf,
+                    z_low=gc.z_low,
+                    z_high=gc.z_high,
+                    label=gc.label,
+                    blocks_vision=gc.blocks_vision,
+                    path_t=gc.path_t,
+                )
+            )
+    return out
 
 
 def _ray_height_at(

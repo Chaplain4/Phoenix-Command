@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import base64
+import math
 
-from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtCore import QPointF, Qt, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QPen, QPixmap, QPolygonF, QTransform
 from PyQt6.QtWidgets import (
     QGraphicsEllipseItem,
@@ -41,6 +42,11 @@ from phoenix_command.session.domains.token_state import TokenState
 
 class HexMapScene(QGraphicsScene):
     """Scene that renders map layers."""
+
+    # After clear(): view drops dangling item refs only (no cancel_all).
+    rebuilt = pyqtSignal()
+    # After all items added: view redraws transient overlays + gizmo.
+    rebuild_finished = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -248,6 +254,7 @@ class HexMapScene(QGraphicsScene):
         self._active_bg_native = None
         self._active_bg_native_w = 0
         self._active_bg_native_h = 0
+        self.rebuilt.emit()
         grid = self.map_state.grid
         active = self.map_state.get_active_layer()
         custom = self.map_state.custom_barriers
@@ -391,6 +398,82 @@ class HexMapScene(QGraphicsScene):
                 label.setZValue(layer.elevation + 3)
                 self.addItem(label)
 
+            # Free geometry (MapLayer.geometry)
+            geo = getattr(layer, "geometry", None) or {}
+            for wid, wall in (geo.get("walls") or {}).items():
+                pts = getattr(wall, "points", None)
+                openings = getattr(wall, "openings", None)
+                if pts is None and isinstance(wall, dict):
+                    pts = wall.get("points") or []
+                    openings = wall.get("openings") or []
+                pts = list(pts or [])
+                openings = list(openings or [])
+                # Precompute cumulative lengths for opening breaks
+                seglen = []
+                for i in range(max(0, len(pts) - 1)):
+                    ax, ay = float(pts[i][0]), float(pts[i][1])
+                    bx, by = float(pts[i + 1][0]), float(pts[i + 1][1])
+                    seglen.append(math.hypot(bx - ax, by - ay))
+                total = sum(seglen) or 1.0
+                open_ranges = []
+                for op in openings:
+                    if isinstance(op, dict):
+                        s0 = float(op.get("s0", 0.2))
+                        s1 = float(op.get("s1", 0.8))
+                        state = str(op.get("state", "open"))
+                    else:
+                        s0 = float(getattr(op, "s0", 0.2))
+                        s1 = float(getattr(op, "s1", 0.8))
+                        state = str(getattr(op, "state", "open"))
+                    if state not in ("open", "broken"):
+                        continue
+                    lo, hi = (s0, s1) if s0 <= s1 else (s1, s0)
+                    open_ranges.append((lo, hi))
+                for i in range(len(pts) - 1):
+                    ax, ay = float(pts[i][0]), float(pts[i][1])
+                    bx, by = float(pts[i + 1][0]), float(pts[i + 1][1])
+                    # Solid wall segment (opening gaps drawn dashed)
+                    line = QGraphicsLineItem(ax, ay, bx, by)
+                    line.setPen(QPen(QColor(20, 90, 160, layer_alpha), 3))
+                    line.setToolTip(f"Geo wall {wid}")
+                    line.setZValue(layer.elevation + 4.5)
+                    self.addItem(line)
+                # Opening overlays along polyline
+                for lo, hi in open_ranges:
+                    acc = 0.0
+                    for i, L in enumerate(seglen):
+                        s_a = acc / total
+                        s_b = (acc + L) / total
+                        acc += L
+                        if hi <= s_a or lo >= s_b or L <= 1e-12:
+                            continue
+                        t0 = max(0.0, (lo - s_a) / (s_b - s_a))
+                        t1 = min(1.0, (hi - s_a) / (s_b - s_a))
+                        ax, ay = float(pts[i][0]), float(pts[i][1])
+                        bx, by = float(pts[i + 1][0]), float(pts[i + 1][1])
+                        x0 = ax + (bx - ax) * t0
+                        y0 = ay + (by - ay) * t0
+                        x1 = ax + (bx - ax) * t1
+                        y1 = ay + (by - ay) * t1
+                        gap = QGraphicsLineItem(x0, y0, x1, y1)
+                        gap.setPen(QPen(QColor(100, 200, 255, 230), 4, Qt.PenStyle.DashLine))
+                        gap.setToolTip(f"Geo opening on {wid}")
+                        gap.setZValue(layer.elevation + 4.7)
+                        self.addItem(gap)
+            for bid, body in (geo.get("bodies") or {}).items():
+                poly_pts = getattr(body, "polygon", None)
+                if poly_pts is None and isinstance(body, dict):
+                    poly_pts = body.get("polygon") or []
+                if len(poly_pts or []) < 3:
+                    continue
+                poly = QPolygonF([QPointF(float(p[0]), float(p[1])) for p in poly_pts])
+                item = QGraphicsPolygonItem(poly)
+                item.setBrush(QBrush(QColor(140, 100, 40, int(layer.opacity * 100))))
+                item.setPen(QPen(QColor(80, 50, 20), 2))
+                item.setToolTip(f"Geo body {bid}")
+                item.setZValue(layer.elevation + 2.2)
+                self.addItem(item)
+
         for tid, token in self.token_state.placements.items():
             if token.layer_id and token.layer_id != active.id:
                 continue
@@ -417,6 +500,7 @@ class HexMapScene(QGraphicsScene):
             self._token_items[tid] = item
 
         self._draw_grid()
+        self.rebuild_finished.emit()
 
     @staticmethod
     def _stair_polygon(cx: float, cy: float, size: float) -> QPolygonF:

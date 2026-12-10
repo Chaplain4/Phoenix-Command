@@ -138,10 +138,10 @@ def test_check_los_uses_cover_for_furniture():
     shooter = TokenPlacement(token_id="s", q=0, r=0, layer_id="g")
     target = TokenPlacement(token_id="t", q=2, r=0, layer_id="g")
     # Without pen: opaque mid obstacle blocks
-    los = check_los(ms, shooter, target, pen=None)
+    los = check_los(ms, shooter, target, pen=None, house_rules={"geometry.los": "on"}, revision=0)
     assert los.blocked is True
     # With high pen: nonblocking / clear engagement
-    los2 = check_los(ms, shooter, target, pen=50.0)
+    los2 = check_los(ms, shooter, target, pen=50.0, house_rules={"geometry.los": "on"}, revision=0)
     assert los2.blocked is False
 
 
