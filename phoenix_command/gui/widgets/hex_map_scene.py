@@ -36,7 +36,12 @@ from phoenix_command.gui.widgets.hex_map_modes import (
 )
 from phoenix_command.gui.widgets.token_graphics import TokenGraphicsItem
 from phoenix_command.gui.widgets.transform_gizmo import TransformState
-from phoenix_command.session.domains.map_state import MapState, is_hex_wall_key
+from phoenix_command.session.domains.map_state import (
+    MapLayer,
+    MapState,
+    WallSegment,
+    is_hex_wall_key,
+)
 from phoenix_command.session.domains.token_state import TokenState
 
 
@@ -53,6 +58,8 @@ class HexMapScene(QGraphicsScene):
         self.map_state = MapState()
         self.token_state = TokenState()
         self._token_items: dict[str, TokenGraphicsItem] = {}
+        # layer_id:wall_key → graphics for one legacy wall (brush upsert + rebuild).
+        self._legacy_wall_items: dict[str, list[QGraphicsItem]] = {}
         self._editable = True
         self._status_by_token: dict[str, str] = {}
         self._selected_token_id: str | None = None
@@ -247,9 +254,96 @@ class HexMapScene(QGraphicsScene):
         item.setZValue(-50 + layer.elevation)
         self.addItem(item)
 
+    @staticmethod
+    def _legacy_wall_registry_key(layer_id: str, wall_key: str) -> str:
+        return f"{layer_id}:{wall_key}"
+
+    def _make_legacy_wall_items(
+        self,
+        layer: MapLayer,
+        key: str,
+        wall: WallSegment,
+        *,
+        grid,
+        custom: dict | None,
+        layer_alpha: int,
+    ) -> list[QGraphicsItem]:
+        """Build graphics for one legacy wall key (hex fill or edge + openings)."""
+        items: list[QGraphicsItem] = []
+        if is_hex_wall_key(key):
+            coords = key.rsplit(":", 1)[0]
+            q, r = map(int, coords.split(","))
+            if not is_in_bounds(q, r, grid):
+                return items
+            corners = hex_corners(q, r, grid)
+            poly = QPolygonF([QPointF(x, y) for x, y in corners])
+            color = QColor(50, 50, 55, int(layer.opacity * HEX_WALL_ALPHA))
+            item = QGraphicsPolygonItem(poly)
+            item.setBrush(QBrush(color))
+            item.setPen(QPen(QColor(20, 20, 20), 2))
+            item.setToolTip(wall.tooltip_text(custom))
+            item.setZValue(layer.elevation + 2.5)
+            items.append(item)
+            return items
+
+        coords, edge_s = key.rsplit(":", 1)
+        q, r = map(int, coords.split(","))
+        if not is_in_bounds(q, r, grid):
+            return items
+        edge = int(edge_s)
+        start, end = edge_endpoints(q, r, edge, grid)
+        line = QGraphicsLineItem(start[0], start[1], end[0], end[1])
+        pen = QPen(QColor(40, 40, 40, layer_alpha), 4)
+        line.setPen(pen)
+        line.setToolTip(wall.tooltip_text(custom))
+        line.setZValue(layer.elevation + 4)
+        items.append(line)
+        for opening in wall.openings:
+            color = QColor(100, 200, 255) if opening.kind == "window" else QColor(200, 150, 50)
+            if opening.kind == "door":
+                if opening.state == "open":
+                    color = QColor(100, 255, 100)
+                elif opening.state == "locked":
+                    color = QColor(255, 80, 80)
+            if opening.kind == "window":
+                start_pos = max(0.1, opening.position - 0.18)
+                end_pos = min(0.9, opening.position + 0.18)
+                wx0, wy0 = point_on_edge(q, r, edge, start_pos, grid)
+                wx1, wy1 = point_on_edge(q, r, edge, end_pos, grid)
+                marker = QGraphicsLineItem(wx0, wy0, wx1, wy1)
+                marker.setPen(QPen(color, 4))
+            else:
+                px, py = point_on_edge(q, r, edge, opening.position, grid)
+                marker = QGraphicsEllipseItem(px - 4, py - 4, 8, 8)
+                marker.setBrush(QBrush(color))
+                marker.setPen(QPen(QColor(0, 0, 0), 1))
+            marker.setZValue(layer.elevation + 5)
+            items.append(marker)
+        return items
+
+    def upsert_legacy_wall(self, layer: MapLayer, key: str, wall: WallSegment) -> None:
+        """Add or replace scene items for one legacy wall (brush mid-stroke)."""
+        from PyQt6 import sip
+
+        registry_key = self._legacy_wall_registry_key(layer.id, key)
+        for old in self._legacy_wall_items.pop(registry_key, []):
+            if old is not None and not sip.isdeleted(old) and old.scene() is self:
+                self.removeItem(old)
+        grid = self.map_state.grid
+        custom = self.map_state.custom_barriers
+        layer_alpha = int(layer.opacity * 255)
+        items = self._make_legacy_wall_items(
+            layer, key, wall, grid=grid, custom=custom, layer_alpha=layer_alpha
+        )
+        for item in items:
+            self.addItem(item)
+        if items:
+            self._legacy_wall_items[registry_key] = items
+
     def rebuild(self) -> None:
         self.clear()
         self._token_items.clear()
+        self._legacy_wall_items.clear()
         self._active_bg_item = None
         self._active_bg_native = None
         self._active_bg_native_w = 0
@@ -328,54 +422,19 @@ class HexMapScene(QGraphicsScene):
                 self.addItem(label)
 
             for key, wall in layer.walls.items():
-                if is_hex_wall_key(key):
-                    coords = key.rsplit(":", 1)[0]
-                    q, r = map(int, coords.split(","))
-                    if not is_in_bounds(q, r, grid):
-                        continue
-                    corners = hex_corners(q, r, grid)
-                    poly = QPolygonF([QPointF(x, y) for x, y in corners])
-                    color = QColor(50, 50, 55, int(layer.opacity * HEX_WALL_ALPHA))
-                    item = QGraphicsPolygonItem(poly)
-                    item.setBrush(QBrush(color))
-                    item.setPen(QPen(QColor(20, 20, 20), 2))
-                    item.setToolTip(wall.tooltip_text(custom))
-                    item.setZValue(layer.elevation + 2.5)
+                wall_items = self._make_legacy_wall_items(
+                    layer,
+                    key,
+                    wall,
+                    grid=grid,
+                    custom=custom,
+                    layer_alpha=layer_alpha,
+                )
+                for item in wall_items:
                     self.addItem(item)
-                    continue
-                coords, edge_s = key.rsplit(":", 1)
-                q, r = map(int, coords.split(","))
-                if not is_in_bounds(q, r, grid):
-                    continue
-                edge = int(edge_s)
-                start, end = edge_endpoints(q, r, edge, grid)
-                line = QGraphicsLineItem(start[0], start[1], end[0], end[1])
-                pen = QPen(QColor(40, 40, 40, layer_alpha), 4)
-                line.setPen(pen)
-                line.setToolTip(wall.tooltip_text(custom))
-                line.setZValue(layer.elevation + 4)
-                self.addItem(line)
-                for opening in wall.openings:
-                    color = QColor(100, 200, 255) if opening.kind == "window" else QColor(200, 150, 50)
-                    if opening.kind == "door":
-                        if opening.state == "open":
-                            color = QColor(100, 255, 100)
-                        elif opening.state == "locked":
-                            color = QColor(255, 80, 80)
-                    if opening.kind == "window":
-                        start_pos = max(0.1, opening.position - 0.18)
-                        end_pos = min(0.9, opening.position + 0.18)
-                        wx0, wy0 = point_on_edge(q, r, edge, start_pos, grid)
-                        wx1, wy1 = point_on_edge(q, r, edge, end_pos, grid)
-                        marker = QGraphicsLineItem(wx0, wy0, wx1, wy1)
-                        marker.setPen(QPen(color, 4))
-                    else:
-                        px, py = point_on_edge(q, r, edge, opening.position, grid)
-                        marker = QGraphicsEllipseItem(px - 4, py - 4, 8, 8)
-                        marker.setBrush(QBrush(color))
-                        marker.setPen(QPen(QColor(0, 0, 0), 1))
-                    marker.setZValue(layer.elevation + 5)
-                    self.addItem(marker)
+                if wall_items:
+                    rk = self._legacy_wall_registry_key(layer.id, key)
+                    self._legacy_wall_items[rk] = wall_items
 
             for key, stair in layer.stairs.items():
                 q, r = map(int, key.split(","))

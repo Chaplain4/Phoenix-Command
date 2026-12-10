@@ -754,7 +754,8 @@ class HexMapView(QWidget):
             if self._placement_style == "hex":
                 if paint.last_cell == (q, r):
                     return
-                layer.walls[hex_wall_key(q, r)] = WallSegment(
+                wall_key = hex_wall_key(q, r)
+                layer.walls[wall_key] = WallSegment(
                     material=self._wall_template.material,
                     thickness=self._wall_template.thickness,
                     height=self._wall_template.height,
@@ -762,7 +763,7 @@ class HexMapView(QWidget):
                 )
                 paint.last_cell = (q, r)
                 paint.dirty = True
-                self._rebuild_scene()
+                self._scene.upsert_legacy_wall(layer, wall_key, layer.walls[wall_key])
                 return
             edge = nearest_edge(x, y, q, r, grid)
             edge_key = (key, edge)
@@ -777,7 +778,7 @@ class HexMapView(QWidget):
             )
             paint.last_edge = edge_key
             paint.dirty = True
-            self._rebuild_scene()
+            self._scene.upsert_legacy_wall(layer, wall_key, layer.walls[wall_key])
 
         elif self._mode == EditMode.WINDOW:
             edge = nearest_edge(x, y, q, r, grid)
@@ -798,7 +799,7 @@ class HexMapView(QWidget):
             layer.walls[wall_key] = wall
             paint.last_edge = edge_key
             paint.dirty = True
-            self._rebuild_scene()
+            self._scene.upsert_legacy_wall(layer, wall_key, layer.walls[wall_key])
 
         elif self._mode == EditMode.DOOR:
             edge = nearest_edge(x, y, q, r, grid)
@@ -817,7 +818,7 @@ class HexMapView(QWidget):
             layer.walls[wall_key] = wall
             paint.last_edge = edge_key
             paint.dirty = True
-            self._rebuild_scene()
+            self._scene.upsert_legacy_wall(layer, wall_key, layer.walls[wall_key])
 
     @property
     def _geo_undo_stack(self):
