@@ -68,6 +68,8 @@ class HexMapScene(QGraphicsScene):
         self._active_bg_native_w = 0
         self._active_bg_native_h = 0
         self._use_token_selection_ring = True
+        # Map hit-tests are hex/pixel, not QGraphicsScene.itemAt — skip BSP.
+        self.setItemIndexMethod(QGraphicsScene.ItemIndexMethod.NoIndex)
         self.on_token_moved_callback = None
         self.on_token_edit_callback = None
         self.on_token_delete_callback = None
@@ -349,6 +351,11 @@ class HexMapScene(QGraphicsScene):
         self._active_bg_native_w = 0
         self._active_bg_native_h = 0
         self.rebuilt.emit()
+        # NoIndex for the whole scene lifetime (__init__); mass addItem stays cheap.
+        self._rebuild_items()
+        self.rebuild_finished.emit()
+
+    def _rebuild_items(self) -> None:
         grid = self.map_state.grid
         active = self.map_state.get_active_layer()
         custom = self.map_state.custom_barriers
@@ -559,7 +566,6 @@ class HexMapScene(QGraphicsScene):
             self._token_items[tid] = item
 
         self._draw_grid()
-        self.rebuild_finished.emit()
 
     @staticmethod
     def _stair_polygon(cx: float, cy: float, size: float) -> QPolygonF:
