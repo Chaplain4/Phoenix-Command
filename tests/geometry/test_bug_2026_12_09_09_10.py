@@ -219,43 +219,44 @@ def test_route_overlay_gone_when_token_deleted():
 
 def test_in_redraw_guard_blocks_reentry():
     v = _fresh()
-    entered = {"n": 0}
+    entries = {"n": 0}
+    real = v._redraw_transient_overlays
 
-    def counting_redraw():
-        entered["n"] += 1
-        # Nested call must no-op via _in_redraw.
-        v._redraw_transient_overlays()
+    def counting():
+        entries["n"] += 1
+        # Re-enter while flag is set — must no-op without stacking.
+        real()
 
-    v._in_redraw = False
-    # Manually enter like the real method.
-    assert v._in_redraw is False
-    v._in_redraw = True
-    try:
-        counting_redraw()
-        # Inner call sees guard — we simulate by calling while flag set.
-        before = entered["n"]
-        v._redraw_transient_overlays()
-        assert entered["n"] == before  # outer counting_redraw not used; guard returns
-    finally:
-        v._in_redraw = False
-    # Direct re-entry: first call sets flag; nested from within body.
-    nest = {"inner": 0}
-
-    def body():
-        nest["inner"] += 1
-        v._redraw_transient_overlays()
-
-    # Patch a side effect inside redraw by calling nested at start via monkeypatch of restore.
+    v._redraw_transient_overlays = counting  # type: ignore[method-assign]
+    # Drive nested call through restore_rubber_band during a real redraw body.
     real_restore = v._ix.restore_rubber_band
+    nested_hits = {"n": 0}
 
     def nested_restore():
+        nested_hits["n"] += 1
+        before = entries["n"]
         v._redraw_transient_overlays()
+        assert entries["n"] == before  # guard blocked nested entry
         return real_restore()
 
     v._ix.restore_rubber_band = nested_restore  # type: ignore[method-assign]
+    # Use original implementation once so _in_redraw is set around restore.
+    v._redraw_transient_overlays = real  # type: ignore[method-assign]
+    entries["n"] = 0
+    body_entries = {"n": 0}
+    orig_ruler = v._ruler.draw
+
+    def counting_draw():
+        body_entries["n"] += 1
+        return orig_ruler()
+
+    v._ruler._drag = True
+    v._ruler._start = (0, 0)
+    v._ruler._end = (1, 0)
+    v._ruler.draw = counting_draw  # type: ignore[method-assign]
     v._redraw_transient_overlays()
-    # Nested redraw returned immediately; no crash / no unbound recursion.
-    assert True
+    assert nested_hits["n"] == 1
+    assert body_entries["n"] == 1
 
 
 def test_esc_then_rebuild_no_overlays():
@@ -343,10 +344,12 @@ def test_gizmo_target_gone_uses_refresh():
     v = _fresh()
     tid = _place_token(v)
     snap = _start_gizmo_drag(v, tid)
+    assert v._ix.state is InteractionState.GIZMO
     v._scene.token_state.placements.clear()
     v._selected_token_id = tid  # stale id
     v.restore_gizmo(snap)
-    assert v._gizmo is None or not sip.isdeleted(v._gizmo)
+    assert v._ix.is_idle
+    assert v._gizmo is None
 
 
 def test_gizmo_two_esc_cycles():

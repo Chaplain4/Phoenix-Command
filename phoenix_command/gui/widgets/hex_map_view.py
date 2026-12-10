@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import math
 
 from PyQt6.QtCore import QPointF, Qt, QTimer, pyqtSignal
@@ -133,6 +134,8 @@ class HexMapView(QWidget):
         self._bg_selected = False
         self._gizmo: TransformGizmoItem | None = None
         self._gizmo_target: str | None = None  # "background" | "token" | None
+        # Placement at gizmo-drag start (token); compared on set_token_state / restore.
+        self._gizmo_origin_placement: TokenPlacement | None = None
 
         # Middle-button pan state
         self._panning = False
@@ -564,6 +567,11 @@ class HexMapView(QWidget):
     def apply_gizmo_live(self, state) -> None:
         self._apply_gizmo_live(state)
 
+    @staticmethod
+    def _token_placement_sig(p: TokenPlacement) -> tuple:
+        """Identity of a token placement for gizmo external-change detection (not pixels)."""
+        return (p.q, p.r, p.layer_id, p.size, p.facing, p.scale_x, p.scale_y)
+
     def restore_gizmo(self, snapshot) -> None:
         """Restore live item + gizmo frame after cancel (Esc / mismatch).
 
@@ -590,10 +598,27 @@ class HexMapView(QWidget):
             if self._ix.state is InteractionState.GIZMO:
                 self._ix.cancel_all(CancelReason.SCENE_REBUILD, commit=False)
             self._gizmo_target = None
+            self._gizmo_origin_placement = None
             if self._gizmo is not None and not sip.isdeleted(self._gizmo):
                 if self._gizmo.scene() is not None:
                     self._scene.removeItem(self._gizmo)
             self._gizmo = None
+            return
+        target_changed = False
+        if (
+            target == "token"
+            and tid
+            and self._gizmo_origin_placement is not None
+            and tid in self._scene.token_state.placements
+        ):
+            cur = self._scene.token_state.placements[tid]
+            target_changed = self._token_placement_sig(cur) != self._token_placement_sig(
+                self._gizmo_origin_placement
+            )
+        if target_changed:
+            # External set_token_state moved/resized the same id — do not apply stale snap.
+            self._gizmo_origin_placement = None
+            self._refresh_gizmo()
             return
         self._apply_gizmo_live(snapshot)
         if self._gizmo is None or sip.isdeleted(self._gizmo):
@@ -607,6 +632,7 @@ class HexMapView(QWidget):
         if self._gizmo is None or sip.isdeleted(self._gizmo):
             return
         self._gizmo.set_state(snapshot)
+        self._gizmo_origin_placement = None
 
     def clear_ruler_overlay(self) -> None:
         self._ruler.finish()
@@ -1159,6 +1185,11 @@ class HexMapView(QWidget):
 
     def _start_gizmo_drag(self, kind, pos: QPointF) -> None:
         assert self._gizmo is not None
+        if self._gizmo_target == "token" and self._selected_token_id:
+            p = self._scene.token_state.placements.get(self._selected_token_id)
+            self._gizmo_origin_placement = copy.copy(p) if p is not None else None
+        else:
+            self._gizmo_origin_placement = None
         snap = self._gizmo.state()
         self._gizmo.begin_drag(kind, pos)
         self._ix.begin_gizmo(snap)
@@ -1222,6 +1253,7 @@ class HexMapView(QWidget):
         if self._ix.state is InteractionState.GIZMO:
             self._ix.cancel_all(CancelReason.MODE_CHANGE, commit=False)
         self._gizmo_target = None
+        self._gizmo_origin_placement = None
         if self._gizmo is not None:
             if not sip.isdeleted(self._gizmo) and self._gizmo.scene() is not None:
                 self._scene.removeItem(self._gizmo)
@@ -2198,6 +2230,24 @@ class HexMapView(QWidget):
     def set_token_state(self, token_state: TokenState | None) -> None:
         if token_state is None:
             token_state = TokenState()
+        from phoenix_command.gui.widgets.map_interaction import InteractionState
+
+        # Mid-gizmo: if the same token's placement changed externally, cancel the
+        # drag (SCENE_REBUILD skips stale snapshot restore). Release afterwards is
+        # a no-op; the model keeps the remote placement (BUG-2026-12-09-11).
+        if (
+            self._ix.state is InteractionState.GIZMO
+            and self._gizmo_target == "token"
+            and self._gizmo_origin_placement is not None
+        ):
+            tid = self._selected_token_id
+            if tid and tid in token_state.placements:
+                new_p = token_state.placements[tid]
+                if self._token_placement_sig(new_p) != self._token_placement_sig(
+                    self._gizmo_origin_placement
+                ):
+                    self._ix.cancel_all(CancelReason.SCENE_REBUILD, commit=False)
+                    self._gizmo_origin_placement = None
         prev_tid = self._selected_token_id
         prev_target = self._gizmo_target
         # Update selection before rebuild so rebuild_finished / gizmo see new ids.
