@@ -43,7 +43,6 @@ from phoenix_command.gui.utils.hex_geometry import (
     clamp_token_display_size,
     degrees_to_facing,
     is_in_bounds,
-    iter_offset_rect,
     nearest_edge,
     pixel_to_axial,
 )
@@ -76,11 +75,9 @@ from phoenix_command.gui.widgets.transform_gizmo import (
 from phoenix_command.gui.widgets.wrapping_toolbar import WrappingToolbar
 from phoenix_command.session.domains.impulse_combat_state import ImpulseCombatState
 from phoenix_command.session.domains.map_state import (
-    HexCondition,
     MapState,
     Obstacle,
     Opening,
-    TerrainTile,
     WallSegment,
     hex_wall_key,
 )
@@ -545,18 +542,22 @@ class HexMapView(QWidget):
             return
         if kind == "geo_body":
             layer = self._scene.map_state.get_active_layer()
-            if layer is not None and abs(x1 - x0) + abs(y1 - y0) > 2:
-                from phoenix_command.gui.widgets.edit_history import layer_edit
-                from phoenix_command.gui.widgets.geo_tools import add_rect_body
+            if layer is None:
+                return
+            from phoenix_command.gui.widgets import map_editor_commands as cmds
 
-                rev = self._edit_history.revision
-                with layer_edit(
-                    self._edit_history, layer, self._map_token(), "geo body"
-                ):
-                    add_rect_body(layer, x0, y0, x1, y1)
+            changed = cmds.add_geo_body_rect(
+                self._edit_history,
+                layer,
+                self._map_token(),
+                x0,
+                y0,
+                x1,
+                y1,
+            )
+            if changed:
                 self._rebuild_scene()
-                if self._edit_history.revision > rev:
-                    self.map_changed.emit()
+                self.map_changed.emit()
 
     def commit_annotate_brush(self) -> bool:
         return self._annotations.finish()
@@ -1017,8 +1018,7 @@ class HexMapView(QWidget):
         self._refresh_geo_draft_overlay()
 
     def _finish_geo_wall(self) -> None:
-        from phoenix_command.gui.widgets.edit_history import layer_edit
-        from phoenix_command.gui.widgets.geo_tools import commit_wall_draft
+        from phoenix_command.gui.widgets import map_editor_commands as cmds
 
         layer = self._scene.map_state.get_active_layer()
         draft = self._geo_wall_draft
@@ -1027,149 +1027,143 @@ class HexMapView(QWidget):
         self._clear_geo_draft_items()
         if layer is None or draft is None:
             return
-        with layer_edit(self._edit_history, layer, self._map_token(), "geo wall"):
-            wall = commit_wall_draft(
-                layer,
-                draft,
-                material=self._wall_template.material or "wall_cinder_block",
-                thickness=float(self._wall_template.thickness or 8.0),
-            )
+        changed = cmds.commit_geo_wall(
+            self._edit_history,
+            layer,
+            self._map_token(),
+            draft,
+            material=self._wall_template.material or "wall_cinder_block",
+            thickness=float(self._wall_template.thickness or 8.0),
+        )
         self.status_message.emit("")
-        if wall is not None:
+        if changed:
             self._rebuild_scene()
             self.map_changed.emit()
 
     def _geo_opening_click(self, x: float, y: float) -> None:
-        from phoenix_command.gui.widgets.edit_history import layer_edit
-        from phoenix_command.gui.widgets.geo_tools import (
-            add_opening_on_wall,
-            nearest_wall_for_opening,
-        )
+        from phoenix_command.gui.widgets import map_editor_commands as cmds
 
         layer = self._scene.map_state.get_active_layer()
         if layer is None:
             return
-        found = nearest_wall_for_opening(layer, x, y)
-        if found is None:
-            return
-        wid, _wall = found
-        with layer_edit(self._edit_history, layer, self._map_token(), "geo open"):
-            add_opening_on_wall(
-                layer,
-                wid,
-                kind="window",
-                click_xy=(x, y),
-                grid=self._scene.map_state.grid,
-                width_m=0.9,
-            )
-        self._rebuild_scene()
-        self.map_changed.emit()
+        changed = cmds.add_geo_opening_at(
+            self._edit_history,
+            layer,
+            self._map_token(),
+            self._scene.map_state.grid,
+            x,
+            y,
+        )
+        if changed:
+            self._rebuild_scene()
+            self.map_changed.emit()
 
     def _fill_terrain_rect(self, c0: int, r0: int, c1: int, r1: int) -> None:
-        from phoenix_command.gui.widgets.edit_history import layer_edit
+        from phoenix_command.gui.widgets import map_editor_commands as cmds
 
-        grid = self._scene.map_state.grid
         layer = self._scene.map_state.get_active_layer()
         if layer is None:
             return
         preset = TERRAIN_PRESETS.get(self._terrain_preset, TERRAIN_PRESETS["open"])
-        with layer_edit(self._edit_history, layer, self._map_token(), "terrain"):
-            for q, r in iter_offset_rect(c0, r0, c1, r1, grid):
-                key = f"{q},{r}"
-                layer.terrain[key] = TerrainTile(
-                    terrain_type=preset.id,
-                    movement_cost=preset.movement_cost,
-                    color=preset.color,
-                )
+        cmds.fill_terrain_rect(
+            self._edit_history,
+            layer,
+            self._map_token(),
+            self._scene.map_state.grid,
+            c0,
+            r0,
+            c1,
+            r1,
+            preset,
+        )
 
     def _fill_obstacle_rect(self, c0: int, r0: int, c1: int, r1: int) -> None:
-        from phoenix_command.gui.widgets.edit_history import layer_edit
+        from phoenix_command.gui.widgets import map_editor_commands as cmds
 
-        grid = self._scene.map_state.grid
         layer = self._scene.map_state.get_active_layer()
         if layer is None:
             return
-        tpl = self._obstacle_template
-        with layer_edit(self._edit_history, layer, self._map_token(), "obstacle"):
-            for q, r in iter_offset_rect(c0, r0, c1, r1, grid):
-                layer.obstacles[f"{q},{r}"] = Obstacle(
-                    height=tpl.height,
-                    material=tpl.material,
-                    thickness=tpl.thickness,
-                    protection_factor=tpl.protection_factor,
-                    blocks_movement=tpl.blocks_movement,
-                    blocks_los=tpl.blocks_los,
-                )
+        cmds.fill_obstacle_rect(
+            self._edit_history,
+            layer,
+            self._map_token(),
+            self._scene.map_state.grid,
+            c0,
+            r0,
+            c1,
+            r1,
+            self._obstacle_template,
+        )
 
     def _fill_wall_hex_rect(self, c0: int, r0: int, c1: int, r1: int) -> None:
-        from phoenix_command.gui.widgets.edit_history import layer_edit
+        from phoenix_command.gui.widgets import map_editor_commands as cmds
 
-        grid = self._scene.map_state.grid
         layer = self._scene.map_state.get_active_layer()
         if layer is None:
             return
-        tpl = self._wall_template
-        with layer_edit(self._edit_history, layer, self._map_token(), "wall hex"):
-            for q, r in iter_offset_rect(c0, r0, c1, r1, grid):
-                layer.walls[hex_wall_key(q, r)] = WallSegment(
-                    material=tpl.material,
-                    thickness=tpl.thickness,
-                    height=tpl.height,
-                    protection_factor=tpl.protection_factor,
-                )
+        cmds.fill_wall_hex_rect(
+            self._edit_history,
+            layer,
+            self._map_token(),
+            self._scene.map_state.grid,
+            c0,
+            r0,
+            c1,
+            r1,
+            self._wall_template,
+        )
 
     def _fill_condition_rect(self, c0: int, r0: int, c1: int, r1: int) -> None:
-        from phoenix_command.gui.widgets.edit_history import layer_edit
+        from phoenix_command.gui.widgets import map_editor_commands as cmds
 
-        grid = self._scene.map_state.grid
         layer = self._scene.map_state.get_active_layer()
         if layer is None:
             return
-        with layer_edit(self._edit_history, layer, self._map_token(), "condition"):
-            for q, r in iter_offset_rect(c0, r0, c1, r1, grid):
-                key = f"{q},{r}"
-                if (
-                    self._condition_visibility
-                    and self._condition_visibility != layer.default_visibility
-                ):
-                    layer.conditions[key] = HexCondition(
-                        visibility=[self._condition_visibility]
-                    )
-                else:
-                    layer.conditions.pop(key, None)
+        cmds.fill_condition_rect(
+            self._edit_history,
+            layer,
+            self._map_token(),
+            self._scene.map_state.grid,
+            c0,
+            r0,
+            c1,
+            r1,
+            self._condition_visibility,
+        )
 
     def _erase_terrain_rect(self, c0: int, r0: int, c1: int, r1: int) -> None:
-        from phoenix_command.gui.widgets.edit_history import layer_edit
+        from phoenix_command.gui.widgets import map_editor_commands as cmds
 
-        grid = self._scene.map_state.grid
         layer = self._scene.map_state.get_active_layer()
         if layer is None:
             return
-        with layer_edit(self._edit_history, layer, self._map_token(), "terrain erase"):
-            for q, r in iter_offset_rect(c0, r0, c1, r1, grid):
-                key = f"{q},{r}"
-                layer.terrain.pop(key, None)
-                layer.conditions.pop(key, None)
+        cmds.erase_terrain_rect(
+            self._edit_history,
+            layer,
+            self._map_token(),
+            self._scene.map_state.grid,
+            c0,
+            r0,
+            c1,
+            r1,
+        )
 
     def _erase_objects_rect(self, c0: int, r0: int, c1: int, r1: int) -> None:
-        from phoenix_command.gui.widgets.edit_history import layer_edit
-        from phoenix_command.gui.widgets.geo_tools import erase_geometry_in_hex
+        from phoenix_command.gui.widgets import map_eraser
 
-        grid = self._scene.map_state.grid
         layer = self._scene.map_state.get_active_layer()
         if layer is None:
             return
-        cells: list[tuple[int, int]] = list(iter_offset_rect(c0, r0, c1, r1, grid))
-        with layer_edit(self._edit_history, layer, self._map_token(), "erase"):
-            for q, r in cells:
-                key = f"{q},{r}"
-                layer.obstacles.pop(key, None)
-                layer.stairs.pop(key, None)
-                layer.conditions.pop(key, None)
-                layer.walls.pop(hex_wall_key(q, r), None)
-                for edge in range(6):
-                    layer.walls.pop(f"{q},{r}:{edge}", None)
-                erase_geometry_in_hex(layer, q, r, grid)
+        map_eraser.erase_objects_rect(
+            self._edit_history,
+            layer,
+            self._map_token(),
+            self._scene.map_state.grid,
+            c0,
+            r0,
+            c1,
+            r1,
+        )
 
     def _select_token_at(self, q: int, r: int) -> None:
         active = self._scene.map_state.get_active_layer()
@@ -1398,7 +1392,7 @@ class HexMapView(QWidget):
             self.map_changed.emit()
 
     def _place_stair(self, q: int, r: int) -> None:
-        from phoenix_command.gui.widgets.edit_history import layers_edit
+        from phoenix_command.gui.widgets import map_editor_commands as cmds
 
         layer = self._scene.map_state.get_active_layer()
         key = f"{q},{r}"
@@ -1413,29 +1407,19 @@ class HexMapView(QWidget):
         )
         if dialog.exec():
             stair = dialog.get_stair()
-            touched = [layer]
-            old_target = None
-            if existing:
-                old_target = self._scene.map_state.get_layer(existing.target_layer_id)
-                if old_target is not None and old_target not in touched:
-                    touched.append(old_target)
-            target_layer = self._scene.map_state.get_layer(stair.target_layer_id)
-            if target_layer is not None and target_layer not in touched:
-                touched.append(target_layer)
-            with layers_edit(
-                self._edit_history, touched, self._map_token(), "stair"
-            ):
-                if old_target is not None:
-                    old_target.stairs.pop(key, None)
-                layer.stairs[key] = stair
-                if target_layer is not None:
-                    target_layer.stairs[key] = type(stair)(
-                        target_layer_id=layer.id,
-                        label=stair.label,
-                        source_layer_id=layer.id,
-                    )
-            self._rebuild_scene()
-            self.map_changed.emit()
+            changed = cmds.place_stair(
+                self._edit_history,
+                self._scene.map_state,
+                layer,
+                self._map_token(),
+                q,
+                r,
+                stair,
+                existing,
+            )
+            if changed:
+                self._rebuild_scene()
+                self.map_changed.emit()
 
     def _drop_scene_item_refs(self) -> None:
         """Null dangling QGraphicsItem refs after scene.clear(). Idempotent.
