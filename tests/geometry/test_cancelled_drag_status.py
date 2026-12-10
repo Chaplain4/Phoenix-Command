@@ -46,7 +46,7 @@ def _ctrl_z(v: HexMapView) -> None:
 
 @pytest.mark.parametrize(
     "kind",
-    ["paint", "rubber", "gizmo"],
+    ["paint", "rubber", "ruler", "gizmo"],
 )
 def test_cancelled_drag_status_no_paint(kind: str):
     v = _mk_view()
@@ -66,6 +66,11 @@ def test_cancelled_drag_status_no_paint(kind: str):
             v._on_lmb_press(*_cell(grid, 2, 2))
             v._on_lmb_move(*_cell(grid, 4, 2))
             assert v.interaction.state is InteractionState.RUBBER_CELLS
+        elif kind == "ruler":
+            v._mode = EditMode.RULER
+            v._on_lmb_press(*_cell(grid, 2, 2))
+            v._on_lmb_move(*_cell(grid, 4, 2))
+            assert v.interaction.state is InteractionState.RULER
         else:
             tid = "tok1"
             tok = TokenPlacement(token_id=tid, q=2, r=2, layer_id="L", label="A")

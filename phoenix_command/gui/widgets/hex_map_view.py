@@ -133,6 +133,8 @@ class HexMapView(QWidget):
         self._gizmo_target: str | None = None  # "background" | "token" | None
         # Placement at gizmo-drag start (token); compared on set_token_state / restore.
         self._gizmo_origin_placement: TokenPlacement | None = None
+        # Background transform fields at drag start; compared on restore / set_map_state.
+        self._gizmo_origin_bg_sig: tuple | None = None
 
         # Middle-button pan state
         self._panning = False
@@ -573,6 +575,30 @@ class HexMapView(QWidget):
         """Identity of a token placement for gizmo external-change detection (not pixels)."""
         return (p.q, p.r, p.layer_id, p.size, p.facing, p.scale_x, p.scale_y)
 
+    @staticmethod
+    def _background_sig_from_layer(layer) -> tuple | None:
+        """Identity of layer background for gizmo external-change detection."""
+        bg = getattr(layer, "background", None) if layer is not None else None
+        if bg is None or not getattr(bg, "data_b64", None):
+            return None
+        return (
+            float(bg.offset_x),
+            float(bg.offset_y),
+            float(bg.scale_x),
+            float(bg.scale_y),
+            float(bg.rotation),
+            str(bg.fit_mode),
+            float(bg.opacity),
+        )
+
+    def _active_background_sig(self) -> tuple | None:
+        layer = self._scene.map_state.get_active_layer()
+        return self._background_sig_from_layer(layer)
+
+    def _clear_gizmo_origins(self) -> None:
+        self._gizmo_origin_placement = None
+        self._gizmo_origin_bg_sig = None
+
     def restore_gizmo(self, snapshot) -> None:
         """Restore live item + gizmo frame after cancel (Esc / mismatch).
 
@@ -599,7 +625,7 @@ class HexMapView(QWidget):
             if self._ix.state is InteractionState.GIZMO:
                 self._ix.cancel_all(CancelReason.SCENE_REBUILD, commit=False)
             self._gizmo_target = None
-            self._gizmo_origin_placement = None
+            self._clear_gizmo_origins()
             if self._gizmo is not None and not sip.isdeleted(self._gizmo):
                 if self._gizmo.scene() is not None:
                     self._scene.removeItem(self._gizmo)
@@ -616,9 +642,20 @@ class HexMapView(QWidget):
             target_changed = self._token_placement_sig(cur) != self._token_placement_sig(
                 self._gizmo_origin_placement
             )
+        elif (
+            target == "background"
+            and self._gizmo_origin_bg_sig is not None
+        ):
+            cur_bg = self._active_background_sig()
+            target_changed = cur_bg is None or cur_bg != self._gizmo_origin_bg_sig
         if target_changed:
-            # External set_token_state moved/resized the same id — do not apply stale snap.
-            self._gizmo_origin_placement = None
+            # External model change — do not apply stale snap; clear half-live drag.
+            if self._gizmo is not None and not sip.isdeleted(self._gizmo):
+                try:
+                    self._gizmo.end_drag()
+                except RuntimeError:
+                    self._gizmo = None
+            self._clear_gizmo_origins()
             self._refresh_gizmo()
             return
         self._apply_gizmo_live(snapshot)
@@ -633,7 +670,7 @@ class HexMapView(QWidget):
         if self._gizmo is None or sip.isdeleted(self._gizmo):
             return
         self._gizmo.set_state(snapshot)
-        self._gizmo_origin_placement = None
+        self._clear_gizmo_origins()
 
     def clear_ruler_overlay(self) -> None:
         self._ruler.finish()
@@ -1183,8 +1220,12 @@ class HexMapView(QWidget):
         if self._gizmo_target == "token" and self._selected_token_id:
             p = self._scene.token_state.placements.get(self._selected_token_id)
             self._gizmo_origin_placement = copy.copy(p) if p is not None else None
-        else:
+            self._gizmo_origin_bg_sig = None
+        elif self._gizmo_target == "background":
             self._gizmo_origin_placement = None
+            self._gizmo_origin_bg_sig = self._active_background_sig()
+        else:
+            self._clear_gizmo_origins()
         snap = self._gizmo.state()
         self._gizmo.begin_drag(kind, pos)
         self._ix.begin_gizmo(snap)
@@ -1248,7 +1289,7 @@ class HexMapView(QWidget):
         if self._ix.state is InteractionState.GIZMO:
             self._ix.cancel_all(CancelReason.MODE_CHANGE, commit=False)
         self._gizmo_target = None
-        self._gizmo_origin_placement = None
+        self._clear_gizmo_origins()
         if self._gizmo is not None:
             if not sip.isdeleted(self._gizmo) and self._gizmo.scene() is not None:
                 self._scene.removeItem(self._gizmo)
@@ -2232,13 +2273,14 @@ class HexMapView(QWidget):
                     self._gizmo_origin_placement
                 ):
                     self._ix.cancel_all(CancelReason.SCENE_REBUILD, commit=False)
-                    self._gizmo_origin_placement = None
+                    self._clear_gizmo_origins()
         prev_tid = self._selected_token_id
         prev_target = self._gizmo_target
         # Update selection before rebuild so rebuild_finished / gizmo see new ids.
         if prev_tid and prev_tid not in token_state.placements:
             self._selected_token_id = None
             self._gizmo_target = None
+            self._clear_gizmo_origins()
             self._scene.set_selected_token_id(None)
         elif prev_target == "token" and prev_tid and prev_tid in token_state.placements:
             self._selected_token_id = prev_tid
@@ -2255,6 +2297,7 @@ class HexMapView(QWidget):
         self._scene.token_state = TokenState()
         self._selected_token_id = None
         self._gizmo_target = None
+        self._clear_gizmo_origins()
         self._ruler.finish()
         self._scene._update_scene_rect()
         self._refresh_layer_combo()
