@@ -858,7 +858,7 @@ class HexMapView(QWidget):
         cancelled = self._ix.cancel_all(reason, commit=False)
         if cancelled.was_active:
             verb = "Undo" if direction == DIR_UNDO else "Redo"
-            self.status_message.emit(f"{verb}: cancelled paint stroke")
+            self.status_message.emit(f"{verb}: cancelled drag")
             return False
 
         ms = self._scene.map_state
