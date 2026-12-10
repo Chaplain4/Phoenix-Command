@@ -8,6 +8,8 @@ import time
 from collections.abc import Callable
 
 import pytest
+from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt
+from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtWidgets import QApplication
 
 import phoenix_command.gui.utils.hex_geometry as hg
@@ -21,6 +23,7 @@ from phoenix_command.session.domains.map_state import (
     TerrainTile,
     WallSegment,
 )
+from phoenix_command.tables.catalogs.movement_catalog import TERRAIN_PRESETS
 from tests.geometry.builders import default_grid, layer_with_geometry
 
 _APP = QApplication.instance() or QApplication([])
@@ -39,6 +42,12 @@ REQUEST_BRUSH_S = 2.5
 ERASE_LIMIT_S = 0.500
 UNDO_LIMIT_S = 0.750
 BRUSH_LIMIT_S = 2.5
+# NoIndex safety ceilings (separate from erase/undo).
+RUBBER_LIMIT_S = 1.0
+HOVER_LIMIT_S = 0.5
+ITEMS_RECT_LIMIT_S = 0.5
+ITEMS_RECT_CALLS = 50
+HOVER_MOVES = 200
 
 
 def _cell(grid, c: int, r: int) -> tuple[float, float]:
@@ -236,4 +245,101 @@ def test_perf_brush25_under_2_5s():
     _log_vs_request("brush25 moves", med_move, REQUEST_BRUSH_S)
     assert med_move < BRUSH_LIMIT_S, (
         f"brush25 too slow: {_fmt_ms(move_samples, med_move)}"
+    )
+
+
+@pytest.mark.perf
+def test_perf_rubber_band_dense():
+    """NoIndex safety: our TERRAIN rubber (not Qt RubberBandDrag) on dense map."""
+    view = _fresh_view()
+    view.set_map_state(_dense_map_state())
+    preset = next(k for k in TERRAIN_PRESETS if k != "open")
+    samples: list[float] = []
+    for _ in range(RUNS):
+        grid = view._scene.map_state.grid
+        view._mode = EditMode.TERRAIN
+        view._terrain_preset = preset
+        x0, y0 = _cell(grid, 2, 10)
+        x1, y1 = _cell(grid, 16, 10)
+        t0 = time.perf_counter()
+        view._on_lmb_press(x0, y0)
+        for c in range(3, 17):
+            x, y = _cell(grid, c, 10)
+            view._on_lmb_move(x, y)
+        view._on_lmb_move(x1, y1)
+        view._on_lmb_release()
+        samples.append(time.perf_counter() - t0)
+        view._undo_geo()
+        _cooldown()
+    view.deleteLater()
+    med = _median_seconds(samples)
+    print(f"PERF rubber_dense {_fmt_ms(samples, med)}")
+    assert med < RUBBER_LIMIT_S, f"rubber_dense too slow: {_fmt_ms(samples, med)}"
+
+
+def _viewport_mouse_move(view: HexMapView, scene_x: float, scene_y: float) -> None:
+    """Idle MouseMove through viewport eventFilter (Qt may pick items under cursor)."""
+    vp = view._view.viewport()
+    local = view._view.mapFromScene(QPointF(scene_x, scene_y))
+    ev = QMouseEvent(
+        QEvent.Type.MouseMove,
+        QPointF(local),
+        QPointF(local),
+        Qt.MouseButton.NoButton,
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    view.eventFilter(vp, ev)
+
+
+@pytest.mark.perf
+def test_perf_hover_dense():
+    """NoIndex safety: idle mouse moves via eventFilter on dense scene."""
+    view = _fresh_view()
+    view.set_map_state(_dense_map_state())
+    grid = view._scene.map_state.grid
+    samples: list[float] = []
+    for _ in range(RUNS):
+        t0 = time.perf_counter()
+        for i in range(HOVER_MOVES):
+            c = 2 + (i % 30)
+            r = 5 + ((i // 30) % 20)
+            x, y = _cell(grid, c, r)
+            _viewport_mouse_move(view, x, y)
+        samples.append(time.perf_counter() - t0)
+        _cooldown()
+    view.deleteLater()
+    med = _median_seconds(samples)
+    print(f"PERF hover_dense {_fmt_ms(samples, med)} moves={HOVER_MOVES}")
+    assert med < HOVER_LIMIT_S, f"hover_dense too slow: {_fmt_ms(samples, med)}"
+
+
+@pytest.mark.perf
+def test_perf_scene_items_rect_dense():
+    """NoIndex safety: direct scene.items(QRectF) is O(n) — time N queries."""
+    view = _fresh_view()
+    view.set_map_state(_dense_map_state())
+    scene = view._scene
+    n_items = len(scene.items())
+    # Viewport-sized rect in scene coords (approx map center).
+    rect = QRectF(-200.0, -200.0, 800.0, 600.0)
+    # Warmup one call
+    _ = scene.items(rect)
+    samples: list[float] = []
+    for _ in range(RUNS):
+        t0 = time.perf_counter()
+        hit = 0
+        for _i in range(ITEMS_RECT_CALLS):
+            hit += len(scene.items(rect))
+        samples.append(time.perf_counter() - t0)
+        _cooldown()
+    view.deleteLater()
+    med = _median_seconds(samples)
+    per_call = med / ITEMS_RECT_CALLS
+    print(
+        f"PERF items_rect_dense {_fmt_ms(samples, med)} "
+        f"calls={ITEMS_RECT_CALLS} items={n_items} per_call={per_call * 1000:.2f}ms"
+    )
+    assert med < ITEMS_RECT_LIMIT_S, (
+        f"items_rect_dense too slow: {_fmt_ms(samples, med)} items={n_items}"
     )
