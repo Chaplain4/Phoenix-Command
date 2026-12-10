@@ -46,7 +46,7 @@ def test_deleted_client_id_mints_new_identity() -> None:
 def test_registry_rejects_mismatched_claimed_player_id() -> None:
     registry = GuestIdentityRegistry()
     client_id = new_guest_client_id()
-    expected = registry.register(client_id)
+    registry.register(client_id)
     ok, player_id, reason = registry.validate(client_id, "guest-wrong", already_connected=False)
     assert ok is False
     assert player_id is None

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from phoenix_command.session.p2p_guest import P2PSessionGuest
-from phoenix_command.session.sync_protocol import MessageType, SyncMessage, make_player_intent
+from phoenix_command.session.sync_protocol import make_player_intent
 
 
 class _FakeChannel:

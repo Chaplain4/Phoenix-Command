@@ -4,7 +4,7 @@ from phoenix_command.models.character import Character
 from phoenix_command.models.enums import Caliber, Country, WeaponType
 from phoenix_command.models.gear import Weapon
 from phoenix_command.session.domains.impulse_combat_state import ImpulseCombatState, TokenCombatRuntime
-from phoenix_command.session.domains.map_state import MapState, TerrainTile
+from phoenix_command.session.domains.map_state import MapState
 from phoenix_command.session.domains.token_state import TokenPlacement, TokenState
 from phoenix_command.simulations.impulse_combat_engine import ImpulseCombatEngine, METER_SCALE
 

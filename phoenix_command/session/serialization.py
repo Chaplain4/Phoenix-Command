@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from copy import deepcopy
 from typing import Any
 
 from phoenix_command.models.character import Character
@@ -13,12 +12,10 @@ from phoenix_command.models.gear import (
     ArmorLayer,
     ArmorProtectionData,
     Gear,
-    Grenade,
-    Weapon,
 )
 from phoenix_command.models.hit_result_advanced import DamageResult
 from phoenix_command.session.game_state import GameState
-from phoenix_command.session.gear_registry import clone_gear_template, resolve_gear_template
+from phoenix_command.session.gear_registry import clone_gear_template
 
 
 def _armor_layer_to_dict(layer: ArmorLayer) -> dict:

@@ -323,7 +323,6 @@ class CombatMapBar(QWidget):
 
             choices = [aid.value for aid in MedicalAid]
             current = "No Aid"
-            rt = self._impulse_combat.token_runtime.get(self._selected_token_id or "")
             # Prefer showing current aid if character card tracks it — default No Aid
             choice, ok = QInputDialog.getItem(
                 self,

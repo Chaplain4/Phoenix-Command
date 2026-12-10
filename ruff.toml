@@ -1,0 +1,9 @@
+# TECHDEBT W2 §3.6 — gate before READY (F + E9 only).
+src = ["phoenix_command", "tests"]
+extend-exclude = [
+    ".venv",
+    "-r9-make_sync.py",
+]
+
+[lint]
+select = ["F", "E9"]

@@ -1,14 +1,12 @@
 """Tests for session serialization and sync protocol."""
 
-import copy
 
 import pytest
 
 from phoenix_command.models.character import Character
 from phoenix_command.models.enums import AdvancedHitLocation, ArmorMaterial
-from phoenix_command.models.gear import Armor, ArmorLayer, ArmorProtectionData
+from phoenix_command.models.gear import Armor
 from phoenix_command.models.hit_result_advanced import DamageResult
-from phoenix_command.session.domains.combat_state import CombatState
 from phoenix_command.session.game_state import GameState, SCHEMA_VERSION
 from phoenix_command.session.patch import apply_patch
 from phoenix_command.session.serialization import (
@@ -16,12 +14,9 @@ from phoenix_command.session.serialization import (
     character_to_dict,
     game_state_from_json,
     game_state_to_json,
-    gear_from_dict,
-    gear_to_dict,
 )
 from phoenix_command.session.sync_protocol import (
     MessageType,
-    SyncMessage,
     apply_message_to_state,
     decode_message,
     encode_message,

@@ -12,7 +12,6 @@ from phoenix_command.session.domains.token_state import TokenPlacement, TokenSta
 from phoenix_command.simulations.impulse_combat_engine import ImpulseCombatEngine
 from phoenix_command.simulations.map_fire_ac import plan_fire_ac, validate_fire_ac
 from phoenix_command.session.domains.impulse_combat_state import PendingShotPreview
-from phoenix_command.simulations import shot_timing
 
 
 def _fighter() -> Character:

@@ -1,6 +1,6 @@
 """HexMapView: category toolbar, map/token round-trip, editable and combat bar."""
 
-from phoenix_command.gui.widgets.hex_map_modes import CATEGORY_MODES, EditMode, EditorCategory
+from phoenix_command.gui.widgets.hex_map_modes import CATEGORY_MODES, EditorCategory
 from phoenix_command.gui.widgets.hex_map_view import HexMapView
 from phoenix_command.session.domains.impulse_combat_state import ImpulseCombatState
 from phoenix_command.session.domains.map_state import MapLayer, MapState, WallSegment

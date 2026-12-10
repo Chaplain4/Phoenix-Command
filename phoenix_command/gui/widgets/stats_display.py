@@ -1,7 +1,6 @@
 """Stats display widget for character details."""
 
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QGroupBox, QFormLayout
-from PyQt6.QtCore import Qt
 from phoenix_command.models.character import Character
 
 

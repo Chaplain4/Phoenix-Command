@@ -1,17 +1,15 @@
 """Combat simulation for Phoenix Command."""
 
 import math
-import math
 import random
 from dataclasses import replace
 from typing import Optional, List
 
 from phoenix_command.models.character import Character
-from phoenix_command.models.enums import ShotType, TargetExposure, ExplosiveTarget, SituationStanceModifier4B, BlastModifier
+from phoenix_command.models.enums import ShotType, TargetExposure, ExplosiveTarget, BlastModifier
 from phoenix_command.models.gear import Weapon, AmmoType, Grenade
 from phoenix_command.models.hit_result_advanced import ShotParameters, ShotResult, TargetGroup, ExplosiveShotResult
 from phoenix_command.simulations.combat_simulator_utils import CombatSimulatorUtils
-from phoenix_command.tables.advanced_rules.effective_min_arc import EffectiveMinimumArc
 from phoenix_command.tables.advanced_rules.three_round_burst import ThreeRoundBurstTable
 from phoenix_command.tables.core.table4_advanced_odds_of_hitting import Table4AdvancedOddsOfHitting
 from phoenix_command.tables.core.table5_auto_pellet_shrapnel import Table5AutoPelletShrapnel

@@ -5,7 +5,7 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QTabWidget,
                               QLabel, QSplitter, QLineEdit, QCheckBox)
 from PyQt6.QtCore import Qt
 from phoenix_command.models.character import Character
-from phoenix_command.models.gear import Weapon, Armor, AmmoType, Grenade, Gear
+from phoenix_command.models.gear import Weapon, AmmoType
 
 
 class EquipmentDialog(QDialog):

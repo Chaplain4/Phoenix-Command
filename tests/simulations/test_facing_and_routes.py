@@ -202,7 +202,7 @@ def test_open_door() -> None:
     layer = engine.map_state.get_active_layer()
     assert layer is not None
     wall = WallSegment(openings=[Opening(kind="door", state="closed")])
-    layer.walls[f"0,0:0"] = wall
+    layer.walls["0,0:0"] = wall
     result = engine.apply_action("t1", "open_door", {})
     assert result.success
     assert wall.openings[0].state == "open"

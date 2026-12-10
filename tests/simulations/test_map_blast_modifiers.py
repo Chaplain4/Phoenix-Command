@@ -351,6 +351,7 @@ def test_enclosure_ray_length_follows_concussion_radius() -> None:
     mods_long = derive_blast_modifiers(
         ms, 5, 0, _tok(), _char(), enclosure_max_hexes=4
     )
+    assert BlastModifier.IN_SMALL_ROOM not in mods_long
     assert count_enclosure_rays(ms, _tok(), max_hexes=4) == 1
 
 

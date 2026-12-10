@@ -1,6 +1,6 @@
 """Character card widget with drag support."""
 
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame
+from PyQt6.QtWidgets import QVBoxLayout, QLabel, QFrame
 from PyQt6.QtCore import Qt, QMimeData
 from PyQt6.QtGui import QDrag
 from phoenix_command.models.character import Character

@@ -525,7 +525,7 @@ class ShotgunDialog(QDialog):
     
     def _display_results(self, results):
         """Display shotgun results."""
-        text = f"<b>Shotgun Shot Results</b><br><br>"
+        text = "<b>Shotgun Shot Results</b><br><br>"
         text += f"Total hits: {len([r for r in results if r.hit])}<br><br>"
         
         for i, result in enumerate(results):

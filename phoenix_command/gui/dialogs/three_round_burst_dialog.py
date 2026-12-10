@@ -380,7 +380,7 @@ class ThreeRoundBurstDialog(QDialog):
     
     def _display_results(self, results):
         """Display three round burst results."""
-        text = f"<b>Three Round Burst Results</b><br><br>"
+        text = "<b>Three Round Burst Results</b><br><br>"
         text += f"Total hits: {len([r for r in results if r.hit])}<br><br>"
         
         for i, result in enumerate(results):

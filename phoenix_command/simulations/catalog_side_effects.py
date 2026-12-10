@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Callable
 
 from phoenix_command.models.character import Character
 from phoenix_command.models.gear import Weapon
 from phoenix_command.session.domains.impulse_combat_state import TokenCombatRuntime
 from phoenix_command.session.domains.map_state import MapLayer, Opening
 from phoenix_command.session.domains.token_state import TokenPlacement
-from phoenix_command.simulations.equipment_mount import EQUIP_ACTIONS, apply_equipment_action
 from phoenix_command.simulations.hex_frame import axial_neighbors, wall_on_edge
 
 DRAW_ACTIONS = frozenset(

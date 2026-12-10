@@ -1,4 +1,3 @@
-import pytest
 
 from phoenix_command.models.enums import AdvancedHitLocation
 from phoenix_command.tables.advanced_rules.blunt_damage import Table9ABluntDamage

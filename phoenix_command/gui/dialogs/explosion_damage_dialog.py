@@ -14,8 +14,7 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
                              QStackedWidget, QListWidget, QWidget)
 
 from phoenix_command.models.character import Character
-from phoenix_command.models.enums import (TargetExposure, SituationStanceModifier4B,
-                                          VisibilityModifier4C, TargetOrientation,
+from phoenix_command.models.enums import (TargetExposure, TargetOrientation,
                                           BlastModifier)
 from phoenix_command.models.gear import AmmoType, Grenade
 from phoenix_command.models.hit_result_advanced import ShotParameters

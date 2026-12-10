@@ -534,7 +534,6 @@ class TestAdvancedDamageCalculator:
                 continue
 
             # Count numeric tables
-            import re
             table_part = location.value.split('(')[-1].rstrip(')')
             parts = [p.strip() for p in table_part.split('&')]
             table_count = sum(1 for p in parts if p.startswith('Table') or p.isdigit())

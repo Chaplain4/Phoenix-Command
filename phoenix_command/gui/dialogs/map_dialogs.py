@@ -42,12 +42,10 @@ from phoenix_command.session.domains.map_state import (
     MapLayer,
     MapState,
     Obstacle,
-    Opening,
     WallSegment,
 )
 from phoenix_command.session.domains.token_state import TokenPlacement
 from phoenix_command.tables.catalogs.action_catalog import (
-    BUILTIN_ACTIONS,
     ActionCatalogState,
 )
 from phoenix_command.tables.catalogs.barrier_catalog import (

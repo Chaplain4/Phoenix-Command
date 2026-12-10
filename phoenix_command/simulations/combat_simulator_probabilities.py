@@ -3,12 +3,10 @@
 from typing import List, Tuple, Optional
 
 from phoenix_command.models.character import Character
-from phoenix_command.models.enums import TargetExposure, ShotType, AccuracyModifiers, SituationStanceModifier4B, \
-    ExplosiveTarget
+from phoenix_command.models.enums import TargetExposure, ShotType, AccuracyModifiers, ExplosiveTarget
 from phoenix_command.models.gear import Weapon, AmmoType
 from phoenix_command.models.hit_result_advanced import ShotParameters
 from phoenix_command.simulations.combat_simulator_utils import CombatSimulatorUtils
-from phoenix_command.tables.advanced_rules.effective_min_arc import EffectiveMinimumArc
 from phoenix_command.tables.advanced_rules.three_round_burst import ThreeRoundBurstTable
 from phoenix_command.tables.core.table4_advanced_odds_of_hitting import Table4AdvancedOddsOfHitting
 from phoenix_command.tables.core.table5_auto_pellet_shrapnel import Table5AutoPelletShrapnel

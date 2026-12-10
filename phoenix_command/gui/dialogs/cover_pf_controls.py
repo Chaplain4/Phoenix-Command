@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtWidgets import QDoubleSpinBox, QFormLayout, QLabel, QWidget
+from PyQt6.QtWidgets import QDoubleSpinBox, QFormLayout, QLabel
 
 
 def add_cover_pf_controls(layout: QFormLayout) -> QDoubleSpinBox:

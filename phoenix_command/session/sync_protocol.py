@@ -9,7 +9,6 @@ from typing import Any
 
 from phoenix_command.session.game_state import GameState
 from phoenix_command.session.patch import apply_patch
-from phoenix_command.session.serialization import game_state_from_bytes, game_state_to_bytes
 
 
 class MessageType(str, Enum):

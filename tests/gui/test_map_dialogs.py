@@ -15,7 +15,6 @@ from phoenix_command.session.domains.map_state import (
     HexGridConfig,
     MapLayer,
     MapState,
-    Obstacle,
     WallSegment,
 )
 from phoenix_command.session.domains.token_state import TokenPlacement

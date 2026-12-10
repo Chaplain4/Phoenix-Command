@@ -4,7 +4,7 @@ Tests all dataclasses and their methods including ballistic calculations,
 armor protection, and weapon characteristics.
 """
 import pytest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 from phoenix_command.models.gear import (
     BallisticData,

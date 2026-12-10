@@ -2,7 +2,6 @@
 
 from phoenix_command.session.domains.map_state import (
     MapLayer,
-    MapState,
     Opening,
     WallSegment,
 )

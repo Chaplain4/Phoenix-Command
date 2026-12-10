@@ -1,6 +1,5 @@
 """Regression tests anchored to worked examples in LEG10200 / LEG10203."""
 
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from phoenix_command.gui.utils.hex_geometry import axial_distance
