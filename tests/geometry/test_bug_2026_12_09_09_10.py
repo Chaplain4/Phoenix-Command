@@ -219,31 +219,21 @@ def test_route_overlay_gone_when_token_deleted():
 
 def test_in_redraw_guard_blocks_reentry():
     v = _fresh()
-    entries = {"n": 0}
     real = v._redraw_transient_overlays
-
-    def counting():
-        entries["n"] += 1
-        # Re-enter while flag is set — must no-op without stacking.
-        real()
-
-    v._redraw_transient_overlays = counting  # type: ignore[method-assign]
     # Drive nested call through restore_rubber_band during a real redraw body.
     real_restore = v._ix.restore_rubber_band
     nested_hits = {"n": 0}
+    body_entries = {"n": 0}
 
     def nested_restore():
         nested_hits["n"] += 1
-        before = entries["n"]
+        before = body_entries["n"]
+        # Re-enter while _in_redraw is set — must no-op without stacking draws.
         v._redraw_transient_overlays()
-        assert entries["n"] == before  # guard blocked nested entry
+        assert body_entries["n"] == before
         return real_restore()
 
     v._ix.restore_rubber_band = nested_restore  # type: ignore[method-assign]
-    # Use original implementation once so _in_redraw is set around restore.
-    v._redraw_transient_overlays = real  # type: ignore[method-assign]
-    entries["n"] = 0
-    body_entries = {"n": 0}
     orig_ruler = v._ruler.draw
 
     def counting_draw():
@@ -254,7 +244,7 @@ def test_in_redraw_guard_blocks_reentry():
     v._ruler._start = (0, 0)
     v._ruler._end = (1, 0)
     v._ruler.draw = counting_draw  # type: ignore[method-assign]
-    v._redraw_transient_overlays()
+    real()
     assert nested_hits["n"] == 1
     assert body_entries["n"] == 1
 

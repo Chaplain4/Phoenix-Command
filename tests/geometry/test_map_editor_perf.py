@@ -40,7 +40,7 @@ REQUEST_BRUSH_S = 2.5
 # REQUEST goals are logged separately (TECHDEBT-review §10 A / §15 B).
 # Do not raise these further — NoIndex scene is the product fix.
 ERASE_LIMIT_S = 0.500
-UNDO_LIMIT_S = 0.750
+UNDO_LIMIT_S = 0.400
 BRUSH_LIMIT_S = 2.5
 # NoIndex safety ceilings (separate from erase/undo).
 RUBBER_LIMIT_S = 1.0
