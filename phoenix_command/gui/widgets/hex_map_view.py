@@ -2096,6 +2096,7 @@ class HexMapView(QWidget):
             self._selected_token_id = None
             self._impulse_combat.selected_token_id = None
             self._scene.set_selected_token_id(None)
+            self._combat_bar._selected_token_id = None
             self._combat_bar.set_available_actions([])
             self.combat_token_changed.emit("")
         self._refresh_route_overlay()
@@ -2286,8 +2287,10 @@ class HexMapView(QWidget):
             self._selected_token_id = prev_tid
             self._scene.set_selected_token_id(prev_tid)
         self._scene.set_token_state(token_state)
+        self._refresh_combat_ui()
 
     def new_map(self) -> None:
+        """Reset map/tokens. Clears combat token selection; keeps impulse phase/AC."""
         self._ix.cancel_all(CancelReason.NEW_MAP, commit=False)
         self._reset_geo_undo()
         self._clear_fire_overlay_preview()
@@ -2296,6 +2299,7 @@ class HexMapView(QWidget):
         self._scene.map_state.ensure_default_layer()
         self._scene.token_state = TokenState()
         self._selected_token_id = None
+        self._impulse_combat.selected_token_id = None
         self._gizmo_target = None
         self._clear_gizmo_origins()
         self._ruler.finish()
@@ -2304,6 +2308,7 @@ class HexMapView(QWidget):
         self._hide_inactive_check.setChecked(False)
         self._rebuild_scene()
         self._zoom_reset()
+        self._refresh_combat_ui()
         self.map_changed.emit()
 
     def focusOutEvent(self, event) -> None:

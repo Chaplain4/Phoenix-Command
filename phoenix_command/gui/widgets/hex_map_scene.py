@@ -323,6 +323,16 @@ class HexMapScene(QGraphicsScene):
             items.append(marker)
         return items
 
+    def _layer_drawn(self, layer: MapLayer) -> bool:
+        """Whether rebuild / incremental upsert should add graphics for this layer."""
+        if not layer.visible:
+            return False
+        if self.map_state.hide_inactive_layers:
+            active = self.map_state.get_active_layer()
+            if layer.id != active.id:
+                return False
+        return True
+
     def upsert_legacy_wall(self, layer: MapLayer, key: str, wall: WallSegment) -> None:
         """Add or replace scene items for one legacy wall (brush mid-stroke)."""
         from PyQt6 import sip
@@ -331,6 +341,8 @@ class HexMapScene(QGraphicsScene):
         for old in self._legacy_wall_items.pop(registry_key, []):
             if old is not None and not sip.isdeleted(old) and old.scene() is self:
                 self.removeItem(old)
+        if not self._layer_drawn(layer):
+            return
         grid = self.map_state.grid
         custom = self.map_state.custom_barriers
         layer_alpha = int(layer.opacity * 255)
@@ -359,12 +371,9 @@ class HexMapScene(QGraphicsScene):
         grid = self.map_state.grid
         active = self.map_state.get_active_layer()
         custom = self.map_state.custom_barriers
-        hide_inactive = self.map_state.hide_inactive_layers
 
         for layer in sorted(self.map_state.layers, key=lambda layer: layer.elevation):
-            if not layer.visible:
-                continue
-            if hide_inactive and layer.id != active.id:
+            if not self._layer_drawn(layer):
                 continue
             layer_alpha = int(layer.opacity * 255)
             is_active = layer.id == active.id

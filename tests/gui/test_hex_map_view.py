@@ -57,3 +57,78 @@ def test_combat_mode_shows_combat_bar(qapp):
     view.set_impulse_combat_state(state)
     assert not view._combat_bar.isHidden()
     assert view._toolbar.isHidden()
+
+
+def test_new_map_clears_combat_token_combo(qapp):
+    """BUG-2026-12-11-02: New Map must empty Token combo and selection."""
+    view = HexMapView()
+    view.set_map_state(MapState(layers=[MapLayer(id="L", name="Ground")], active_layer_id="L"))
+    view.set_token_state(
+        TokenState(
+            placements={
+                "t1": TokenPlacement(
+                    token_id="t1",
+                    label="T1",
+                    side_id="alpha",
+                    layer_id="L",
+                    q=2,
+                    r=2,
+                )
+            }
+        )
+    )
+    view._impulse_combat.map_mode = "combat"
+    view._refresh_combat_ui()
+    assert view._combat_bar._token_combo.count() == 1
+    assert view._impulse_combat.selected_token_id == "t1"
+    view.new_map()
+    assert view._combat_bar._token_combo.count() == 0
+    assert view._combat_bar._selected_token_id is None
+    assert view._impulse_combat.selected_token_id is None
+    view.deleteLater()
+
+
+def test_set_token_state_empty_clears_combat_selection(qapp):
+    view = HexMapView()
+    view.set_map_state(MapState(layers=[MapLayer(id="L", name="Ground")], active_layer_id="L"))
+    view.set_token_state(
+        TokenState(
+            placements={
+                "t1": TokenPlacement(
+                    token_id="t1", label="T1", side_id="alpha", layer_id="L", q=1, r=1
+                )
+            }
+        )
+    )
+    view._impulse_combat.map_mode = "combat"
+    view._refresh_combat_ui()
+    view.set_token_state(TokenState())
+    assert view._combat_bar._token_combo.count() == 0
+    assert view._combat_bar._selected_token_id is None
+    assert view._impulse_combat.selected_token_id is None
+    view.deleteLater()
+
+
+def test_main_window_new_map_clears_combat_combo(qapp):
+    from phoenix_command.gui.main_window import MainWindow
+
+    win = MainWindow()
+    view = win.hex_map_view
+    view.set_map_state(MapState(layers=[MapLayer(id="L", name="Ground")], active_layer_id="L"))
+    view.set_token_state(
+        TokenState(
+            placements={
+                "t1": TokenPlacement(
+                    token_id="t1", label="T1", side_id="alpha", layer_id="L", q=2, r=2
+                )
+            }
+        )
+    )
+    view._impulse_combat.map_mode = "combat"
+    view._refresh_combat_ui()
+    win._new_map()
+    assert view._combat_bar._token_combo.count() == 0
+    assert view._combat_bar._selected_token_id is None
+    assert view._impulse_combat.selected_token_id is None
+    win.close()
+    win.deleteLater()

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import pytest
 from PyQt6.QtCore import QLineF
+from PyQt6.QtGui import QPen
 from PyQt6.QtWidgets import (
     QApplication,
     QGraphicsEllipseItem,
@@ -19,6 +21,32 @@ from phoenix_command.session.domains.map_state import MapState, WallSegment
 from tests.geometry.builders import default_grid, layer_with_geometry
 
 _APP = QApplication.instance() or QApplication([])
+
+
+def _wall_item_count(scene) -> int:
+    return sum(
+        1
+        for it in scene.items()
+        if isinstance(it, (QGraphicsLineItem, QGraphicsPolygonItem, QGraphicsEllipseItem))
+        and 2.4 <= it.zValue() < 100
+    )
+
+
+def _upsert_rebuild_fp(scene) -> set[tuple]:
+    """Parity set: (registry_key, pen_color_rgba, z) for legacy wall registry items."""
+    rows: set[tuple] = set()
+    for key, items in scene._legacy_wall_items.items():
+        for it in items:
+            pen: QPen = it.pen() if hasattr(it, "pen") else QPen()
+            c = pen.color()
+            rows.add(
+                (
+                    key,
+                    (c.red(), c.green(), c.blue(), c.alpha()),
+                    round(it.zValue(), 2),
+                )
+            )
+    return rows
 
 
 def _cell(grid, c: int, r: int) -> tuple[float, float]:
@@ -172,4 +200,109 @@ def test_window_door_upsert_no_duplicate_registry():
     assert keys_before == set(v._scene._legacy_wall_items) or rk in v._scene._legacy_wall_items
     # Only one list for this wall key.
     assert sum(1 for k in v._scene._legacy_wall_items if k == rk) == 1
+    v.deleteLater()
+
+
+def test_brush_hidden_layer_no_midstroke_items():
+    """BUG-2026-12-11-01: visible=False → no wall graphics mid-stroke or after release."""
+    v = _mk_view()
+    layer = v.get_map_state().get_active_layer()
+    assert layer is not None
+    layer.visible = False
+    v._rebuild_scene()
+    grid = v._scene.map_state.grid
+    v._mode = EditMode.WALL
+    v._placement_style = "edge"
+    v._on_lmb_press(*_cell(grid, 2, 2))
+    for c in range(3, 7):
+        v._on_lmb_move(*_cell(grid, c, 2))
+    assert _wall_item_count(v._scene) == 0
+    v._on_lmb_release()
+    assert _wall_item_count(v._scene) == 0
+    assert len(layer.walls) >= 1  # model still wrote
+    v.deleteLater()
+
+
+def test_brush_hide_inactive_active_layer_visible():
+    """hide_inactive + stroke on active layer: mid-stroke matches after rebuild."""
+    L = layer_with_geometry(layer_id="L")
+    L2 = layer_with_geometry(layer_id="L2")
+    L2.elevation = 3
+    ms = MapState(
+        grid=default_grid(), layers=[L, L2], active_layer_id="L", hide_inactive_layers=True
+    )
+    v = HexMapView()
+    v.set_map_state(ms)
+    grid = v._scene.map_state.grid
+    v._mode = EditMode.WALL
+    v._placement_style = "edge"
+    v._on_lmb_press(*_cell(grid, 2, 2))
+    for c in range(3, 6):
+        v._on_lmb_move(*_cell(grid, c, 2))
+    mid = _wall_fingerprint(v._scene)
+    assert mid
+    v._on_lmb_release()
+    end = _wall_fingerprint(v._scene)
+    assert mid == end
+    v.deleteLater()
+
+
+@pytest.mark.parametrize(
+    "visible,hide_inactive,opacity,elevation",
+    [
+        (True, False, 1.0, 0),
+        (False, False, 1.0, 0),
+        (True, True, 1.0, 0),
+        (True, False, 0.0, 0),
+        (True, False, 0.5, 3),
+    ],
+)
+def test_upsert_parity_with_rebuild(visible, hide_inactive, opacity, elevation):
+    L = layer_with_geometry(layer_id="L")
+    L.visible = visible
+    L.opacity = opacity
+    L.elevation = elevation
+    ms = MapState(
+        grid=default_grid(),
+        layers=[L],
+        active_layer_id="L",
+        hide_inactive_layers=hide_inactive,
+    )
+    v = HexMapView()
+    v.set_map_state(ms)
+    grid = v._scene.map_state.grid
+    v._mode = EditMode.WALL
+    v._placement_style = "edge"
+    real_rebuild = v._rebuild_scene
+    v._rebuild_scene = lambda: None  # type: ignore[method-assign]
+    v._on_lmb_press(*_cell(grid, 2, 2))
+    for c in range(3, 6):
+        v._on_lmb_move(*_cell(grid, c, 2))
+    v._ix.release()
+    fp_inc = _upsert_rebuild_fp(v._scene)
+    v._rebuild_scene = real_rebuild  # type: ignore[method-assign]
+    real_rebuild()
+    fp_full = _upsert_rebuild_fp(v._scene)
+    assert fp_inc == fp_full
+    v.deleteLater()
+
+
+def test_undo_redo_hidden_layer_no_visible_walls():
+    v = _mk_view()
+    layer = v.get_map_state().get_active_layer()
+    assert layer is not None
+    layer.visible = False
+    v._rebuild_scene()
+    grid = v._scene.map_state.grid
+    v._mode = EditMode.WALL
+    v._placement_style = "edge"
+    v._on_lmb_press(*_cell(grid, 2, 2))
+    for c in range(3, 6):
+        v._on_lmb_move(*_cell(grid, c, 2))
+    v._on_lmb_release()
+    assert _wall_item_count(v._scene) == 0
+    v._undo_geo()
+    assert _wall_item_count(v._scene) == 0
+    v._redo_geo()
+    assert _wall_item_count(v._scene) == 0
     v.deleteLater()
