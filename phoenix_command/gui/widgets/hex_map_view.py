@@ -2070,7 +2070,6 @@ class HexMapView(QWidget):
         self._refresh_combat_ui()
 
     def _refresh_combat_ui(self) -> None:
-        self._combat_bar.set_impulse_combat(self._impulse_combat)
         labels: dict[str, str] = {}
         for tid, tok in self._scene.token_state.placements.items():
             if self._session_role == "guest" and tok.controlled_by != self._player_id:
@@ -2080,7 +2079,9 @@ class HexMapView(QWidget):
                 if tok.side_id.lower() not in base.lower():
                     base = f"[{tok.side_id}] {base}"
             labels[tid] = base
+        # Tokens first so bar selection is valid before status refresh.
         self._combat_bar.set_tokens(labels)
+        self._combat_bar.set_impulse_combat(self._impulse_combat)
         # Prefer local UI selection; only fall back if missing/invalid for this client.
         sel = self._selected_token_id or self._impulse_combat.selected_token_id
         if not sel or sel not in labels:
@@ -2280,6 +2281,7 @@ class HexMapView(QWidget):
         # Update selection before rebuild so rebuild_finished / gizmo see new ids.
         if prev_tid and prev_tid not in token_state.placements:
             self._selected_token_id = None
+            self._impulse_combat.selected_token_id = None
             self._gizmo_target = None
             self._clear_gizmo_origins()
             self._scene.set_selected_token_id(None)

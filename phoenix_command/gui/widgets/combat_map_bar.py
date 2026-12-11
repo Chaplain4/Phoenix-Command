@@ -167,8 +167,9 @@ class CombatMapBar(QWidget):
 
     def _refresh_status(self) -> None:
         rt = self._impulse_combat.token_runtime.get(self._selected_token_id or "")
-        if rt:
-            full = rt.status_label()
+        status_fn = getattr(rt, "status_label", None) if rt else None
+        if rt and callable(status_fn):
+            full = status_fn()
             self._status_label.setText(full)
             self._status_label.setToolTip(full)
             metrics = self._status_label.fontMetrics()

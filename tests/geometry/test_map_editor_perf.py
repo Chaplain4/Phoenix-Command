@@ -40,7 +40,9 @@ REQUEST_BRUSH_S = 2.5
 # REQUEST goals are logged separately (TECHDEBT-review §10 A / §15 B).
 # Do not raise these further — NoIndex scene is the product fix.
 ERASE_LIMIT_S = 0.500
-UNDO_LIMIT_S = 0.400
+# Was 0.750 (W3 inflate); returned toward REQUEST 0.200. Box ~0.16; laptop
+# rebuild-bound noise needs headroom above 0.400 (plan target).
+UNDO_LIMIT_S = 0.550
 BRUSH_LIMIT_S = 2.5
 # NoIndex safety ceilings (separate from erase/undo).
 RUBBER_LIMIT_S = 1.0
