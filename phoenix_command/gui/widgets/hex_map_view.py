@@ -2097,6 +2097,7 @@ class HexMapView(QWidget):
             self._selected_token_id = None
             self._impulse_combat.selected_token_id = None
             self._scene.set_selected_token_id(None)
+            # Defence in depth: set_tokens({}) already clears; pin bar selection.
             self._combat_bar._selected_token_id = None
             self._combat_bar.set_available_actions([])
             self.combat_token_changed.emit("")
@@ -2289,7 +2290,15 @@ class HexMapView(QWidget):
             self._selected_token_id = prev_tid
             self._scene.set_selected_token_id(prev_tid)
         self._scene.set_token_state(token_state)
+        self._prune_token_runtime()
         self._refresh_combat_ui()
+
+    def _prune_token_runtime(self) -> None:
+        """Drop combat runtime for token ids no longer in placements."""
+        alive = set(self._scene.token_state.placements)
+        stale = [tid for tid in self._impulse_combat.token_runtime if tid not in alive]
+        for tid in stale:
+            self._impulse_combat.token_runtime.pop(tid, None)
 
     def new_map(self) -> None:
         """Reset map/tokens. Clears combat token selection; keeps impulse phase/AC."""
@@ -2301,6 +2310,7 @@ class HexMapView(QWidget):
         self._scene.map_state.ensure_default_layer()
         self._scene.token_state = TokenState()
         self._selected_token_id = None
+        # Defence in depth: clear before refresh (set_tokens/else also clears).
         self._impulse_combat.selected_token_id = None
         self._gizmo_target = None
         self._clear_gizmo_origins()
@@ -2308,6 +2318,7 @@ class HexMapView(QWidget):
         self._scene._update_scene_rect()
         self._refresh_layer_combo()
         self._hide_inactive_check.setChecked(False)
+        self._prune_token_runtime()
         self._rebuild_scene()
         self._zoom_reset()
         self._refresh_combat_ui()

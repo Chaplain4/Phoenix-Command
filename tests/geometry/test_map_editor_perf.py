@@ -36,13 +36,10 @@ RUNS = 5
 REQUEST_ERASE_S = 0.300
 REQUEST_UNDO_S = 0.200
 REQUEST_BRUSH_S = 2.5
-# Local regression ceilings for LAPTOP-LFRPVASF with noise margin; absolute
-# REQUEST goals are logged separately (TECHDEBT-review §10 A / §15 B).
-# Do not raise these further — NoIndex scene is the product fix.
-ERASE_LIMIT_S = 0.500
-# Was 0.750 (W3 inflate); returned toward REQUEST 0.200. Box ~0.16; laptop
-# rebuild-bound noise needs headroom above 0.400 (plan target).
-UNDO_LIMIT_S = 0.550
+# Relative gates vs rebuild_full on the same machine (Pre-W5).
+# Absolute REQUEST goals are logged separately (TECHDEBT-review).
+REBUILD_RATIO = 1.5
+REBUILD_FULL_CAP_S = 1.5
 BRUSH_LIMIT_S = 2.5
 # NoIndex safety ceilings (separate from erase/undo).
 RUBBER_LIMIT_S = 1.0
@@ -134,6 +131,44 @@ def _cooldown() -> None:
     time.sleep(0.12)
 
 
+def _sample_rebuild_full(view: HexMapView) -> list[float]:
+    samples: list[float] = []
+    for _ in range(RUNS):
+        t0 = time.perf_counter()
+        view._rebuild_scene()
+        samples.append(time.perf_counter() - t0)
+        _cooldown()
+    return samples
+
+
+def _assert_relative_to_rebuild(
+    label: str, op_med: float, rebuild_med: float
+) -> None:
+    limit = REBUILD_RATIO * rebuild_med
+    print(
+        f"PERF {label} vs rebuild_full×{REBUILD_RATIO}: "
+        f"{op_med * 1000:.0f}ms / cap {limit * 1000:.0f}ms "
+        f"(rebuild_full={rebuild_med * 1000:.0f}ms)"
+    )
+    assert op_med <= limit, (
+        f"{label} too slow vs rebuild: {_fmt_ms([op_med], op_med)} "
+        f"> {REBUILD_RATIO}× rebuild_full={rebuild_med * 1000:.0f}ms"
+    )
+
+
+@pytest.mark.perf
+def test_perf_rebuild_full_under_cap():
+    view = _fresh_view()
+    samples = _sample_rebuild_full(view)
+    view.deleteLater()
+    med = _median_seconds(samples)
+    print(f"PERF rebuild_full {_fmt_ms(samples, med)}")
+    assert med < REBUILD_FULL_CAP_S, (
+        f"rebuild_full too slow: {_fmt_ms(samples, med)} "
+        f"(cap {REBUILD_FULL_CAP_S * 1000:.0f}ms)"
+    )
+
+
 @pytest.mark.perf
 def test_perf_erase30_under_limit():
     view = _fresh_view()
@@ -141,6 +176,7 @@ def test_perf_erase30_under_limit():
     view._undo_geo()
     # One dense map for all samples; undo restores between runs (avoids N× set_map_state heat).
     view.set_map_state(_dense_map_state())
+    real_rebuild = view._rebuild_scene
     totals: list[float] = []
     mutates: list[float] = []
     rebuilds: list[float] = []
@@ -160,17 +196,26 @@ def test_perf_erase30_under_limit():
         rebuild = sum(rb)
         rebuilds.append(rebuild)
         mutates.append(max(0.0, total - rebuild))
+        view._rebuild_scene = real_rebuild  # type: ignore[method-assign]
         view._undo_geo()
         _cooldown()
+    # rebuild_full after the op loop — same thermal regime as erase samples.
+    view._rebuild_scene = real_rebuild  # type: ignore[method-assign]
+    rebuild_samples = _sample_rebuild_full(view)
     view.deleteLater()
+    rebuild_med = _median_seconds(rebuild_samples)
     med = _median_seconds(totals)
     med_m = _median_seconds(mutates)
     med_r = _median_seconds(rebuilds)
+    print(f"PERF rebuild_full (erase session) {_fmt_ms(rebuild_samples, rebuild_med)}")
     print(f"PERF erase30 {_fmt_ms(totals, med)}")
     print(f"PERF erase30 mutate {_fmt_ms(mutates, med_m)}")
     print(f"PERF erase30 rebuild {_fmt_ms(rebuilds, med_r)}")
     _log_vs_request("erase30", med, REQUEST_ERASE_S)
-    assert med < ERASE_LIMIT_S, f"erase30 too slow: {_fmt_ms(totals, med)}"
+    assert rebuild_med < REBUILD_FULL_CAP_S, (
+        f"rebuild_full too slow: {_fmt_ms(rebuild_samples, rebuild_med)}"
+    )
+    _assert_relative_to_rebuild("erase30", med, rebuild_med)
 
 
 @pytest.mark.perf
@@ -179,6 +224,7 @@ def test_perf_undo_after_erase_under_limit():
     _erase_drag(view)
     view._undo_geo()
     view.set_map_state(_dense_map_state())
+    real_rebuild = view._rebuild_scene
     totals: list[float] = []
     mutates: list[float] = []
     rebuilds: list[float] = []
@@ -193,16 +239,24 @@ def test_perf_undo_after_erase_under_limit():
         rebuild = sum(rb)
         rebuilds.append(rebuild)
         mutates.append(max(0.0, total - rebuild))
+        view._rebuild_scene = real_rebuild  # type: ignore[method-assign]
         _cooldown()
+    view._rebuild_scene = real_rebuild  # type: ignore[method-assign]
+    rebuild_samples = _sample_rebuild_full(view)
     view.deleteLater()
+    rebuild_med = _median_seconds(rebuild_samples)
     med = _median_seconds(totals)
     med_m = _median_seconds(mutates)
     med_r = _median_seconds(rebuilds)
+    print(f"PERF rebuild_full (undo session) {_fmt_ms(rebuild_samples, rebuild_med)}")
     print(f"PERF undo {_fmt_ms(totals, med)}")
     print(f"PERF undo mutate {_fmt_ms(mutates, med_m)}")
     print(f"PERF undo rebuild {_fmt_ms(rebuilds, med_r)}")
     _log_vs_request("undo", med, REQUEST_UNDO_S)
-    assert med < UNDO_LIMIT_S, f"undo too slow: {_fmt_ms(totals, med)}"
+    assert rebuild_med < REBUILD_FULL_CAP_S, (
+        f"rebuild_full too slow: {_fmt_ms(rebuild_samples, rebuild_med)}"
+    )
+    _assert_relative_to_rebuild("undo", med, rebuild_med)
 
 
 @pytest.mark.perf

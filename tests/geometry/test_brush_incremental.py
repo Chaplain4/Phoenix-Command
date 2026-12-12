@@ -247,6 +247,44 @@ def test_brush_hide_inactive_active_layer_visible():
     v.deleteLater()
 
 
+def test_layer_drawn_hide_inactive_branch():
+    """M3: hide_inactive branch in HexMapScene._layer_drawn must be covered."""
+    L = layer_with_geometry(layer_id="L")
+    L2 = layer_with_geometry(layer_id="L2")
+    L2.elevation = 3
+    L2.walls["0,0:0"] = WallSegment(material="wall_cinder_block")
+    ms = MapState(
+        grid=default_grid(),
+        layers=[L, L2],
+        active_layer_id="L",
+        hide_inactive_layers=True,
+    )
+    v = HexMapView()
+    v.set_map_state(ms)
+    scene = v._scene
+    assert scene._layer_drawn(L) is True
+    assert scene._layer_drawn(L2) is False
+    v._rebuild_scene()
+    # Inactive layer walls must not appear in the legacy registry.
+    assert scene._legacy_wall_registry_key("L2", "0,0:0") not in scene._legacy_wall_items
+    # Active stroke only registers active-layer keys.
+    grid = scene.map_state.grid
+    v._mode = EditMode.WALL
+    v._placement_style = "edge"
+    v._on_lmb_press(*_cell(grid, 2, 2))
+    for c in range(3, 5):
+        v._on_lmb_move(*_cell(grid, c, 2))
+    v._on_lmb_release()
+    for rk in scene._legacy_wall_items:
+        assert rk.startswith("L:")
+    # Active hidden + hide_inactive → nothing drawn.
+    L.visible = False
+    v._rebuild_scene()
+    assert scene._layer_drawn(L) is False
+    assert _wall_item_count(scene) == 0
+    v.deleteLater()
+
+
 @pytest.mark.parametrize(
     "visible,hide_inactive,opacity,elevation",
     [

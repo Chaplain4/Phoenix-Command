@@ -2,7 +2,10 @@
 
 from phoenix_command.gui.widgets.hex_map_modes import CATEGORY_MODES, EditorCategory
 from phoenix_command.gui.widgets.hex_map_view import HexMapView
-from phoenix_command.session.domains.impulse_combat_state import ImpulseCombatState
+from phoenix_command.session.domains.impulse_combat_state import (
+    ImpulseCombatState,
+    TokenCombatRuntime,
+)
 from phoenix_command.session.domains.map_state import MapLayer, MapState, WallSegment
 from phoenix_command.session.domains.token_state import TokenPlacement, TokenState
 
@@ -132,3 +135,57 @@ def test_main_window_new_map_clears_combat_combo(qapp):
     assert view._impulse_combat.selected_token_id is None
     win.close()
     win.deleteLater()
+
+
+def test_refresh_status_tolerates_runtime_without_status_label(qapp):
+    """M8: getattr(rt, 'status_label') defence for incomplete runtime stubs."""
+    view = HexMapView()
+    view._impulse_combat.map_mode = "combat"
+    view._combat_bar._selected_token_id = "stub"
+
+    class IncompleteRT:
+        route_steps = []
+        route_cursor = 0
+
+    view._impulse_combat.token_runtime["stub"] = IncompleteRT()  # type: ignore[assignment]
+    view._combat_bar.set_impulse_combat(view._impulse_combat)
+    assert view._combat_bar._status_label.text() == ""
+    view.deleteLater()
+
+
+def test_new_map_prunes_token_runtime_keeps_phase(qapp):
+    """Stale token_runtime must not survive New Map (ac_remaining reset)."""
+    view = HexMapView()
+    view.set_map_state(MapState(layers=[MapLayer(id="L", name="Ground")], active_layer_id="L"))
+    view.set_token_state(
+        TokenState(
+            placements={
+                "t1": TokenPlacement(
+                    token_id="t1", label="T1", side_id="alpha", layer_id="L", q=2, r=2
+                )
+            }
+        )
+    )
+    view._impulse_combat.map_mode = "combat"
+    view._impulse_combat.phase = 2
+    view._impulse_combat.impulse = 1
+    view._impulse_combat.token_runtime["t1"] = TokenCombatRuntime(ac_remaining=2.0)
+    view._refresh_combat_ui()
+    view.new_map()
+    assert "t1" not in view._impulse_combat.token_runtime
+    assert view._impulse_combat.phase == 2
+    assert view._impulse_combat.impulse == 1
+    assert view._impulse_combat.map_mode == "combat"
+    # Re-add same id → default runtime (not the pruned 2.0).
+    view.set_token_state(
+        TokenState(
+            placements={
+                "t1": TokenPlacement(
+                    token_id="t1", label="T1", side_id="alpha", layer_id="L", q=1, r=1
+                )
+            }
+        )
+    )
+    rt = view._impulse_combat.token_runtime.get("t1")
+    assert rt is None or rt.ac_remaining != 2.0
+    view.deleteLater()
