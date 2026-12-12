@@ -273,6 +273,14 @@ class MapInteractionController:
         self._ruler = None
         self._gizmo = None
 
+    def clear_state(self) -> None:
+        """Public: drop drag state without cancel/restore (tests / end_paint)."""
+        self._clear_state()
+
+    def abort_for_tests(self) -> None:
+        """Public alias for clear_state (REQUEST W5a / Arthur Q3)."""
+        self.clear_state()
+
     def press(self, x: float, y: float) -> bool:
         """Start drag for current edit mode. Returns False if mode is not a drag tool."""
         if not self.is_idle:
@@ -576,6 +584,10 @@ class MapInteractionController:
             self._committing = False
 
         return False
+
+    def paint_step(self, x: float, y: float, q: int, r: int) -> None:
+        """Public mid-stroke paint step (view must not call _paint_step)."""
+        self._paint_step(x, y, q, r)
 
     def _paint_step(self, x: float, y: float, q: int, r: int) -> None:
         assert self._paint is not None

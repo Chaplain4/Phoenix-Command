@@ -168,6 +168,9 @@ class HexMapView(QWidget):
         self._annotations = AnnotationOverlayController(self._scene)
         self._ruler = RulerOverlayController(self._scene)
         self._ix = MapInteractionController(self)
+        from phoenix_command.gui.widgets.map_undo import MapUndoController
+
+        self._map_undo = MapUndoController(self._map_undo_host())
         # Any scene.rebuild path: drop refs after clear; redraw overlays after items.
         self._scene.rebuilt.connect(self._drop_scene_item_refs)
         self._scene.rebuild_finished.connect(self._on_rebuild_finished)
@@ -769,7 +772,7 @@ class HexMapView(QWidget):
         paint = self._ix.paint
         if paint is None or not paint.gesture.is_open:
             return
-        self._ix._paint_step(x, y, q, r)
+        self._ix.paint_step(x, y, q, r)
 
     def _paint_at_unlocked(
         self, x: float, y: float, q: int, r: int, paint: PaintState | None = None
@@ -880,107 +883,42 @@ class HexMapView(QWidget):
         paint = self._ix.paint
         if paint is not None and paint.gesture.is_open:
             paint.gesture.end()
-        self._ix._clear_state()
+        self._ix.clear_state()
 
     def _reset_geo_undo(self) -> None:
         self._ix.cancel_all(CancelReason.RESET_HISTORY, commit=False)
         self._edit_history.clear()
 
+    def _map_undo_host(self):
+        """Narrow host for MapUndoController (W5a)."""
+        view = self
+
+        class _Host:
+            def cancel_all(self, reason, *, commit: bool):
+                return view._ix.cancel_all(reason, commit=commit)
+
+            def map_state(self):
+                return view._scene.map_state
+
+            def map_token(self) -> str:
+                return view._map_token()
+
+            def edit_history(self):
+                return view._edit_history
+
+            def rebuild_scene(self) -> None:
+                view._rebuild_scene()
+
+            def emit_map_changed(self) -> None:
+                view.map_changed.emit()
+
+            def emit_status(self, message: str) -> None:
+                view.status_message.emit(message)
+
+        return _Host()
+
     def _apply_history_step(self, direction: str) -> bool:
-        from phoenix_command.gui.widgets.edit_history import (
-            DIR_UNDO,
-            apply_entry,
-        )
-
-        # Mid-drag: cancel stroke first; this Ctrl+Z/Y does not count for atomic drop.
-        reason = CancelReason.UNDO if direction == DIR_UNDO else CancelReason.REDO
-        cancelled = self._ix.cancel_all(reason, commit=False)
-        if cancelled.was_active:
-            verb = "Undo" if direction == DIR_UNDO else "Redo"
-            self.status_message.emit(f"{verb}: cancelled drag")
-            return False
-
-        ms = self._scene.map_state
-        if ms is None:
-            return False
-        token = self._map_token()
-        verb = "Undo" if direction == DIR_UNDO else "Redo"
-        discarded = self._edit_history.discard_invalid_tops(
-            map_token=token,
-            layer_exists=lambda lid: ms.get_layer(lid) is not None,
-            direction=direction,
-        )
-        if discarded:
-            self._edit_history.clear_pending_conflict()
-            self.status_message.emit(
-                f"{verb}: discarded invalid entry ({discarded[-1]})"
-            )
-        stack = self._edit_history.stack_for(direction)
-        if not stack:
-            return False
-
-        active_id = ms.active_layer_id
-        match_idx = self._edit_history.find_index_for_layer(
-            active_id, token, direction=direction
-        )
-        if match_idx is None:
-            name = self._edit_history.peek_other_layer_name(
-                active_id,
-                token,
-                lambda lid: getattr(ms.get_layer(lid), "name", None) or lid,
-                direction=direction,
-            )
-            if name:
-                self.status_message.emit(f"{verb}: switch to layer {name}")
-            return False
-
-        if direction == DIR_UNDO:
-            entry = self._edit_history.pop_undo(match_idx)
-        else:
-            entry = self._edit_history.pop_redo(match_idx)
-
-        restored, skipped = apply_entry(
-            entry, ms.get_layer, direction=direction
-        )
-        # Atomic full conflict: keep on source stack; second press drops by identity.
-        if entry.atomic and restored == 0 and skipped > 0:
-            pending = self._edit_history._pending_conflict
-            if pending is entry:
-                self._edit_history.clear_pending_conflict()
-                self.status_message.emit(
-                    f"{verb}: dropped conflicting entry ({skipped} keys)"
-                )
-                return True
-            if direction == DIR_UNDO:
-                self._edit_history.push_undo(entry)
-            else:
-                self._edit_history.push_redo(entry)
-            self._edit_history._pending_conflict = entry
-            self.status_message.emit(
-                f"{verb}: nothing restored, skipped {skipped} (conflict)"
-            )
-            return True
-
-        self._edit_history.clear_pending_conflict()
-        if direction == DIR_UNDO:
-            self._edit_history.push_redo(entry)
-        else:
-            self._edit_history.push_undo(entry)
-
-        if restored > 0:
-            self._rebuild_scene()
-            self.map_changed.emit()
-        if restored == 0 and skipped > 0:
-            self.status_message.emit(
-                f"{verb}: nothing restored, skipped {skipped}"
-            )
-        elif skipped > 0:
-            self.status_message.emit(
-                f"{verb}: restored {restored}, skipped {skipped}"
-            )
-        else:
-            self.status_message.emit(f"{verb}: restored {restored}")
-        return True
+        return self._map_undo.apply_step(direction)
 
     def _undo_geo(self) -> bool:
         from phoenix_command.gui.widgets.edit_history import DIR_UNDO
