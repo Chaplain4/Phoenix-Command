@@ -168,9 +168,11 @@ class HexMapView(QWidget):
         self._annotations = AnnotationOverlayController(self._scene)
         self._ruler = RulerOverlayController(self._scene)
         self._ix = MapInteractionController(self)
+        from phoenix_command.gui.widgets.map_overlays import OverlayManager
         from phoenix_command.gui.widgets.map_undo import MapUndoController
 
         self._map_undo = MapUndoController(self._map_undo_host())
+        self._overlays = OverlayManager(self._overlay_host())
         # Any scene.rebuild path: drop refs after clear; redraw overlays after items.
         self._scene.rebuilt.connect(self._drop_scene_item_refs)
         self._scene.rebuild_finished.connect(self._on_rebuild_finished)
@@ -1400,19 +1402,63 @@ class HexMapView(QWidget):
                 self._rebuild_scene()
                 self.map_changed.emit()
 
+    def _overlay_host(self):
+        view = self
+
+        class _Host:
+            def fire_overlay_items(self):
+                return view._fire_overlay_items
+
+            def route_overlay_items(self):
+                return view._route_overlay_items
+
+            def target_overlay_items(self):
+                return view._target_overlay_items
+
+            def geo_draft_items(self):
+                return view._geo_draft_items
+
+            def ruler(self):
+                return view._ruler
+
+            def annotations(self):
+                return view._annotations
+
+            def clear_gizmo_ref(self) -> None:
+                view._gizmo = None
+
+            def on_scene_rebuilt_ix(self) -> None:
+                view._ix.on_scene_rebuilt()
+
+            def refresh_geo_draft_overlay(self) -> None:
+                view._refresh_geo_draft_overlay()
+
+            def restore_rubber_band(self) -> None:
+                view._ix.restore_rubber_band()
+
+            def in_combat(self) -> bool:
+                return view._impulse_combat.map_mode == "combat"
+
+            def refresh_route_overlay(self) -> None:
+                view._refresh_route_overlay()
+
+            def refresh_target_overlay(self) -> None:
+                view._refresh_target_overlay()
+
+            def fire_overlay_preview(self):
+                return view._fire_overlay_preview
+
+            def set_fire_overlay(self, preview) -> None:
+                view.set_fire_overlay(preview)
+
+        return _Host()
+
     def _drop_scene_item_refs(self) -> None:
         """Null dangling QGraphicsItem refs after scene.clear(). Idempotent.
 
-        Graphics only — does not cancel_all or touch gesture logical state.
+        Graphics only — does not cancel_all or touch gesture logical state (OR4).
         """
-        self._fire_overlay_items.clear()
-        self._route_overlay_items.clear()
-        self._target_overlay_items.clear()
-        self._geo_draft_items.clear()
-        self._ruler.drop_scene_refs()
-        self._annotations.drop_scene_refs()
-        self._gizmo = None
-        self._ix.on_scene_rebuilt()
+        self._overlays.drop_refs()
 
     def _on_rebuild_finished(self) -> None:
         """After items are back: redraw overlays, then gizmo on top. No cancel_all."""
@@ -1428,19 +1474,7 @@ class HexMapView(QWidget):
             return
         self._in_redraw = True
         try:
-            # Only draw when measurement / gesture data still present (IDLE after cancel → no-op).
-            if self._ruler.dragging and self._ruler.start is not None:
-                self._ruler.draw()
-            if self._annotations.painting:
-                self._annotations.refresh_preview()
-            self._refresh_geo_draft_overlay()
-            self._ix.restore_rubber_band()
-            # Combat overlays: early-return when inactive (perf during paint rebuilds).
-            if self._impulse_combat.map_mode == "combat":
-                self._refresh_route_overlay()
-                self._refresh_target_overlay()
-                if self._fire_overlay_preview is not None:
-                    self.set_fire_overlay(self._fire_overlay_preview)
+            self._overlays.redraw()
         finally:
             self._in_redraw = False
 
