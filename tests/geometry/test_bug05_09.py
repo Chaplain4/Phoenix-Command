@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from phoenix_command.simulations.los_context import LosContext
 import ast
 from pathlib import Path
 
@@ -27,6 +26,7 @@ from phoenix_command.session.domains.map_state import (
 )
 from phoenix_command.session.domains.token_state import TokenPlacement
 from phoenix_command.session.game_state import GameState
+from phoenix_command.simulations.los_context import LosContext
 from phoenix_command.simulations.map_cover import gather_barrier_crossings
 from phoenix_command.simulations.map_los import check_los
 from phoenix_command.simulations.map_shot_context import build_map_shot_context
@@ -99,50 +99,158 @@ _REQUIRED_CTX_FUNCS = frozenset(
 )
 
 
+def _ctx_has_default(node: ast.AST) -> bool:
+    """True if parameter ``ctx`` has any default (pos-only, positional, or kw-only)."""
+    assert isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    args = node.args
+    # Align defaults to the trailing portion of (posonlyargs + args)
+    pos = list(args.posonlyargs) + list(args.args)
+    if args.defaults:
+        for a, d in zip(pos[-len(args.defaults) :], args.defaults):
+            if a.arg == "ctx" and d is not None:
+                return True
+    for a, d in zip(args.kwonlyargs, args.kw_defaults):
+        if a.arg == "ctx" and d is not None:
+            return True
+    return False
+
+
+def _param_names(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
+    args = node.args
+    return [
+        a.arg
+        for a in list(args.posonlyargs) + list(args.args) + list(args.kwonlyargs)
+    ]
+
+
 def test_bug05_ast_public_apis_require_ctx_not_house_rules():
-    """LOS/fire APIs take required ctx and no house_rules parameter."""
+    """LOS/fire APIs: required ctx (no default); no house_rules params/kwargs in 6 modules."""
     root = Path(__file__).resolve().parents[2] / "phoenix_command" / "simulations"
     bad: list[str] = []
     for name in _LOS_CTX_MODULES:
         path = root / name
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in tree.body:
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            if node.name not in _REQUIRED_CTX_FUNCS:
-                continue
-            names = [a.arg for a in list(node.args.args) + list(node.args.kwonlyargs)]
-            if "house_rules" in names:
-                bad.append(f"{name}:{node.lineno}:{node.name}: still has house_rules")
-            if "ctx" not in names:
-                bad.append(f"{name}:{node.lineno}:{node.name}: missing ctx")
-                continue
-            for a, d in zip(node.args.kwonlyargs, node.args.kw_defaults):
-                if a.arg == "ctx" and d is not None:
-                    bad.append(f"{name}:{node.lineno}:{node.name}: ctx has default")
+        # Any FunctionDef/method with house_rules param → offender (walk nested too)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                names = _param_names(node)
+                if "house_rules" in names:
+                    bad.append(
+                        f"{name}:{node.lineno}:{node.name}: still has house_rules param"
+                    )
+                # Whitelist only for required ctx presence
+                if node.name in _REQUIRED_CTX_FUNCS:
+                    if "ctx" not in names:
+                        bad.append(f"{name}:{node.lineno}:{node.name}: missing ctx")
+                    elif _ctx_has_default(node):
+                        bad.append(
+                            f"{name}:{node.lineno}:{node.name}: ctx has default"
+                        )
+            # Call keyword house_rules= inside these modules
+            if isinstance(node, ast.Call):
+                for kw in node.keywords:
+                    if kw.arg == "house_rules":
+                        bad.append(
+                            f"{name}:{getattr(node, 'lineno', '?')}: "
+                            f"Call keyword house_rules="
+                        )
     assert not bad, bad
 
 
+def test_bug05_ast_ctx_default_guard_catches_positional_none():
+    """Synthetic: positional ctx=None must be flagged like W3."""
+    src = "def _geo_los_enabled(ctx=None):\n    return True\n"
+    tree = ast.parse(src)
+    node = tree.body[0]
+    assert isinstance(node, ast.FunctionDef)
+    assert _ctx_has_default(node)
+
+
+def test_bug05_ast_nested_house_rules_param_is_offender():
+    src = (
+        "def outer():\n"
+        "    def nested(house_rules=None):\n"
+        "        return house_rules\n"
+        "    return nested\n"
+    )
+    tree = ast.parse(src)
+    offenders = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and "house_rules" in _param_names(node):
+            offenders.append(node.name)
+    assert "nested" in offenders
+
+
+def test_bug05_ast_call_keyword_house_rules_is_offender():
+    src = "foo(a=1, house_rules={})\n"
+    tree = ast.parse(src)
+    hits = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            for kw in node.keywords:
+                if kw.arg == "house_rules":
+                    hits.append(True)
+    assert hits
+
+
 def test_bug05_house_rules_from_dict_only_in_allowed_modules():
-    """house_rules_from_dict( only in LosContext factory + house_rules/session_meta."""
+    """AST: ImportFrom/Attribute house_rules_from_dict only in 3 modules; factory calls==1."""
     root = Path(__file__).resolve().parents[2] / "phoenix_command"
     allowed = {
-        root / "simulations" / "los_context.py",
-        root / "session" / "domains" / "house_rules.py",
-        root / "session" / "domains" / "session_meta.py",
+        (root / "simulations" / "los_context.py").resolve(),
+        (root / "session" / "domains" / "house_rules.py").resolve(),
+        (root / "session" / "domains" / "session_meta.py").resolve(),
     }
     offenders: list[str] = []
     for path in root.rglob("*.py"):
-        text = path.read_text(encoding="utf-8")
-        if "house_rules_from_dict(" not in text:
-            continue
-        if path.resolve() in {p.resolve() for p in allowed}:
-            continue
-        # Count call sites (not def)
-        for i, line in enumerate(text.splitlines(), 1):
-            if "house_rules_from_dict(" in line and "def house_rules_from_dict" not in line:
-                offenders.append(f"{path.relative_to(root)}:{i}")
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        rel = path.resolve()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if alias.name == "house_rules_from_dict":
+                        if rel not in allowed:
+                            as_part = f" as {alias.asname}" if alias.asname else ""
+                            offenders.append(
+                                f"{path.relative_to(root)}:{node.lineno}:"
+                                f"ImportFrom house_rules_from_dict{as_part}"
+                            )
+            if isinstance(node, ast.Attribute) and node.attr == "house_rules_from_dict":
+                if rel not in allowed:
+                    offenders.append(
+                        f"{path.relative_to(root)}:{getattr(node, 'lineno', '?')}:"
+                        f"Attribute .house_rules_from_dict"
+                    )
     assert not offenders, offenders
+
+    # Exactly one call site in los_context.py (sole fallback)
+    los_ctx = root / "simulations" / "los_context.py"
+    tree = ast.parse(los_ctx.read_text(encoding="utf-8"))
+    calls = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            fn = node.func
+            if isinstance(fn, ast.Name) and fn.id == "house_rules_from_dict":
+                calls += 1
+            if isinstance(fn, ast.Attribute) and fn.attr == "house_rules_from_dict":
+                calls += 1
+    assert calls == 1, f"los_context.py house_rules_from_dict calls={calls}"
+
+
+def test_bug05_ast_alias_import_of_house_rules_from_dict_is_offender():
+    src = (
+        "from phoenix_command.session.domains.house_rules "
+        "import house_rules_from_dict as _hrd\n"
+        "x = _hrd()\n"
+    )
+    tree = ast.parse(src)
+    found = False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name == "house_rules_from_dict":
+                    found = True
+    assert found
 
 
 def test_bug05_los_call_kwargs_absent():
