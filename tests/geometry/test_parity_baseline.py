@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from phoenix_command.simulations.los_context import LosContext
 import json
 from pathlib import Path
 
@@ -16,14 +17,14 @@ QA_MID = Path(__file__).resolve().parents[1] / "fixtures" / "qa-p-mid.json"
 
 
 def _snapshot(map_state: MapState, shooter: TokenPlacement, target: TokenPlacement) -> dict:
-    crossings = gather_barrier_crossings(map_state, shooter, target)
+    crossings = gather_barrier_crossings(map_state, shooter, target, ctx=LosContext.build())
     analysis = classify_cover_for_shot(
         crossings,
         pen=None,
         target_stance="standing",
         shooter_stance="standing",
     )
-    los = check_los(map_state, shooter, target, house_rules={"geometry.los": "on"}, revision=0)
+    los = check_los(map_state, shooter, target, ctx=LosContext.build({"geometry.los": "on"}, revision=0))
     return {
         "n_crossings": len(crossings),
         "crossing_pfs": [c.pf for c in crossings],

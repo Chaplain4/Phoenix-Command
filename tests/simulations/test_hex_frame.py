@@ -1,3 +1,4 @@
+from phoenix_command.simulations.los_context import LosContext
 """Canonical hex edge frame: GUI edges match engine neighbors / LOS."""
 
 from phoenix_command.gui.utils.hex_geometry import (
@@ -88,7 +89,7 @@ def test_los_blocked_for_all_six_edges_both_key_sides():
             ms = MapState(layers=[layer], active_layer_id="g")
             shooter = TokenPlacement(token_id="s", q=0, r=0, layer_id="g")
             target = TokenPlacement(token_id="t", q=nq, r=nr, layer_id="g")
-            los = check_los(ms, shooter, target, pen=None, house_rules={"geometry.los": "on"}, revision=0)
+            los = check_los(ms, shooter, target, pen=None, ctx=LosContext.build({"geometry.los": "on"}, revision=0))
             assert los.blocked is True, f"edge={edge} side={side}"
 
 
@@ -100,7 +101,7 @@ def test_no_double_pf_same_layer():
     ms = MapState(layers=[layer], active_layer_id="g")
     shooter = TokenPlacement(token_id="s", q=0, r=0, layer_id="g")
     target = TokenPlacement(token_id="t", q=1, r=0, layer_id="g")
-    crossings = gather_barrier_crossings(ms, shooter, target)
+    crossings = gather_barrier_crossings(ms, shooter, target, ctx=LosContext.build())
     wall_hits = [c for c in crossings if "Wall" in c.label]
     assert len(wall_hits) == 1
     assert wall_hits[0].pf == 4.0

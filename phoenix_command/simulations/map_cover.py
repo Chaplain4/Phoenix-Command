@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 from phoenix_command.models.enums import AdvancedHitLocation, TargetExposure
+
+if TYPE_CHECKING:
+    from phoenix_command.simulations.los_context import LosContext
 from phoenix_command.session.domains.map_state import (
     MapLayer,
     MapState,
@@ -238,7 +241,8 @@ def _obstacle_crossing(
     )
 
 
-def _geo_los_enabled(house_rules: dict | None) -> bool:
+def _geo_los_enabled(ctx: "LosContext") -> bool:
+    house_rules = ctx.house_rules
     if not house_rules:
         return True
     return str(house_rules.get("geometry.los", "on")).lower() not in (
@@ -261,10 +265,9 @@ def gather_barrier_crossings(
     shooter: TokenPlacement,
     target: TokenPlacement,
     *,
-    house_rules: dict | None = None,
+    ctx: "LosContext",
     shooter_stance: str | None = None,
     target_stance: str | None = None,
-    revision: int = 0,
 ) -> list[BarrierCrossing]:
     """Collect material slabs along shooter→target hex line (+ free geo when on)."""
     if not map_state:
@@ -385,7 +388,7 @@ def gather_barrier_crossings(
                 crossings.append(c)
 
     # Free geometry (meters) — central ray; house_rules geometry.los=off → skip.
-    if _geo_los_enabled(house_rules):
+    if _geo_los_enabled(ctx):
         crossings.extend(
             _gather_geo_crossings(
                 map_state,
@@ -393,7 +396,7 @@ def gather_barrier_crossings(
                 target,
                 mid_layers,
                 custom,
-                revision=revision,
+                revision=ctx.revision,
                 shooter_stance=shooter_stance or "standing",
                 target_stance=target_stance or "standing",
             )

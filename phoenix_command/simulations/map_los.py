@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from phoenix_command.models.enums import TargetExposure
 from phoenix_command.session.domains.impulse_combat_state import TokenCombatRuntime
@@ -14,6 +15,9 @@ from phoenix_command.simulations.map_cover import (
     gather_barrier_crossings,
     stance_height_range,
 )
+
+if TYPE_CHECKING:
+    from phoenix_command.simulations.los_context import LosContext
 
 
 @dataclass
@@ -34,8 +38,7 @@ def check_los(
     target: TokenPlacement,
     target_rt: TokenCombatRuntime | None = None,
     *,
-    house_rules: dict,
-    revision: int,
+    ctx: "LosContext",
     pen: float | None = None,
     shooter_stance: str | None = None,
     source_height: float | None = None,
@@ -63,10 +66,9 @@ def check_los(
         map_state,
         shooter,
         target,
-        house_rules=house_rules,
+        ctx=ctx,
         shooter_stance=shooter_st,
         target_stance=target_rt.stance,
-        revision=revision,
     )
     analysis = classify_cover_for_shot(
         crossings,

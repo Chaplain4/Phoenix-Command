@@ -1,3 +1,4 @@
+from phoenix_command.simulations.los_context import LosContext
 """Regression tests for manual-test-map-combat remediation."""
 
 from phoenix_command.models.character import Character
@@ -72,7 +73,7 @@ def test_filter_ids_by_los_respects_pen() -> None:
     )
     assert "t" in clear_pen
     pen = float(ammo_556nato_m16a2_fmj.get_pen(2))
-    assert not check_los(ms, shooter, target, pen=pen, house_rules={"geometry.los": "on"}, revision=0).blocked
+    assert not check_los(ms, shooter, target, pen=pen, ctx=LosContext.build({"geometry.los": "on"}, revision=0)).blocked
 
 
 def test_enrich_preview_targets_grenade_none_range_hexes() -> None:

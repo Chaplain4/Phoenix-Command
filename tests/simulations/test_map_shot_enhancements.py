@@ -1,3 +1,4 @@
+from phoenix_command.simulations.los_context import LosContext
 """Tests for orientation, LOS, custom EAL, and TOF scheduling."""
 
 from phoenix_command.models.character import Character
@@ -63,7 +64,7 @@ def test_los_blocked_by_solid_wall() -> None:
     target = TokenPlacement(token_id="t", q=2, r=0, layer_id=layer.id, facing=0)
     # Place wall between 1,0 and 2,0
     layer.walls["1,0:0"] = WallSegment(openings=[])
-    result = check_los(map_state, shooter, target, house_rules={"geometry.los": "on"}, revision=0)
+    result = check_los(map_state, shooter, target, ctx=LosContext.build({"geometry.los": "on"}, revision=0))
     # May or may not block depending on edge keys — at least returns LosResult
     assert isinstance(result.blocked, bool)
 
@@ -74,7 +75,7 @@ def test_los_blocked_by_hex_wall() -> None:
     layer.walls[hex_wall_key(1, 0)] = WallSegment()
     shooter = TokenPlacement(token_id="s", q=0, r=0, layer_id=layer.id)
     target = TokenPlacement(token_id="t", q=2, r=0, layer_id=layer.id)
-    result = check_los(map_state, shooter, target, house_rules={"geometry.los": "on"}, revision=0)
+    result = check_los(map_state, shooter, target, ctx=LosContext.build({"geometry.los": "on"}, revision=0))
     assert result.blocked
     assert any("Hex wall" in note for note in result.notes)
 
@@ -87,7 +88,7 @@ def test_los_through_open_window() -> None:
     )
     shooter = TokenPlacement(token_id="s", q=0, r=0, layer_id=layer.id)
     target = TokenPlacement(token_id="t", q=2, r=0, layer_id=layer.id)
-    result = check_los(map_state, shooter, target, TokenCombatRuntime(stance="standing"), house_rules={"geometry.los": "on"}, revision=0)
+    result = check_los(map_state, shooter, target, TokenCombatRuntime(stance="standing"), ctx=LosContext.build({"geometry.los": "on"}, revision=0))
     assert not result.blocked
     assert result.clear
     if result.through_opening:
@@ -117,7 +118,7 @@ def test_los_through_window_on_hex_wall_edge() -> None:
     )
     shooter = TokenPlacement(token_id="s", q=0, r=0, layer_id=layer.id)
     target = TokenPlacement(token_id="t", q=3, r=0, layer_id=layer.id)
-    result = check_los(map_state, shooter, target, TokenCombatRuntime(stance="standing"), house_rules={"geometry.los": "on"}, revision=0)
+    result = check_los(map_state, shooter, target, TokenCombatRuntime(stance="standing"), ctx=LosContext.build({"geometry.los": "on"}, revision=0))
     # Open window on the hex-wall edge punches the :hex slab — optically clear.
     assert not result.blocked
     assert result.clear
@@ -131,7 +132,7 @@ def test_cross_layer_visible_cover_exposures() -> None:
     map_state.layers.append(floor)
     shooter = TokenPlacement(token_id="s", q=0, r=0, layer_id=ground.id)
     target = TokenPlacement(token_id="t", q=3, r=0, layer_id=floor.id)
-    result = check_los(map_state, shooter, target, TokenCombatRuntime(), house_rules={"geometry.los": "on"}, revision=0)
+    result = check_los(map_state, shooter, target, TokenCombatRuntime(), ctx=LosContext.build({"geometry.los": "on"}, revision=0))
     assert result.clear
     assert TargetExposure.HEAD in result.visible_exposures
 
@@ -252,12 +253,11 @@ def test_map_shot_context_uses_target_facing() -> None:
     layer = map_state.ensure_default_layer()
     shooter = TokenPlacement(token_id="s", q=0, r=0, facing=0, layer_id=layer.id)
     target = TokenPlacement(token_id="t", q=4, r=0, facing=6, layer_id=layer.id)  # facing west
-    ctx = build_map_shot_context(
-        shooter,
+    ctx = build_map_shot_context(shooter,
         TokenCombatRuntime(),
         target,
         TokenCombatRuntime(),
-        map_state, house_rules={"geometry.los": "on"}, revision=0)
+        map_state, ctx=LosContext.build({"geometry.los": "on"}, revision=0))
     # Target faces west, shot from west → roughly front
     assert ctx.orientation_key in ("front", "oblique", "rear")
     assert ctx.range_rule_hexes == 2

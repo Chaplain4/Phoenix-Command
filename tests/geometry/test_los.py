@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from phoenix_command.simulations.los_context import LosContext
 from phoenix_command.geometry.los import crossings_between, intersect_segments_m
 from phoenix_command.geometry.primitives import Segment, Vec2, segment_intersection
 from phoenix_command.geometry.world import GeoWorld
@@ -70,17 +71,13 @@ def test_gather_facade_legacy_plus_geo_and_off():
     s = TokenPlacement(token_id="s", q=0, r=0, layer_id="L")
     t = TokenPlacement(token_id="t", q=0, r=2, layer_id="L")
 
-    with_geo = gather_barrier_crossings(
-        ms, s, t, house_rules={"geometry.los": "on"}, revision=1
-    )
+    with_geo = gather_barrier_crossings(ms, s, t, ctx=LosContext.build({"geometry.los": "on"}, revision=1))
     assert any("Geo (g1)" in c.label for c in with_geo)
 
-    off = gather_barrier_crossings(
-        ms, s, t, house_rules={"geometry.los": "off"}, revision=1
-    )
+    off = gather_barrier_crossings(ms, s, t, ctx=LosContext.build({"geometry.los": "off"}, revision=1))
     assert not any("Geo (" in c.label for c in off)
 
-    los = check_los(ms, s, t, house_rules={"geometry.los": "on"}, revision=1)
+    los = check_los(ms, s, t, ctx=LosContext.build({"geometry.los": "on"}, revision=1))
     assert los.blocked or los.clear
     assert any("Geo (g1)" in n or "PF=" in n for n in los.notes) or (
         los.cover and any("Geo (g1)" in c.label for c in los.cover.crossings)
@@ -107,6 +104,6 @@ def test_table_over_cover_body():
     ms = MapState(grid=grid, layers=[layer], active_layer_id="L")
     s = TokenPlacement(token_id="s", q=0, r=0, layer_id="L")
     t = TokenPlacement(token_id="t", q=0, r=2, layer_id="L")
-    crossings = gather_barrier_crossings(ms, s, t, revision=1)
+    crossings = gather_barrier_crossings(ms, s, t, ctx=LosContext.build(None, revision=1))
     assert any("table" in c.label for c in crossings)
     assert all(c.z_high <= 0.75 + 1e-6 for c in crossings if "table" in c.label)

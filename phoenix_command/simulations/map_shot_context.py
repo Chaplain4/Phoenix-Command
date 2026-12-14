@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from phoenix_command.gui.utils.hex_geometry import axial_distance
+
+if TYPE_CHECKING:
+    from phoenix_command.simulations.los_context import LosContext
 from phoenix_command.models.enums import (
     SituationStanceModifier4B,
     TargetExposure,
@@ -109,8 +113,7 @@ def build_map_shot_context(
     target_rt: TokenCombatRuntime,
     map_state: MapState | None,
     *,
-    house_rules: dict,
-    revision: int,
+    ctx: "LosContext",
     pen: float | None = None,
     weapon: Weapon | None = None,
 ) -> MapShotContext:
@@ -139,8 +142,7 @@ def build_map_shot_context(
         target_rt,
         pen=pen,
         shooter_stance=shooter_rt.stance,
-        house_rules=house_rules,
-        revision=revision,
+        ctx=ctx,
     )
 
     grid = map_state.grid if map_state else None

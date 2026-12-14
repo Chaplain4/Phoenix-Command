@@ -1,3 +1,4 @@
+from phoenix_command.simulations.los_context import LosContext
 """Regression tests anchored to worked examples in LEG10200 / LEG10203."""
 
 from unittest.mock import patch
@@ -572,8 +573,7 @@ def test_fof_edge_clipping_and_section_34_depth() -> None:
     t_too_far = TokenPlacement(token_id="f", character_name="F", q=20, r=0, facing=4, side_id="b")
     for t in (shooter, t_too_close, t_in_depth, t_too_far):
         tokens.placements[t.token_id] = t
-    infos = tokens_in_arc(
-        shooter,
+    infos = tokens_in_arc(shooter,
         tokens,
         ms,
         {},
@@ -582,8 +582,7 @@ def test_fof_edge_clipping_and_section_34_depth() -> None:
         aim_q=10,
         aim_r=0,
         primary_range_hexes=10.0,
-        max_depth_hexes=5.0,
-    )
+        max_depth_hexes=5.0, ctx=LosContext.build())
     ids = {i.token_id for i in infos}
     assert "m" in ids
     assert "c" not in ids
@@ -637,16 +636,14 @@ def test_arc_target_at_plus_25_reaches_minus_30_not_beyond_plus_30() -> None:
             token_id=tid, character_name=tid, q=q, r=r, facing=6, side_id="b"
         )
 
-    infos = tokens_in_arc(
-        shooter,
+    infos = tokens_in_arc(shooter,
         tokens,
         ms,
         {},
         max_range_hexes=50.0,
         half_angle_deg=60.0,
         aim_q=aim[0],
-        aim_r=aim[1],
-    )
+        aim_r=aim[1], ctx=LosContext.build())
     ids = {i.token_id for i in infos}
     assert {"aim", "edge_minus"} <= ids
     assert "beyond_plus" not in ids

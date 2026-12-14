@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from phoenix_command.simulations.los_context import LosContext
 from dataclasses import dataclass, field
 
 from phoenix_command.models.character import Character
@@ -347,12 +348,8 @@ def enrich_preview_targets(
         preview.target_token_ids = [tid for tid, _ in victims]
         for tid, dist_m in victims:
             tok = tokens.placements[tid]
-            ctx = build_map_shot_context(
-                shooter, _rt(runtime, shooter.token_id), tok, _rt(runtime, tid), map_state,
-                weapon=weapon if isinstance(weapon, Weapon) else None,
-                house_rules=house_rules,
-                revision=revision,
-            )
+            ctx = build_map_shot_context(shooter, _rt(runtime, shooter.token_id), tok, _rt(runtime, tid), map_state,
+                weapon=weapon if isinstance(weapon, Weapon) else None, ctx=LosContext.build(house_rules, revision=revision))
             entry = _per_from_ctx(ctx)
             entry["distance_m"] = dist_m
             entry["notes"] = list(entry.get("notes", [])) + [f"blast dist {dist_m:.1f}m"]
@@ -406,8 +403,7 @@ def enrich_preview_targets(
                 math.atan2(half_width_hexes, max(0.5, primary_rng))
             )
             half_angle = min(60.0, half_angle)
-        infos = tokens_in_arc(
-            shooter,
+        infos = tokens_in_arc(shooter,
             tokens,
             map_state,
             runtime,
@@ -418,10 +414,7 @@ def enrich_preview_targets(
             aim_q=aim_q,
             aim_r=aim_r,
             primary_range_hexes=primary_rng if aim_q is not None else None,
-            max_depth_hexes=100.0,
-            house_rules=house_rules,
-            revision=revision,
-        )
+            max_depth_hexes=100.0, ctx=LosContext.build(house_rules, revision=revision))
         clear = [i for i in infos if i.los_clear]
         ordered_ids = [i.token_id for i in clear]
         if designated_id and designated_id in ordered_ids:
@@ -465,16 +458,12 @@ def enrich_preview_targets(
                     stok = tokens.placements.get(sid)
                     if not stok:
                         continue
-                    ctx = build_map_shot_context(
-                        shooter,
+                    ctx = build_map_shot_context(shooter,
                         _rt(runtime, shooter.token_id),
                         stok,
                         _rt(runtime, sid),
                         map_state,
-                        weapon=weapon if isinstance(weapon, Weapon) else None,
-                        house_rules=house_rules,
-                        revision=revision,
-                    )
+                        weapon=weapon if isinstance(weapon, Weapon) else None, ctx=LosContext.build(house_rules, revision=revision))
                     preview.per_target[sid] = _per_from_ctx(ctx)
         return preview
 
@@ -501,16 +490,12 @@ def enrich_preview_targets(
                 stok = tokens.placements.get(sid)
                 if not stok:
                     continue
-                ctx = build_map_shot_context(
-                    shooter,
+                ctx = build_map_shot_context(shooter,
                     _rt(runtime, shooter.token_id),
                     stok,
                     _rt(runtime, sid),
                     map_state,
-                    weapon=weapon if isinstance(weapon, Weapon) else None,
-                    house_rules=house_rules,
-                    revision=revision,
-                )
+                    weapon=weapon if isinstance(weapon, Weapon) else None, ctx=LosContext.build(house_rules, revision=revision))
                 preview.per_target[sid] = _per_from_ctx(ctx)
         else:
             preview.target_token_ids = [preview.target_token_id] if preview.target_token_id else []
@@ -624,15 +609,11 @@ def _barriers_for_pair(
     if not map_state or not shooter_tok or not target_tok:
         return None
     from phoenix_command.simulations.map_cover import gather_barrier_crossings
-    crossings = gather_barrier_crossings(
-        map_state,
+    crossings = gather_barrier_crossings(map_state,
         shooter_tok,
         target_tok,
-        house_rules=house_rules,
-        revision=revision,
         shooter_stance=shooter_stance,
-        target_stance=target_stance,
-    )
+        target_stance=target_stance, ctx=LosContext.build(house_rules, revision=revision))
     return crossings or None
 
 
@@ -805,15 +786,11 @@ def filter_ids_by_los(
             dist_m = axial_distance(shooter_tok.q, shooter_tok.r, tok.q, tok.r) * mph
             range_hex = max(1, round(rules_hexes(dist_m)))
             pen = float(ammo.get_pen(range_hex))
-        los = check_los(
-            map_state,
+        los = check_los(map_state,
             shooter_tok,
             tok,
             token_runtime.get(tid),
-            pen=pen,
-            house_rules=house_rules,
-            revision=revision,
-        )
+            pen=pen, ctx=LosContext.build(house_rules, revision=revision))
         if los.blocked:
             blocked.append(tid)
         else:

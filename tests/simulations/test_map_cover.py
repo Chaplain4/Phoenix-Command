@@ -1,3 +1,4 @@
+from phoenix_command.simulations.los_context import LosContext
 """Tests for intervening barrier / cover PF geometry."""
 
 from phoenix_command.models.enums import AdvancedHitLocation
@@ -59,7 +60,7 @@ def test_gather_obstacle_on_target_hex():
     ms = MapState(layers=[layer], active_layer_id="g")
     shooter = TokenPlacement(token_id="s", q=0, r=0, layer_id="g")
     target = TokenPlacement(token_id="t", q=1, r=0, layer_id="g")
-    crossings = gather_barrier_crossings(ms, shooter, target)
+    crossings = gather_barrier_crossings(ms, shooter, target, ctx=LosContext.build())
     assert crossings
     assert any(c.pf == 1.0 for c in crossings)
 
@@ -138,10 +139,10 @@ def test_check_los_uses_cover_for_furniture():
     shooter = TokenPlacement(token_id="s", q=0, r=0, layer_id="g")
     target = TokenPlacement(token_id="t", q=2, r=0, layer_id="g")
     # Without pen: opaque mid obstacle blocks
-    los = check_los(ms, shooter, target, pen=None, house_rules={"geometry.los": "on"}, revision=0)
+    los = check_los(ms, shooter, target, pen=None, ctx=LosContext.build({"geometry.los": "on"}, revision=0))
     assert los.blocked is True
     # With high pen: nonblocking / clear engagement
-    los2 = check_los(ms, shooter, target, pen=50.0, house_rules={"geometry.los": "on"}, revision=0)
+    los2 = check_los(ms, shooter, target, pen=50.0, ctx=LosContext.build({"geometry.los": "on"}, revision=0))
     assert los2.blocked is False
 
 
@@ -158,7 +159,7 @@ def test_open_window_removes_sill_to_head_band():
     # Adjacent hexes so wall edge is on path
     shooter = TokenPlacement(token_id="s", q=0, r=0, layer_id="g")
     target = TokenPlacement(token_id="t", q=1, r=0, layer_id="g")
-    crossings = gather_barrier_crossings(ms, shooter, target)
+    crossings = gather_barrier_crossings(ms, shooter, target, ctx=LosContext.build())
     # Mid-height of open window should not be covered by any solid slab
     covered_at_15 = any(c.z_low <= 1.5 <= c.z_high for c in crossings)
     assert covered_at_15 is False
@@ -177,7 +178,7 @@ def test_closed_door_on_cinder_uses_exterior_door_pf():
     ms = MapState(layers=[layer], active_layer_id="g")
     shooter = TokenPlacement(token_id="s", q=0, r=0, layer_id="g")
     target = TokenPlacement(token_id="t", q=1, r=0, layer_id="g")
-    crossings = gather_barrier_crossings(ms, shooter, target)
+    crossings = gather_barrier_crossings(ms, shooter, target, ctx=LosContext.build())
     door_slabs = [c for c in crossings if "door" in c.label.lower()]
     assert door_slabs
     assert door_slabs[0].pf >= 2.0  # exterior wood, not interior 0.3
@@ -194,7 +195,7 @@ def test_closed_window_uses_glass_slab():
     ms = MapState(layers=[layer], active_layer_id="g")
     shooter = TokenPlacement(token_id="s", q=0, r=0, layer_id="g")
     target = TokenPlacement(token_id="t", q=1, r=0, layer_id="g")
-    crossings = gather_barrier_crossings(ms, shooter, target)
+    crossings = gather_barrier_crossings(ms, shooter, target, ctx=LosContext.build())
     mid = [c for c in crossings if c.z_low <= 1.5 <= c.z_high]
     assert mid
     assert all(c.pf < 4.0 for c in mid)  # glass, not cinder
@@ -212,7 +213,7 @@ def test_broken_window_clear_like_open():
     ms = MapState(layers=[layer], active_layer_id="g")
     shooter = TokenPlacement(token_id="s", q=0, r=0, layer_id="g")
     target = TokenPlacement(token_id="t", q=1, r=0, layer_id="g")
-    crossings = gather_barrier_crossings(ms, shooter, target)
+    crossings = gather_barrier_crossings(ms, shooter, target, ctx=LosContext.build())
     assert not any(c.z_low <= 1.5 <= c.z_high for c in crossings)
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from phoenix_command.simulations.los_context import LosContext
 import math
 import random
 from dataclasses import dataclass, field
@@ -623,15 +624,11 @@ def _cover_from_blast(
         return []
     from phoenix_command.session.domains.house_rules import house_rules_from_dict
 
-    los = check_los(
-        map_state,
+    los = check_los(map_state,
         blast_tok,
         victim_tok,
         victim_rt,
-        source_height=BLAST_SOURCE_HEIGHT_M,
-        house_rules=house_rules if house_rules is not None else house_rules_from_dict(),
-        revision=revision,
-    )
+        source_height=BLAST_SOURCE_HEIGHT_M, ctx=LosContext.build(house_rules if house_rules is not None else house_rules_from_dict(), revision=revision))
     if los.blocked:
         return [BlastModifier.BEHIND_SOLID_COVER]
     cover = los.cover

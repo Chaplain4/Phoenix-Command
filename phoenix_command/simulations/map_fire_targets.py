@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from phoenix_command.gui.utils.hex_geometry import axial_distance
 from phoenix_command.session.domains.impulse_combat_state import TokenCombatRuntime
@@ -11,6 +12,9 @@ from phoenix_command.session.domains.map_state import MapState, rule_range_hexes
 from phoenix_command.session.domains.token_state import TokenPlacement, TokenState
 from phoenix_command.simulations.hex_frame import bearing, facing_to_radians
 from phoenix_command.simulations.map_shot_context import build_map_shot_context
+
+if TYPE_CHECKING:
+    from phoenix_command.simulations.los_context import LosContext
 
 
 @dataclass
@@ -82,8 +86,7 @@ def tokens_in_arc(
     aim_r: int | None = None,
     primary_range_hexes: float | None = None,
     max_depth_hexes: float = 100.0,
-    house_rules: dict | None = None,
-    revision: int = 0,
+    ctx: "LosContext",
 ) -> list[FireTargetInfo]:
     """Enemy tokens inside the 60° Field of Fire (§2.3) and §3.4 Arc of Fire cone.
 
@@ -135,30 +138,28 @@ def tokens_in_arc(
         pen: float | None = None
         if ammo is not None and hasattr(ammo, "get_pen"):
             pen = float(ammo.get_pen(range_hex))
-        from phoenix_command.session.domains.house_rules import house_rules_from_dict
 
-        ctx = build_map_shot_context(
+        shot = build_map_shot_context(
             shooter,
             shooter_rt,
             tok,
             target_rt,
             map_state,
             pen=pen,
-            house_rules=house_rules if house_rules is not None else house_rules_from_dict(),
-            revision=revision,
+            ctx=ctx,
         )
-        los = ctx.los
+        los = shot.los
         out.append(
             FireTargetInfo(
                 token_id=tok.token_id,
-                range_rule_hexes=ctx.range_rule_hexes,
-                orientation=ctx.shot_params.target_orientation.name,
-                orientation_key=ctx.orientation_key,
-                exposure=ctx.target_exposure.name,
-                visible_exposures=[e.name for e in ctx.visible_exposures],
-                is_front=ctx.is_front_shot,
+                range_rule_hexes=shot.range_rule_hexes,
+                orientation=shot.shot_params.target_orientation.name,
+                orientation_key=shot.orientation_key,
+                exposure=shot.target_exposure.name,
+                visible_exposures=[e.name for e in shot.visible_exposures],
+                is_front=shot.is_front_shot,
                 los_clear=bool(los and los.clear and not los.blocked),
-                notes=list(ctx.visibility_notes),
+                notes=list(shot.visibility_notes),
             )
         )
     out.sort(key=lambda t: t.range_rule_hexes)

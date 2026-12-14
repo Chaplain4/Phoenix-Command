@@ -1787,7 +1787,7 @@ class MainWindow(QMainWindow):
             map_state,
             pen=pen,
             weapon=weapon if isinstance(weapon, Weapon) else None,
-            **self._game_bridge.state.los_call_kwargs(),
+            ctx=self._game_bridge.state.los_context(),
         )
         if ctx.los and ctx.los.blocked:
             return None, "No LOS to target"
@@ -2419,7 +2419,7 @@ class MainWindow(QMainWindow):
                 tok,
                 ic.token_runtime.get(tid, TokenCombatRuntime()),
                 map_state,
-                **self._game_bridge.state.los_call_kwargs(),
+                ctx=self._game_bridge.state.los_context(),
             )
             per = dict(preview.per_target.get(tid, {}))
             per["range_hexes"] = ctx.range_rule_hexes
@@ -2693,7 +2693,7 @@ class MainWindow(QMainWindow):
             target_tok,
             target_rt,
             map_state,
-            **self._game_bridge.state.los_call_kwargs(),
+            ctx=self._game_bridge.state.los_context(),
         )
         return ctx, shooter_tok.character_name, target_tok.character_name
 

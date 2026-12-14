@@ -79,11 +79,11 @@ def _fingerprint(house_rules, revision: int) -> dict:
     # Required-dict paths use LosContext.build semantics (sole future fallback).
     rules_req = _resolve_rules(hr_kw)
 
-    crossings = gather_barrier_crossings(ms, s, t, house_rules=hr_kw, revision=rev)
+    crossings = gather_barrier_crossings(ms, s, t, ctx=LosContext.build(hr_kw, revision=rev))
     cross_fp = tuple(
         (c.label, round(float(c.pf), 4), round(float(c.path_t), 4)) for c in crossings
     )
-    los = check_los(ms, s, t, house_rules=rules_req, revision=rev)
+    los = check_los(ms, s, t, ctx=LosContext.build(rules_req, revision=rev))
     los_fp = (
         bool(los.clear),
         bool(los.blocked),
@@ -91,15 +91,11 @@ def _fingerprint(house_rules, revision: int) -> dict:
         round(float(los.cover.estimated_cover_pf), 4) if los.cover else None,
     )
 
-    infos = tokens_in_arc(
-        s,
+    infos = tokens_in_arc(s,
         tokens,
         map_state=ms,
         token_runtime={},
-        max_range_hexes=20,
-        house_rules=hr_kw,
-        revision=rev,
-    )
+        max_range_hexes=20, ctx=LosContext.build(hr_kw, revision=rev))
     targets_fp = tuple(
         (i.token_id, i.los_clear, tuple(i.notes), i.range_rule_hexes) for i in infos
     )

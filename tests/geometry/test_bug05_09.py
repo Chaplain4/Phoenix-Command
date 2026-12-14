@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from phoenix_command.simulations.los_context import LosContext
 import ast
 from pathlib import Path
 
@@ -54,16 +55,14 @@ def test_bug05_geometry_los_off_no_geo_crossings_on_paths():
     s = TokenPlacement(token_id="s", q=0, r=0, layer_id="L")
     t = TokenPlacement(token_id="t", q=0, r=2, layer_id="L")
     off = {"geometry.los": "off"}
-    crossings = gather_barrier_crossings(ms, s, t, house_rules=off, revision=1)
+    crossings = gather_barrier_crossings(ms, s, t, ctx=LosContext.build(off, revision=1))
     assert not any("Geo (" in c.label for c in crossings)
     from phoenix_command.session.domains.impulse_combat_state import TokenCombatRuntime
 
-    ctx = build_map_shot_context(
-        s, TokenCombatRuntime(), t, TokenCombatRuntime(), ms, house_rules=off, revision=1
-    )
+    ctx = build_map_shot_context(s, TokenCombatRuntime(), t, TokenCombatRuntime(), ms, ctx=LosContext.build(off, revision=1))
     assert ctx.los is not None
     assert not any("Geo (" in n for n in (ctx.los.notes or []))
-    los = check_los(ms, s, t, house_rules=off, revision=1)
+    los = check_los(ms, s, t, ctx=LosContext.build(off, revision=1))
     assert not any("Geo (" in n for n in los.notes)
 
 
@@ -165,30 +164,22 @@ def test_bug05_tokens_in_arc_off_no_geo_notes():
     tokens = TokenState(placements={"s": s, "t": t})
     runtime = {"s": TokenCombatRuntime(), "t": TokenCombatRuntime()}
     off = {"geometry.los": "off"}
-    infos = tokens_in_arc(
-        s,
+    infos = tokens_in_arc(s,
         tokens,
         ms,
         runtime,
-        house_rules=off,
-        revision=1,
         max_range_hexes=50.0,
         half_angle_deg=90.0,
-        fof_half_angle_deg=90.0,
-    )
+        fof_half_angle_deg=90.0, ctx=LosContext.build(off, revision=1))
     assert infos
     assert all(i.los_clear for i in infos)
-    on_infos = tokens_in_arc(
-        s,
+    on_infos = tokens_in_arc(s,
         tokens,
         ms,
         runtime,
-        house_rules={"geometry.los": "on"},
-        revision=1,
         max_range_hexes=50.0,
         half_angle_deg=90.0,
-        fof_half_angle_deg=90.0,
-    )
+        fof_half_angle_deg=90.0, ctx=LosContext.build({"geometry.los": "on"}, revision=1))
     assert on_infos
     assert any(not i.los_clear for i in on_infos) or any(
         "Geo (" in n for i in on_infos for n in i.notes

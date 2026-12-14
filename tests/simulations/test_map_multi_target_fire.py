@@ -1,3 +1,4 @@
+from phoenix_command.simulations.los_context import LosContext
 """Tests for map multi-target fire helpers and dispatch."""
 
 from unittest.mock import patch
@@ -85,7 +86,7 @@ def test_tokens_in_arc_includes_forward_enemies() -> None:
     tokens, shooter = _tokens_line()
     map_state = MapState()
     map_state.ensure_default_layer()
-    infos = tokens_in_arc(shooter, tokens, map_state, {}, half_angle_deg=45)
+    infos = tokens_in_arc(shooter, tokens, map_state, {}, half_angle_deg=45, ctx=LosContext.build())
     ids = {i.token_id for i in infos}
     assert "e1" in ids
     assert "e2" in ids
