@@ -698,3 +698,256 @@ def test_mark_done_after_intersecting_z_ready_leaves_done_neighbor(
     data = progress.load_progress()
     assert progress.chunk_by_id(data, 2)["status"] == "done"
     assert progress.chunk_by_id(data, 1)["retest_id"] == "A"
+
+
+# --- Pre-C3: mark-done hardenings (shipped without QA retest on #11 close) ---
+
+
+def _snapshot_done_meta(ch: dict) -> dict:
+    """Fields that must not be rewritten on a closed chunk (BUG-2026-12-12-01)."""
+    return {
+        "status": ch.get("status"),
+        "retest_id": ch.get("retest_id"),
+        "pytest": ch.get("pytest"),
+        "last_summary": ch.get("last_summary"),
+        "completed_at": ch.get("completed_at"),
+        "z_ids": list(ch.get("z_ids") or []),
+    }
+
+
+def test_pre_c3_mark_done_non_numeric_scope_chunk_ignored(progress_files, bridge, monkeypatch):
+    """scope_chunk=\"TECHDEBT\" must not crash int(); match by checklist_ids only."""
+    progress.mark_chunk(2, status="in_qa", retest_id="chunk2-ready-scope")
+    path = _write_ready_and_done(
+        bridge, "chunk2-ready-scope", ["C2-chunk2", "Z1", "QA-bridge-status"]
+    )
+    (bridge / "bugs" / "acked").mkdir(parents=True, exist_ok=True)
+    (bridge / "bugs" / "acked" / "BUG-techdebt-scope.json").write_text(
+        json.dumps(
+            {
+                "id": "BUG-techdebt-scope",
+                "scope_chunk": "TECHDEBT",
+                "checklist_ids": ["UNRELATED"],
+                # no status → would default open; must not match via int(scope)
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "qa_bridge_notify_chunk.py",
+            "--chunk",
+            "2",
+            "--mark-done",
+            "--qa-done",
+            str(path),
+        ],
+    )
+    assert notify.main() == 0
+    assert progress.chunk_by_id(progress.load_progress(), 2)["status"] == "done"
+
+
+def test_pre_c3_mark_done_bug_pass_in_done_skips_acked_without_status(
+    progress_files, bridge, monkeypatch
+):
+    """BUG-* Pass in DONE results → not blocking even if acked JSON has no status."""
+    progress.mark_chunk(2, status="in_qa", retest_id="chunk2-ready-bugpass")
+    ids = ["C2-chunk2", "Z1", "QA-bridge-status", "BUG-2026-12-12-01"]
+    ready = {
+        "type": "retest_ready",
+        "id": "chunk2-ready-bugpass",
+        "checklist_ids": ids,
+    }
+    (bridge / "retest" / "READY-chunk2-ready-bugpass.json").write_text(
+        json.dumps(ready), encoding="utf-8"
+    )
+    done = {
+        "type": "retest_done",
+        "retest_id": "chunk2-ready-bugpass",
+        "mode": "QA-FULL (закрытие чанка #2)",
+        "results": {cid: "Pass" for cid in ids},
+    }
+    path = bridge / "retest" / "DONE-bugpass.json"
+    path.write_text(json.dumps(done), encoding="utf-8")
+    (bridge / "bugs" / "acked").mkdir(parents=True, exist_ok=True)
+    (bridge / "bugs" / "acked" / "BUG-2026-12-12-01.json").write_text(
+        json.dumps(
+            {
+                "id": "BUG-2026-12-12-01",
+                "checklist_ids": ["C2-chunk2"],
+                # intentionally no status (defaults open) — DONE Pass must clear block
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "qa_bridge_notify_chunk.py",
+            "--chunk",
+            "2",
+            "--mark-done",
+            "--qa-done",
+            str(path),
+        ],
+    )
+    assert notify.main() == 0
+    assert progress.chunk_by_id(progress.load_progress(), 2)["status"] == "done"
+
+
+def test_pre_c3_mark_done_preserves_other_done_chunks_1_2_11(
+    progress_files, bridge, monkeypatch
+):
+    """--mark-done on #3 must not rewrite retest_id/pytest/summary of done #1,#2,#11."""
+    data = progress.load_progress()
+    # Real-ish layout: #1,#2,#11 closed; #3 in_qa to close
+    for cid, meta in (
+        (
+            1,
+            {
+                "status": "done",
+                "retest_id": "chunk1-2026-12-08T11-17-18Z",
+                "pytest": "pytest-1",
+                "last_summary": "summary-1",
+                "completed_at": "2026-12-08T11:17:18Z",
+                "z_ids": ["C1-chunk1", "Z1-schema"],
+            },
+        ),
+        (
+            2,
+            {
+                "status": "done",
+                "retest_id": "chunk2-2026-12-09T08-25-20Z",
+                "pytest": "pytest-2",
+                "last_summary": "summary-2",
+                "completed_at": "2026-12-10T13:00:33Z",
+                "z_ids": ["Z1", "Z2", "Z3", "Z12", "Z20", "Z21", "Z-legacy"],
+            },
+        ),
+    ):
+        ch = progress.chunk_by_id(data, cid)
+        ch.update(meta)
+    data["chunks"].append(
+        {
+            "id": 11,
+            "slice": "TD",
+            "title": "techdebt",
+            "status": "done",
+            "z_ids": ["TECHDEBT-2026-12-08-refactor-chunk", "TD-W1", "TD-W2"],
+            "done_when": "ok",
+            "retest_id": "retest-2026-12-14T10-32-58Z",
+            "pytest": "pytest-11",
+            "last_summary": "summary-11",
+            "completed_at": "2026-12-14T11:05:32Z",
+        }
+    )
+    ch3 = progress.chunk_by_id(data, 3)
+    ch3["status"] = "in_qa"
+    ch3["retest_id"] = "retest-c3-close"
+    ch3["z_ids"] = ["Z4", "Z5a"]
+    ch3["pytest"] = "prev-3"
+    ch3["last_summary"] = "prev-sum-3"
+    progress.save_progress(data)
+
+    before = {
+        1: _snapshot_done_meta(progress.chunk_by_id(progress.load_progress(), 1)),
+        2: _snapshot_done_meta(progress.chunk_by_id(progress.load_progress(), 2)),
+        11: _snapshot_done_meta(progress.chunk_by_id(progress.load_progress(), 11)),
+    }
+
+    ids = ["Z4", "Z5a", "QA-bridge-status"]
+    ready = {
+        "type": "retest_ready",
+        "id": "retest-c3-close",
+        "checklist_ids": ids,
+    }
+    (bridge / "retest" / "READY-retest-c3-close.json").write_text(
+        json.dumps(ready), encoding="utf-8"
+    )
+    done = {
+        "type": "retest_done",
+        "retest_id": "retest-c3-close",
+        "mode": "QA-FULL (закрытие чанка #3)",
+        "results": {cid: "Pass" for cid in ids},
+    }
+    path = bridge / "retest" / "DONE-c3-close.json"
+    path.write_text(json.dumps(done), encoding="utf-8")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "qa_bridge_notify_chunk.py",
+            "--chunk",
+            "3",
+            "--mark-done",
+            "--qa-done",
+            str(path),
+        ],
+    )
+    assert notify.main() == 0
+
+    data = progress.load_progress()
+    assert progress.chunk_by_id(data, 3)["status"] == "done"
+    for cid in (1, 2, 11):
+        assert _snapshot_done_meta(progress.chunk_by_id(data, cid)) == before[cid], cid
+
+
+def test_pre_c3_mark_done_results_map_and_historical_z_ids_together(
+    progress_files, bridge, monkeypatch
+):
+    """Combine results map + закрытие mode + historical z_id (four hardenings pack)."""
+    progress.mark_chunk(2, status="in_qa", retest_id="chunk2-ready-pack")
+    data = progress.load_progress()
+    ch = progress.chunk_by_id(data, 2)
+    ch["z_ids"] = ["C2-chunk2", "Z1", "LEGACY-OLD"]
+    # Freeze done #1 meta; share Z1 so a buggy mark-done could rewrite it
+    ch1 = progress.chunk_by_id(data, 1)
+    ch1.update(
+        {
+            "status": "done",
+            "retest_id": "A",
+            "pytest": "pytest-A",
+            "last_summary": "summary-A",
+            "completed_at": "2026-12-01T00:00:00Z",
+            "z_ids": ["Z1", "C1"],
+        }
+    )
+    progress.save_progress(data)
+    before_1 = _snapshot_done_meta(progress.chunk_by_id(progress.load_progress(), 1))
+
+    ids = ["C2-chunk2", "Z1", "QA-bridge-status"]
+    ready = {
+        "type": "retest_ready",
+        "id": "chunk2-ready-pack",
+        "checklist_ids": ids,
+    }
+    (bridge / "retest" / "READY-chunk2-ready-pack.json").write_text(
+        json.dumps(ready), encoding="utf-8"
+    )
+    done = {
+        "type": "retest_done",
+        "retest_id": "chunk2-ready-pack",
+        "mode": "QA-FULL (закрытие чанка #2)",
+        "results": {cid: "Pass" for cid in ids},
+    }
+    path = bridge / "retest" / "DONE-pack.json"
+    path.write_text(json.dumps(done), encoding="utf-8")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "qa_bridge_notify_chunk.py",
+            "--chunk",
+            "2",
+            "--mark-done",
+            "--qa-done",
+            str(path),
+        ],
+    )
+    assert notify.main() == 0
+    data = progress.load_progress()
+    assert progress.chunk_by_id(data, 2)["status"] == "done"
+    assert _snapshot_done_meta(progress.chunk_by_id(data, 1)) == before_1
