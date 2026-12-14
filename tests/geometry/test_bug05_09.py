@@ -272,6 +272,64 @@ def test_bug05_los_context_from_state_propagates_rules_and_revision():
     assert ctx.revision == 7
 
 
+def test_bug05_los_context_fresh_each_call_no_cache():
+    st = GameState()
+    st.meta.house_rules["geometry.los"] = "on"
+    st.revision = 0
+    a = st.los_context()
+    b = st.los_context()
+    assert a is not b
+    st.meta.house_rules["geometry.los"] = "off"
+    st.revision = 3
+    c = st.los_context()
+    assert c is not a
+    assert c.revision == 3
+    assert c.house_rules["geometry.los"] == "off"
+    assert a.house_rules["geometry.los"] == "on"
+    # {} vs defaults
+    st2 = GameState()
+    st2.meta.house_rules.clear()
+    empty_ctx = LosContext.build({})
+    none_ctx = LosContext.build(None)
+    assert dict(empty_ctx.house_rules) == {}
+    assert "geometry.los" in none_ctx.house_rules
+
+
+def test_bug05_los_context_build_copies_caller_dict():
+    src = {"geometry.los": "on"}
+    ctx = LosContext.build(src)
+    src["geometry.los"] = "off"
+    assert ctx.house_rules["geometry.los"] == "on"
+
+
+def test_bug05_los_context_direct_constructor_wraps_and_none():
+    from types import MappingProxyType
+
+    none_ctx = LosContext(house_rules=None, revision=0)
+    assert none_ctx.house_rules is None
+    empty_ctx = LosContext(house_rules={}, revision=0)
+    assert isinstance(empty_ctx.house_rules, MappingProxyType)
+    assert dict(empty_ctx.house_rules) == {}
+    # Different outcomes like golden: None vs {} via build semantics for paths
+    assert dict(LosContext.build(None).house_rules) != dict(
+        LosContext.build({}).house_rules
+    )
+    wrapped = LosContext(house_rules={"geometry.los": "on"}, revision=1)
+    assert isinstance(wrapped.house_rules, MappingProxyType)
+    with pytest.raises(TypeError):
+        wrapped.house_rules["geometry.los"] = "off"  # type: ignore[index]
+    # Equality of content: dict vs proxy
+    assert dict(wrapped.house_rules) == dict(
+        LosContext.build({"geometry.los": "on"}).house_rules
+    )
+
+
+def test_bug05_los_context_not_hashable():
+    ctx = LosContext.build({"geometry.los": "on"}, revision=1)
+    with pytest.raises(TypeError):
+        hash(ctx)
+
+
 def test_bug05_tokens_in_arc_off_no_geo_notes():
     from phoenix_command.session.domains.impulse_combat_state import TokenCombatRuntime
     from phoenix_command.session.domains.token_state import TokenState

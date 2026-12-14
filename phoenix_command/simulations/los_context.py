@@ -11,12 +11,29 @@ from phoenix_command.session.domains.house_rules import house_rules_from_dict
 
 @dataclass(frozen=True)
 class LosContext:
-    """Frozen LOS inputs. ``house_rules`` is a MappingProxyType copy from ``build``."""
+    """Frozen LOS inputs.
 
-    house_rules: Mapping[str, Any]
+    ``house_rules`` from ``build`` is a MappingProxyType copy. Direct construction
+    with a mapping is wrapped in ``__post_init__``; ``None`` stays ``None``
+    (different from ``{}`` / defaults).
+
+    ``grid`` / ``layer_id`` are carried for GUI/snapshot callers; ``simulations/*``
+    does not read them today. Not hashable — do not use as an ``lru_cache`` key.
+    """
+
+    house_rules: Mapping[str, Any] | None
     revision: int
     grid: Any | None = None
     layer_id: str | None = None
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        rules = self.house_rules
+        if rules is None:
+            return
+        if not isinstance(rules, MappingProxyType):
+            object.__setattr__(self, "house_rules", MappingProxyType(dict(rules)))
 
     @classmethod
     def build(

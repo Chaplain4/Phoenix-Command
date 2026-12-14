@@ -303,3 +303,69 @@ def test_m9c_empty_set_token_state_clears_runtime_keeps_phase(qapp):
     assert view._impulse_combat.impulse == 2
     assert view._impulse_combat.map_mode == "combat"
     view.deleteLater()
+
+
+def test_map_shot_context_sees_fresh_los_context_after_revision_bump(qapp):
+    """GUI: _map_shot_context_for_tokens uses a fresh state.los_context() each call."""
+    from phoenix_command.gui.main_window import MainWindow
+    from phoenix_command.session.domains.map_state import GeoMaterialRef, GeoWall
+    from tests.geometry.builders import default_grid, layer_with_geometry
+    from tests.geometry.test_bug05_09 import _partition_between_r
+
+    win = MainWindow()
+    grid = default_grid()
+    ax0, ay0, ax2, ay2, mid_y = _partition_between_r(grid)
+    wall = GeoWall(
+        id="part1",
+        points=[(ax0 - 40.0, mid_y), (ax0 + 40.0, mid_y)],
+        mat=GeoMaterialRef(material="wall_cinder_block", thickness=8.0),
+    )
+    layer = layer_with_geometry(walls={"part1": wall}, layer_id="L")
+    ms = MapState(grid=grid, layers=[layer], active_layer_id="L")
+    view = win.hex_map_view
+    view.set_map_state(ms)
+    view.set_token_state(
+        TokenState(
+            placements={
+                "s": TokenPlacement(
+                    token_id="s",
+                    character_name="Shooter",
+                    side_id="alpha",
+                    layer_id="L",
+                    q=0,
+                    r=0,
+                ),
+                "t": TokenPlacement(
+                    token_id="t",
+                    character_name="Target",
+                    side_id="bravo",
+                    layer_id="L",
+                    q=0,
+                    r=2,
+                ),
+            }
+        )
+    )
+    view._impulse_combat.map_mode = "combat"
+    view._impulse_combat.selected_token_id = "s"
+    view._combat_bar._selected_token_id = "s"
+
+    st = win._game_bridge.state
+    st.map = ms
+    st.meta.house_rules["geometry.los"] = "on"
+    st.revision = 1
+    first = win._map_shot_context_for_tokens()
+    assert first is not None
+    ctx1, _, _ = first
+    notes_on = tuple(ctx1.los.notes or []) if ctx1.los else ()
+
+    st.meta.house_rules["geometry.los"] = "off"
+    st.revision = 2
+    second = win._map_shot_context_for_tokens()
+    assert second is not None
+    ctx2, _, _ = second
+    notes_off = tuple(ctx2.los.notes or []) if ctx2.los else ()
+    assert notes_on != notes_off or (ctx1.los and ctx2.los and ctx1.los.blocked != ctx2.los.blocked)
+
+    win.close()
+    win.deleteLater()
