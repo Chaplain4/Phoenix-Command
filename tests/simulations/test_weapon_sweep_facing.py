@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 
-from phoenix_command.geometry.primitives import Segment, Vec2
 from phoenix_command.geometry.weapon_ready import WeaponReady
 from phoenix_command.models.character import Character
 from phoenix_command.models.gear import Weapon
@@ -26,7 +25,6 @@ from phoenix_command.simulations.impulse_combat_engine import ImpulseCombatEngin
 from phoenix_command.simulations.weapon_sweep import (
     check_facing_sweep,
     preview_facing_sweep,
-    token_center_m,
 )
 
 

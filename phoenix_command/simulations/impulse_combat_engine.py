@@ -1350,8 +1350,7 @@ class ImpulseCombatEngine:
         return ActionResult(True, f"Medical aid set to {rt.medical_aid}")
 
     def _house_rules(self) -> dict[str, Any]:
-        meta = getattr(self.map_state, "meta", None)
-        # Prefer impulse_combat / external; fall back to defaults via sweep helpers.
+        # Prefer session rules set by host; empty → sweep helpers use HOUSE_RULE_DEFAULTS.
         rules = getattr(self, "_session_house_rules", None)
         if isinstance(rules, dict):
             return rules
