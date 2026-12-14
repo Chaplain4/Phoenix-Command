@@ -1,0 +1,205 @@
+{
+  "scope": "free-geometry + aim-drift",
+  "plan": ".cursor/plans/geo_slice1_chunks_19ee02f3.plan.md",
+  "updated_at": "2026-12-14T09:26:03Z",
+  "notes": "C1+C2 done. TECHDEBT (id 11) tracks MapInteractionController refactor (W1 overlays/gizmo in_qa; W2 pending). C3 in_progress.",
+  "chunks": [
+    {
+      "id": 1,
+      "slice": 1,
+      "title": "geo core + schema 4 + house_rules + full_state",
+      "status": "done",
+      "z_ids": [
+        "C1-chunk1",
+        "Z1-schema"
+      ],
+      "done_when": "pytest green; v3 empty geometry; round-trip; house_rules session-only; guest sync; parity baseline; schema4 reject",
+      "days": "2–3",
+      "completed_at": "2026-12-08T11:17:18Z",
+      "retest_id": "chunk1-2026-12-08T11-17-18Z",
+      "pytest": "890 passed",
+      "last_summary": "C1 closed: C1-chunk1 + BUG-03 Pass; no regressions."
+    },
+    {
+      "id": 2,
+      "slice": 1,
+      "title": "los + cover facade + slim editor; parity gate",
+      "status": "done",
+      "z_ids": [
+        "Z1",
+        "Z2",
+        "Z3",
+        "Z12",
+        "Z20",
+        "Z21",
+        "Z-legacy"
+      ],
+      "done_when": "Z1–Z3, Z12, Z20, Z21, Z-legacy; criteria 1–6,12; baseline run without rewrite",
+      "days": "3–4",
+      "completed_at": "2026-12-10T13:00:33Z",
+      "retest_id": "chunk2-2026-12-09T08-25-20Z",
+      "pytest": "1194 passed, 1 skipped",
+      "last_summary": "[Chunk 2] Chunk 2 interaction controller: extracted drag modes to map_interaction.MapInteractionController; cancel_all at all interrupt points; abort does not emit map_changed (BUG-03); rubber band null-before-remove + on_scene_rebuilt (BUG-02); AST require_layer_edit first-stmt gate (BUG-04); atomic conflict second undo/redo drops by identity (D1-D4). Behavior changes per REQUEST §4: Esc cancels any drag; Ctrl+Z/Y mid-drag cancels without history undo; set_mode/layer/reset/rubber cancel; focusOut commits paint cancels rubber; aborted stroke no map_changed; second conflict undo drops entry; guard first-stmt only. hex_map_view.py ~2163 lines (drag fields removed; host façade + compat _painting/_gesture properties). new_map preserves grid. Fuzz seed base 20261209 (200 seeds). qa-probes: matrix_128 56/56, api_erase 14/14, interrupt_matrix 121/121, sync_revision 11/11, guard 34/34, atomic_conflict 10/10 (0 BAD). Baseline los_pf_parity_v3 sha 2a1abb69… untouched. No --mark-done."
+    },
+    {
+      "id": 3,
+      "slice": 1,
+      "title": "weapon/body sweep + ready; Hip−6 / OneHand−4; block default",
+      "status": "in_progress",
+      "z_ids": [
+        "Z4",
+        "Z5a",
+        "Z5b",
+        "Z13",
+        "Z14",
+        "Z15",
+        "Z16",
+        "Z31"
+      ],
+      "done_when": "sweep + change_weapon_ready + 4B penalties; corridor golden; no Aim gate / draw→compressed",
+      "days": "4–5",
+      "completed_at": null,
+      "retest_id": null,
+      "pytest": null
+    },
+    {
+      "id": 4,
+      "slice": 1,
+      "title": "token obstacles + NACK + arc + race; gates ×10",
+      "status": "pending",
+      "z_ids": [
+        "Z19",
+        "Z22",
+        "Z23",
+        "Z24",
+        "Z32"
+      ],
+      "done_when": "Z19, Z22–Z24, Z32",
+      "days": "3–4",
+      "completed_at": null,
+      "retest_id": null,
+      "pytest": null
+    },
+    {
+      "id": 5,
+      "slice": 2,
+      "title": "Look/Fire Around + side PF",
+      "status": "pending",
+      "z_ids": [
+        "Z17"
+      ],
+      "done_when": "Z17",
+      "days": "2–3",
+      "completed_at": null,
+      "retest_id": null,
+      "pytest": null
+    },
+    {
+      "id": 6,
+      "slice": 2,
+      "title": "Aim gate shouldered/extended; draw→compressed; hotkeys",
+      "status": "pending",
+      "z_ids": [
+        "Z5c",
+        "Z25",
+        "Z26"
+      ],
+      "done_when": "Z5c, Z25–Z26",
+      "days": "2–4",
+      "completed_at": null,
+      "retest_id": null,
+      "pytest": null
+    },
+    {
+      "id": 7,
+      "slice": 2,
+      "title": "called + silhouette drift; left/right fix or θ",
+      "status": "pending",
+      "z_ids": [
+        "Z43",
+        "Z44",
+        "Z45",
+        "Z46",
+        "Z47",
+        "Z48",
+        "Z49",
+        "Z50",
+        "Z51",
+        "Z52",
+        "Z53",
+        "Z54"
+      ],
+      "done_when": "Z43–Z54, A1–A17; left/right fixed before start",
+      "days": "5–7",
+      "completed_at": null,
+      "retest_id": null,
+      "pytest": null
+    },
+    {
+      "id": 8,
+      "slice": 3,
+      "title": "offset + hex capacity",
+      "status": "pending",
+      "z_ids": [
+        "Z6",
+        "Z7",
+        "Z9",
+        "Z10"
+      ],
+      "done_when": "Z6–Z7, Z9–Z10",
+      "days": "5–9",
+      "completed_at": null,
+      "retest_id": null,
+      "pytest": null
+    },
+    {
+      "id": 9,
+      "slice": 3,
+      "title": "friendly fire + stray simple",
+      "status": "pending",
+      "z_ids": [
+        "Z18",
+        "Z30"
+      ],
+      "done_when": "Z18, Z30 (not Z50)",
+      "days": "6–9",
+      "completed_at": null,
+      "retest_id": null,
+      "pytest": null
+    },
+    {
+      "id": 10,
+      "slice": 4,
+      "title": "Phase 4/5 editor/doors/blast",
+      "status": "pending",
+      "z_ids": [
+        "Z8"
+      ],
+      "done_when": "Z8 / later editor phases",
+      "days": "later",
+      "completed_at": null,
+      "retest_id": null,
+      "pytest": null
+    },
+    {
+      "id": 11,
+      "slice": "TD",
+      "title": "MapInteractionController / overlays / gizmo (TECHDEBT)",
+      "status": "in_qa",
+      "z_ids": [
+        "TECHDEBT-2026-12-08-refactor-chunk",
+        "TD-W1",
+        "TD-W2",
+        "BUG-2026-12-09-09",
+        "BUG-2026-12-09-10"
+      ],
+      "done_when": "W1 rebuild_finished+restore_gizmo Pass; W2 gesture/history; -09/-10 closed or re-verified",
+      "days": "parallel",
+      "completed_at": null,
+      "retest_id": "retest-2026-12-12T14-48-39Z",
+      "pytest": "1330 passed, 7 deselected (not perf); pytest -m perf: 7 passed (relative ≤1.5×rebuild_full, rebuild_full<1.5s); ruff 0; run_all 0 BAD; r10 30+3+2+3 0 BAD; tdw1 52/52; probe_batch_w2w4 40/40; edge_bug11_01_02 28/28; baseline sha 2a1abb69…",
+      "last_summary": "TD-W5 extract-only: Pre-W5 (M3 hide_inactive, M8 getattr status_label, M5–M7 clear selection, prune token_runtime, relative erase/undo ≤1.5×rebuild_full + rebuild_full<1.5s) + W5a map_undo.MapUndoController (6-state×Ctrl+Z/Y + fuzz seed 20261209; public paint_step/clear_state) + W5b OverlayManager (thin _drop_scene_item_refs no cancel_all/OR4; _redraw_transient_overlays+_in_redraw). Compat _painting/_gesture kept. Behavior unchanged. hex_map_view ~2085 lines (was ~2199 r10). W5.5 incremental rubber/erase/undo scene patch deferred (TECHDEBT-review §21). A/B LAPTOP 558d451 vs f154cda 5-run median: erase +18%, undo +14%, rebuild_full +19% (within ±~20%; W5c not in package). Chunk #11 in_qa; no --mark-done; W6 separate."
+    }
+  ],
+  "updated": "2026-12-10T12:06:19Z"
+}
