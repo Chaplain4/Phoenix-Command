@@ -434,6 +434,48 @@ def test_mark_done_rejects_partial_z_ids(progress_files, bridge, monkeypatch):
     assert notify.main() == 1
 
 
+def test_mark_done_allows_historical_z_ids_on_chunk_close_mode(
+    progress_files, bridge, monkeypatch
+):
+    """TECHDEBT multi-wave close: mode=закрытие + READY ids Pass; older z_ids OK absent."""
+    progress.mark_chunk(2, status="in_qa", retest_id="chunk2-ready-hist")
+    data = progress.load_progress()
+    ch = progress.chunk_by_id(data, 2)
+    ch["z_ids"] = ["C2-chunk2", "Z1", "LEGACY-OLD"]
+    progress.save_progress(data)
+    ids = ["C2-chunk2", "Z1", "QA-bridge-status"]
+    ready = {
+        "type": "retest_ready",
+        "id": "chunk2-ready-hist",
+        "checklist_ids": ids,
+    }
+    (bridge / "retest" / "READY-chunk2-ready-hist.json").write_text(
+        json.dumps(ready), encoding="utf-8"
+    )
+    done = {
+        "type": "retest_done",
+        "retest_id": "chunk2-ready-hist",
+        "mode": "QA-FULL (закрытие чанка #2)",
+        "results": {cid: "Pass" for cid in ids},
+    }
+    path = bridge / "retest" / "DONE-hist.json"
+    path.write_text(json.dumps(done), encoding="utf-8")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "qa_bridge_notify_chunk.py",
+            "--chunk",
+            "2",
+            "--mark-done",
+            "--qa-done",
+            str(path),
+        ],
+    )
+    assert notify.main() == 0
+    assert progress.chunk_by_id(progress.load_progress(), 2)["status"] == "done"
+
+
 def test_mark_done_rejects_stale_retest_id(progress_files, bridge, monkeypatch):
     progress.mark_chunk(2, status="in_qa", retest_id="chunk2-new")
     path = _write_ready_and_done(

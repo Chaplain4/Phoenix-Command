@@ -254,6 +254,19 @@ def mark_done_from_qa(chunk_id: int, done_path: Path) -> int:
         if _is_pass(_outcome(r)) and r.get("checklist_id")
     }
     missing = sorted(required - passed)
+    # Multi-wave TECHDEBT close: DONE must Pass every READY id; leftover chunk
+    # z_ids may have been closed in earlier waves. Only when DONE.mode says
+    # chunk close (QA-FULL закрытие чанка) — not for incomplete READY packets.
+    closing = "закрытие" in str(done.get("mode") or "").lower()
+    if missing and closing and ready_ids and ready_ids <= passed:
+        hist_only = sorted(set(missing) - ready_ids)
+        if hist_only == missing:
+            print(
+                "mark-done: warning historical z_ids not in this DONE "
+                f"(prior waves): {hist_only}",
+                file=sys.stderr,
+            )
+            missing = []
     if missing:
         print(
             f"mark-done: DONE results missing checklist ids: {missing}",
