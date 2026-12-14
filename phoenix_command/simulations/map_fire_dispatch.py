@@ -342,9 +342,16 @@ def enrich_preview_targets(
         preview.target_token_ids = [tid for tid, _ in victims]
         for tid, dist_m in victims:
             tok = tokens.placements[tid]
-            ctx = build_map_shot_context(shooter, _rt(runtime, shooter.token_id), tok, _rt(runtime, tid), map_state,
-                weapon=weapon if isinstance(weapon, Weapon) else None, ctx=ctx)
-            entry = _per_from_ctx(ctx)
+            shot_ctx = build_map_shot_context(
+                shooter,
+                _rt(runtime, shooter.token_id),
+                tok,
+                _rt(runtime, tid),
+                map_state,
+                weapon=weapon if isinstance(weapon, Weapon) else None,
+                ctx=ctx,
+            )
+            entry = _per_from_ctx(shot_ctx)
             entry["distance_m"] = dist_m
             entry["notes"] = list(entry.get("notes", [])) + [f"blast dist {dist_m:.1f}m"]
             preview.per_target[tid] = entry
@@ -452,13 +459,16 @@ def enrich_preview_targets(
                     stok = tokens.placements.get(sid)
                     if not stok:
                         continue
-                    ctx = build_map_shot_context(shooter,
+                    shot_ctx = build_map_shot_context(
+                        shooter,
                         _rt(runtime, shooter.token_id),
                         stok,
                         _rt(runtime, sid),
                         map_state,
-                        weapon=weapon if isinstance(weapon, Weapon) else None, ctx=ctx)
-                    preview.per_target[sid] = _per_from_ctx(ctx)
+                        weapon=weapon if isinstance(weapon, Weapon) else None,
+                        ctx=ctx,
+                    )
+                    preview.per_target[sid] = _per_from_ctx(shot_ctx)
         return preview
 
     if kind == "shotgun":
@@ -484,13 +494,16 @@ def enrich_preview_targets(
                 stok = tokens.placements.get(sid)
                 if not stok:
                     continue
-                ctx = build_map_shot_context(shooter,
+                shot_ctx = build_map_shot_context(
+                    shooter,
                     _rt(runtime, shooter.token_id),
                     stok,
                     _rt(runtime, sid),
                     map_state,
-                    weapon=weapon if isinstance(weapon, Weapon) else None, ctx=ctx)
-                preview.per_target[sid] = _per_from_ctx(ctx)
+                    weapon=weapon if isinstance(weapon, Weapon) else None,
+                    ctx=ctx,
+                )
+                preview.per_target[sid] = _per_from_ctx(shot_ctx)
         else:
             preview.target_token_ids = [preview.target_token_id] if preview.target_token_id else []
         return preview

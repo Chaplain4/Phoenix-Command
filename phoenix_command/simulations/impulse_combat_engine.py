@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from phoenix_command.models.character import Character
@@ -19,7 +19,14 @@ from phoenix_command.simulations.hex_tactical import (
     apply_free_facing,
     direction_index_to_facing,
 )
+from phoenix_command.geometry.weapon_ready import WeaponReady, default_ready_for_weapon, parse_weapon_ready
+from phoenix_command.simulations.firing_stance import (
+    ensure_weapon_ready_default,
+    on_weapon_ready_changed,
+    set_firing_stance,
+)
 from phoenix_command.simulations.map_fire_ac import clear_aim_state, proper_firing_stance
+from phoenix_command.simulations.weapon_sweep import check_facing_sweep, check_ready_change
 from phoenix_command.simulations.map_knockdown import HANDS_FREE_AC
 from phoenix_command.simulations import map_route
 from phoenix_command.simulations import grenade_fuse
@@ -111,6 +118,7 @@ AIM_INTERRUPT_ACTIONS = frozenset(
         "custom_action",
         "facing_change_60_120",
         "facing_change_60_firing",
+        "change_weapon_ready",
         "open_door",
         "kick_open_door",
         *STANCE_ACTION_MAP.keys(),
@@ -126,6 +134,8 @@ class ActionResult:
     success: bool
     message: str
     ac_spent: float = 0.0
+    warnings: list[str] = field(default_factory=list)
+    reason_code: str | None = None
 
 
 class ImpulseCombatEngine:
@@ -157,6 +167,9 @@ class ImpulseCombatEngine:
                     weapon = self._first_weapon(char)
                     if weapon:
                         rt.held_weapon_name = weapon.name
+            char = self.characters.get(placement.character_name or "")
+            weapon = self._held_weapon(char, rt) if char else None
+            ensure_weapon_ready_default(rt, weapon)
 
     def refill_impulse_ac(self) -> None:
         """Refill AC for all tokens at start of current impulse.
@@ -477,6 +490,10 @@ class ImpulseCombatEngine:
             return self._apply_open_door(placement, action)
         if action == "brace_weapon":
             return self._apply_brace(placement)
+        if action == "change_weapon_ready":
+            return self._apply_change_weapon_ready(
+                placement, str(args.get("weapon_ready", args.get("ready", "")))
+            )
         if action == "aim":
             ac = float(args.get("ac", 1))
             target_id = args.get("target_token_id")
@@ -728,13 +745,18 @@ class ImpulseCombatEngine:
         elif action_id == "look_over_cover":
             rt.looking_over_cover = True
         elif action_id == "assume_firing_stance_cover":
-            rt.firing_stance_held = True
+            ensure_weapon_ready_default(rt, self._held_weapon(char, rt) if char else None)
+            # Cover assume: force aiming ready then held (explicit ready already aiming default).
+            w = self._held_weapon(char, rt) if char else None
+            aiming = default_ready_for_weapon(w)
+            rt.weapon_ready = aiming.value
+            set_firing_stance(rt, True, weapon=w)
             rt.looking_over_cover = True
         elif action_id == "assume_hip_firing_stance_cover":
-            rt.firing_stance_held = False
+            set_firing_stance(rt, False)
             rt.looking_over_cover = True
         elif action_id == "duck_from_firing":
-            rt.firing_stance_held = False
+            set_firing_stance(rt, False)
             rt.looking_over_cover = False
             rt.ducking = True
         elif action_id == "safety_fire_select":
@@ -877,7 +899,8 @@ class ImpulseCombatEngine:
         rt.held_weapon_name = found.name
         rt.weapon_cycled = found.actions_to_cycle is None
         rt.fire_mode = "single"
-        rt.firing_stance_held = False
+        set_firing_stance(rt, False)
+        rt.weapon_ready = default_ready_for_weapon(found).value
         rt.looking_over_cover = False
         return ActionResult(True, f"Selected {found.name}")
 
@@ -1137,7 +1160,7 @@ class ImpulseCombatEngine:
             # Movement while braced keeps weapon ready / firing stance.
             rt.braced = True
         else:
-            rt.firing_stance_held = False
+            set_firing_stance(rt, False)
             rt.looking_over_cover = False
             rt.braced = False
         rt.hexes_moved_this_impulse += spend / hex_cost if hex_cost else 0
@@ -1147,9 +1170,26 @@ class ImpulseCombatEngine:
             placement.q = target_q
             placement.r = target_r
             # Book §2.3: up to 60° (2 facing steps) free per entered hex.
-            placement.facing = apply_free_facing(
+            # Sweep-check free turn before applying (0 AC — never spend on block).
+            proposed = apply_free_facing(
                 placement.facing, desired_facing, free_steps=2
             )
+            free_delta = ((proposed - placement.facing + 6) % 12) - 6
+            if free_delta:
+                char = self.characters.get(placement.character_name or "")
+                weapon = self._held_weapon(char, rt) if char else None
+                gate = check_facing_sweep(
+                    placement,
+                    rt,
+                    weapon,
+                    self.map_state,
+                    free_delta,
+                    rules=self._house_rules(),
+                )
+                if gate.allowed:
+                    placement.facing = proposed
+            else:
+                placement.facing = proposed
             shot_timing.note_hex_entered(rt)
             rt.move_progress = 0.0
             rt.move_target_q = None
@@ -1309,6 +1349,17 @@ class ImpulseCombatEngine:
         set_medical_aid(rt, char, aid, self.absolute_impulse_index())
         return ActionResult(True, f"Medical aid set to {rt.medical_aid}")
 
+    def _house_rules(self) -> dict[str, Any]:
+        meta = getattr(self.map_state, "meta", None)
+        # Prefer impulse_combat / external; fall back to defaults via sweep helpers.
+        rules = getattr(self, "_session_house_rules", None)
+        if isinstance(rules, dict):
+            return rules
+        return {}
+
+    def _set_house_rules(self, rules: dict[str, Any] | None) -> None:
+        self._session_house_rules = dict(rules or {})
+
     def _apply_facing_change(
         self, placement: TokenPlacement, action_id: str, delta_steps: int
     ) -> ActionResult:
@@ -1330,14 +1381,33 @@ class ImpulseCombatEngine:
                 # Allow 1-step remainder from routes; still 1 AC.
                 pass
 
+        char = self.characters.get(placement.character_name or "")
+        weapon = self._held_weapon(char, rt) if char else None
+        gate = check_facing_sweep(
+            placement,
+            rt,
+            weapon,
+            self.map_state,
+            delta,
+            rules=self._house_rules(),
+        )
+        if not gate.allowed:
+            return ActionResult(
+                False,
+                gate.message or "Sweep blocked",
+                0.0,
+                reason_code=gate.reason_code,
+            )
+        warnings = list(gate.warnings)
+
         name = placement.label or placement.character_name or placement.token_id
 
         def _complete(runtime: TokenCombatRuntime) -> None:
             placement.facing = (placement.facing + delta) % 12
             if not keep_stance:
-                runtime.firing_stance_held = False
+                set_firing_stance(runtime, False)
 
-        return self._partial_spend(
+        result = self._partial_spend(
             placement,
             action_id,
             cost,
@@ -1346,6 +1416,58 @@ class ImpulseCombatEngine:
             label=f"{name}: Facing Change ({abs(delta) * 30}°)",
             interrupt_aim=True,
         )
+        if warnings:
+            result.warnings = list(result.warnings) + warnings
+            if result.message:
+                result.message = f"{result.message} [WARN] {warnings[0]}"
+        return result
+
+    def _apply_change_weapon_ready(
+        self, placement: TokenPlacement, ready_raw: str
+    ) -> ActionResult:
+        rt = self.get_runtime(placement.token_id)
+        new_ready = parse_weapon_ready(ready_raw)
+        if new_ready is None:
+            return ActionResult(False, f"Unknown weapon ready: {ready_raw}")
+        char = self.characters.get(placement.character_name or "")
+        weapon = self._held_weapon(char, rt) if char else None
+        if weapon is None and new_ready != WeaponReady.HOLSTERED:
+            return ActionResult(False, "No weapon held")
+        gate = check_ready_change(
+            placement,
+            rt,
+            weapon,
+            self.map_state,
+            new_ready,
+            rules=self._house_rules(),
+        )
+        if not gate.allowed:
+            return ActionResult(
+                False,
+                gate.message or "Ready pose blocked",
+                0.0,
+                reason_code=gate.reason_code or "ready_blocked",
+            )
+        cost = float(BUILTIN_ACTIONS["change_weapon_ready"].cost)
+        if rt.ac_remaining < cost:
+            return ActionResult(False, f"Need {cost:.0f} AC, have {rt.ac_remaining:.1f}")
+
+        def _complete(runtime: TokenCombatRuntime) -> None:
+            on_weapon_ready_changed(runtime, new_ready)
+
+        name = placement.label or placement.character_name or placement.token_id
+        result = self._partial_spend(
+            placement,
+            "change_weapon_ready",
+            cost,
+            {"weapon_ready": new_ready.value},
+            on_complete=_complete,
+            label=f"{name}: Ready → {new_ready.value}",
+            interrupt_aim=True,
+        )
+        if gate.warnings:
+            result.warnings = list(result.warnings) + list(gate.warnings)
+        return result
 
     def _apply_set_declared_target(
         self, placement: TokenPlacement, target_token_id: str | None

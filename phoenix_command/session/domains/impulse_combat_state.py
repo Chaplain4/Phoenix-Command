@@ -33,6 +33,8 @@ class TokenCombatRuntime:
     last_shot_r: int | None = None
     last_shot_layer_id: str = ""
     firing_stance_held: bool = False
+    # §5.3 weapon ready pose; None in old saves → defaulted on load/use
+    weapon_ready: str | None = None
     impulse_burst_used: bool = False
     held_grenade_name: str | None = None
     grenade_armed: bool = False
@@ -134,6 +136,8 @@ class TokenCombatRuntime:
             )
         if self.ducking:
             parts.append("ducking")
+        if self.weapon_ready:
+            parts.append(f"Ready: {self.weapon_ready}")
         if self.firing_stance_held:
             parts.append("Stance: firing")
         elif self.looking_over_cover:
@@ -221,6 +225,7 @@ class TokenCombatRuntime:
             "last_shot_r": self.last_shot_r,
             "last_shot_layer_id": self.last_shot_layer_id,
             "firing_stance_held": self.firing_stance_held,
+            "weapon_ready": self.weapon_ready,
             "impulse_burst_used": self.impulse_burst_used,
             "held_grenade_name": self.held_grenade_name,
             "grenade_armed": self.grenade_armed,
@@ -304,6 +309,7 @@ class TokenCombatRuntime:
             last_shot_r=_opt_int("last_shot_r"),
             last_shot_layer_id=data.get("last_shot_layer_id", "") or "",
             firing_stance_held=bool(data.get("firing_stance_held", False)),
+            weapon_ready=data.get("weapon_ready"),
             impulse_burst_used=bool(data.get("impulse_burst_used", False)),
             held_grenade_name=data.get("held_grenade_name"),
             grenade_armed=bool(data.get("grenade_armed", False)),

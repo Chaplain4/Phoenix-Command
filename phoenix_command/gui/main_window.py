@@ -1253,12 +1253,14 @@ class MainWindow(QMainWindow):
         ic = self.hex_map_view.get_impulse_combat_state()
         self._game_bridge.state.tokens = tokens
         self._game_bridge.state.impulse_combat = ic
-        return ImpulseCombatEngine(
+        engine = ImpulseCombatEngine(
             ic,
             tokens,
             self._game_bridge.state.map or self.hex_map_view.get_map_state(),
             self._characters_by_name(),
         )
+        engine._set_house_rules(dict(self._game_bridge.state.meta.house_rules))
+        return engine
 
     def _token_available_actions(self, token_id: str):
         actions = self._combat_engine().available_actions(token_id)
@@ -1393,6 +1395,10 @@ class MainWindow(QMainWindow):
                         token_id, action, args, self._player_id, is_host=True
                     )
         msg = result.message if result.message else "Action applied"
+        if getattr(result, "warnings", None):
+            msg = f"{msg} | " + " | ".join(result.warnings)
+        if not result.success and getattr(result, "reason_code", None):
+            msg = f"[{result.reason_code}] {msg}"
         self.statusBar().showMessage(msg)
         self.combat_log.append_system(msg)
         if action == "pick_up_grenade" and result.success:
@@ -1992,7 +1998,13 @@ class MainWindow(QMainWindow):
             return False, fire_msg
         fire_kind = infer_fire_kind(preview.fire_mode, weapon, ammo)
         preview.fire_kind = fire_kind
-        plan = plan_fire_ac(preview, shooter_rt, fire_kind, weapon)
+        plan = plan_fire_ac(
+            preview,
+            shooter_rt,
+            fire_kind,
+            weapon,
+            house_rules=dict(self._game_bridge.state.meta.house_rules),
+        )
         ok, msg = validate_fire_ac(plan, shooter_rt, fire_kind)
         if not ok:
             return False, msg

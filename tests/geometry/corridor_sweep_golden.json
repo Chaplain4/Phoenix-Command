@@ -1,0 +1,16 @@
+{
+  "schema": "corridor_sweep_golden_v1",
+  "note": "Captured on geometry before W3c/d facing wire; do not regenerate after wire.",
+  "corridor_half_width_m": 0.5,
+  "cases": [
+    {"weapon": "M4A1", "ready": "shouldered", "block_90": true},
+    {"weapon": "M4A1", "ready": "high_ready", "block_90": false},
+    {"weapon": "AKM 47", "ready": "shouldered", "block_90": true},
+    {"weapon": "M16A2", "ready": "shouldered", "block_90": true},
+    {"weapon": "Heckler & Koch MP5", "ready": "shouldered", "block_90": false},
+    {"weapon": "M1911A1", "ready": "pistol_extended", "block_90": true},
+    {"weapon": "M1911A1", "ready": "pistol_compressed", "block_90": false},
+    {"weapon": "Glock 17", "ready": "pistol_extended", "block_90": true},
+    {"weapon": "Glock 17", "ready": "pistol_compressed", "block_90": false}
+  ]
+}

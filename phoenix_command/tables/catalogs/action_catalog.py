@@ -30,6 +30,7 @@ _register([
     ActionDef("look_over_cover", "Look Over or Around Cover", "Actions", 1),
     ActionDef("duck_from_firing", "Duck from a Firing Stance or from Looking", "Actions", 1),
     ActionDef("brace_weapon", "Brace a Weapon", "Actions", 1),
+    ActionDef("change_weapon_ready", "Change Weapon Ready Position", "Actions", 1),
     ActionDef(
         "movement_while_braced",
         "Movement While Braced",

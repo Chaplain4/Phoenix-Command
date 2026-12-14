@@ -28,7 +28,7 @@ from phoenix_command.simulations.hex_frame import line_hexes, relative_orientati
 from phoenix_command.simulations.map_los import LosResult, check_los
 from phoenix_command.simulations.map_knockdown import second_shot_aim_bonus
 from phoenix_command.simulations.map_wounds import one_hand_alm_for_shot
-from phoenix_command.simulations.map_fire_ac import proper_firing_stance
+from phoenix_command.simulations.map_fire_ac import ready_position_alm_mods
 
 
 @dataclass
@@ -171,8 +171,12 @@ def build_map_shot_context(
     aim_ac = max(1, int(shooter_rt.aim_ac_accumulated)) if shooter_rt.aim_ac_accumulated else 1
     stance_mods = [stance_mod]
 
-    if not proper_firing_stance(shooter_rt):
-        stance_mods.append(SituationStanceModifier4B.FIRING_FROM_THE_HIP)
+    # Prefer LosContext.house_rules; callers sometimes rebound ``ctx`` to MapShotContext.
+    hr = getattr(ctx, "house_rules", None)
+    rules = dict(hr) if hr is not None else None
+    for ready_mod in ready_position_alm_mods(shooter_rt, weapon, rules=rules):
+        if ready_mod not in stance_mods:
+            stance_mods.append(ready_mod)
     one_hand = one_hand_alm_for_shot(shooter_rt, weapon)
     if one_hand is not None and one_hand not in stance_mods:
         stance_mods.append(one_hand)
@@ -204,7 +208,12 @@ def build_map_shot_context(
     notes.extend(los.notes)
     if shooter_rt.moved_this_impulse:
         notes.append("Shooter moved this impulse")
-    if not proper_firing_stance(shooter_rt):
+    if any(
+        m is SituationStanceModifier4B.FIRING_FROM_THE_HIP
+        or m is SituationStanceModifier4B.FIRING_PISTOL_WITH_ONE_HAND
+        for m in stance_mods
+        if m is not stance_mod
+    ):
         notes.append("Hip fire (not in firing stance)")
     notes.append(f"Aim time {aim_ac}")
     if one_hand is not None:

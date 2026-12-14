@@ -1,0 +1,181 @@
+{
+  "schema": "map_fire_ac_alm_golden_v1",
+  "note": "Captured before W3d map_fire_ac weapon_ready changes; do not regenerate after wire.",
+  "session_without_weapon_ready": true,
+  "cells": [
+    {
+      "weapon_kind": "long",
+      "weapon_name": "M4A1",
+      "firing_stance_held": false,
+      "aim_ac_accumulated": 0,
+      "plan_is_hip": true,
+      "plan_effective_aim_time": 1,
+      "preview_stance_mods": [
+        "FIRING_FROM_THE_HIP"
+      ],
+      "context_stance_mods": [
+        "STANDING",
+        "FIRING_FROM_THE_HIP"
+      ],
+      "context_alm_sum": -6
+    },
+    {
+      "weapon_kind": "long",
+      "weapon_name": "M4A1",
+      "firing_stance_held": false,
+      "aim_ac_accumulated": 1,
+      "plan_is_hip": true,
+      "plan_effective_aim_time": 1,
+      "preview_stance_mods": [
+        "FIRING_FROM_THE_HIP"
+      ],
+      "context_stance_mods": [
+        "STANDING",
+        "FIRING_FROM_THE_HIP"
+      ],
+      "context_alm_sum": -6
+    },
+    {
+      "weapon_kind": "long",
+      "weapon_name": "M4A1",
+      "firing_stance_held": false,
+      "aim_ac_accumulated": 3,
+      "plan_is_hip": true,
+      "plan_effective_aim_time": 3,
+      "preview_stance_mods": [
+        "FIRING_FROM_THE_HIP"
+      ],
+      "context_stance_mods": [
+        "STANDING",
+        "FIRING_FROM_THE_HIP"
+      ],
+      "context_alm_sum": -6
+    },
+    {
+      "weapon_kind": "long",
+      "weapon_name": "M4A1",
+      "firing_stance_held": true,
+      "aim_ac_accumulated": 0,
+      "plan_is_hip": false,
+      "plan_effective_aim_time": 1,
+      "preview_stance_mods": [],
+      "context_stance_mods": [
+        "STANDING"
+      ],
+      "context_alm_sum": 0
+    },
+    {
+      "weapon_kind": "long",
+      "weapon_name": "M4A1",
+      "firing_stance_held": true,
+      "aim_ac_accumulated": 1,
+      "plan_is_hip": false,
+      "plan_effective_aim_time": 1,
+      "preview_stance_mods": [],
+      "context_stance_mods": [
+        "STANDING"
+      ],
+      "context_alm_sum": 0
+    },
+    {
+      "weapon_kind": "long",
+      "weapon_name": "M4A1",
+      "firing_stance_held": true,
+      "aim_ac_accumulated": 3,
+      "plan_is_hip": false,
+      "plan_effective_aim_time": 3,
+      "preview_stance_mods": [],
+      "context_stance_mods": [
+        "STANDING"
+      ],
+      "context_alm_sum": 0
+    },
+    {
+      "weapon_kind": "pistol",
+      "weapon_name": "M1911A1",
+      "firing_stance_held": false,
+      "aim_ac_accumulated": 0,
+      "plan_is_hip": true,
+      "plan_effective_aim_time": 1,
+      "preview_stance_mods": [
+        "FIRING_FROM_THE_HIP"
+      ],
+      "context_stance_mods": [
+        "STANDING",
+        "FIRING_FROM_THE_HIP"
+      ],
+      "context_alm_sum": -6
+    },
+    {
+      "weapon_kind": "pistol",
+      "weapon_name": "M1911A1",
+      "firing_stance_held": false,
+      "aim_ac_accumulated": 1,
+      "plan_is_hip": true,
+      "plan_effective_aim_time": 1,
+      "preview_stance_mods": [
+        "FIRING_FROM_THE_HIP"
+      ],
+      "context_stance_mods": [
+        "STANDING",
+        "FIRING_FROM_THE_HIP"
+      ],
+      "context_alm_sum": -6
+    },
+    {
+      "weapon_kind": "pistol",
+      "weapon_name": "M1911A1",
+      "firing_stance_held": false,
+      "aim_ac_accumulated": 3,
+      "plan_is_hip": true,
+      "plan_effective_aim_time": 3,
+      "preview_stance_mods": [
+        "FIRING_FROM_THE_HIP"
+      ],
+      "context_stance_mods": [
+        "STANDING",
+        "FIRING_FROM_THE_HIP"
+      ],
+      "context_alm_sum": -6
+    },
+    {
+      "weapon_kind": "pistol",
+      "weapon_name": "M1911A1",
+      "firing_stance_held": true,
+      "aim_ac_accumulated": 0,
+      "plan_is_hip": false,
+      "plan_effective_aim_time": 1,
+      "preview_stance_mods": [],
+      "context_stance_mods": [
+        "STANDING"
+      ],
+      "context_alm_sum": 0
+    },
+    {
+      "weapon_kind": "pistol",
+      "weapon_name": "M1911A1",
+      "firing_stance_held": true,
+      "aim_ac_accumulated": 1,
+      "plan_is_hip": false,
+      "plan_effective_aim_time": 1,
+      "preview_stance_mods": [],
+      "context_stance_mods": [
+        "STANDING"
+      ],
+      "context_alm_sum": 0
+    },
+    {
+      "weapon_kind": "pistol",
+      "weapon_name": "M1911A1",
+      "firing_stance_held": true,
+      "aim_ac_accumulated": 3,
+      "plan_is_hip": false,
+      "plan_effective_aim_time": 3,
+      "preview_stance_mods": [],
+      "context_stance_mods": [
+        "STANDING"
+      ],
+      "context_alm_sum": 0
+    }
+  ]
+}

@@ -100,7 +100,10 @@ def apply_shooter_after_fire(
         rt.last_shot_q = int(q)
         rt.last_shot_r = int(r)
         rt.last_shot_layer_id = layer
-        rt.firing_stance_held = True
+        from phoenix_command.simulations.firing_stance import set_firing_stance
+
+        # Refuse silently if ready is not aiming (e.g. high_ready after knockdown path).
+        set_firing_stance(rt, True, weapon=weapon)
     if fire_kind in BURST_FIRE_KINDS:
         return
     if fire_kind not in ("single", "shotgun"):

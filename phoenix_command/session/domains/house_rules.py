@@ -9,7 +9,26 @@ HOUSE_RULE_DEFAULTS: dict[str, str] = {
     "geometry.los": "on",
     "hr.weapon_sweep": "block",
     "hr.token_obstacles": "all",
+    "hr.ready_positions": "on",
 }
+
+# Allowed values per known key (unknown → ValueError, same path for sweep/ready).
+HOUSE_RULE_ALLOWED: dict[str, frozenset[str]] = {
+    "geometry.los": frozenset({"on", "off"}),
+    "hr.weapon_sweep": frozenset({"off", "warn", "block", "allow"}),
+    "hr.token_obstacles": frozenset({"all", "none"}),
+    "hr.ready_positions": frozenset({"on", "off"}),
+}
+
+
+def _validate_value(key: str, value: str) -> str:
+    allowed = HOUSE_RULE_ALLOWED.get(key)
+    if allowed is not None and value not in allowed:
+        raise ValueError(
+            f"Invalid house_rules[{key!r}]={value!r}; "
+            f"allowed: {sorted(allowed)}"
+        )
+    return value
 
 
 def merge_house_rules(raw: dict[str, Any] | None) -> dict[str, str]:
@@ -19,7 +38,11 @@ def merge_house_rules(raw: dict[str, Any] | None) -> dict[str, str]:
         for key, value in raw.items():
             if value is None:
                 continue
-            out[str(key)] = str(value)
+            k = str(key)
+            v = str(value)
+            if k in HOUSE_RULE_ALLOWED:
+                v = _validate_value(k, v)
+            out[k] = v
     return out
 
 

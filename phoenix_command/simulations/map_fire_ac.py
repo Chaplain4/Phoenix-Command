@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
+from phoenix_command.geometry.weapon_ready import (
+    AIMING_READY,
+    ready_pose,
+)
 from phoenix_command.models.enums import SituationStanceModifier4B
 from phoenix_command.models.gear import Grenade, Weapon
+from phoenix_command.session.domains.house_rules import HOUSE_RULE_DEFAULTS
 from phoenix_command.session.domains.impulse_combat_state import (
     PendingShotPreview,
     TokenCombatRuntime,
 )
+from phoenix_command.simulations.firing_stance import current_weapon_ready
 from phoenix_command.simulations.map_knockdown import BURST_FIRE_KINDS
 from phoenix_command.simulations.shot_timing import (
     after_fire_mpc,
@@ -23,6 +30,13 @@ SINGLE_FIRE_KINDS = frozenset({"single", "shotgun"})
 FIRE_COST_AC = 1.0
 GRENADE_THROW_AC = float(BUILTIN_ACTIONS["throw_small_object"].cost)
 
+_READY_ALM_NAMES = frozenset(
+    {
+        SituationStanceModifier4B.FIRING_FROM_THE_HIP.name,
+        SituationStanceModifier4B.FIRING_PISTOL_WITH_ONE_HAND.name,
+    }
+)
+
 
 @dataclass
 class FireAcPlan:
@@ -35,6 +49,7 @@ class FireAcPlan:
     is_burst: bool = False
     is_grenade: bool = False
     grenade_arm_time: int = 0
+    ready_alm_mods: list[SituationStanceModifier4B] = field(default_factory=list)
 
 
 def proper_firing_stance(rt: TokenCombatRuntime) -> bool:
@@ -42,11 +57,55 @@ def proper_firing_stance(rt: TokenCombatRuntime) -> bool:
     return bool(rt.firing_stance_held)
 
 
+def ready_positions_mode(rules: dict[str, Any] | None) -> str:
+    if rules and "hr.ready_positions" in rules and rules["hr.ready_positions"] is not None:
+        return str(rules["hr.ready_positions"]).lower()
+    return str(HOUSE_RULE_DEFAULTS.get("hr.ready_positions", "on")).lower()
+
+
+def ready_position_alm_mods(
+    shooter_rt: TokenCombatRuntime,
+    weapon: Weapon | Grenade | None,
+    *,
+    rules: dict[str, Any] | None = None,
+) -> list[SituationStanceModifier4B]:
+    """Table 4B / legacy hip mods from weapon_ready + hr.ready_positions.
+
+    ``off`` → only ``firing_stance_held`` (matches pre-W3d ALM golden).
+    ``on`` + aiming ready → same as golden (no held → Hip −6 for long *and* pistol today).
+    ``on`` + other ready → pose Table 4B row (Hip −6 / pistol −4).
+    """
+    if isinstance(weapon, Grenade):
+        return []
+    w = weapon if isinstance(weapon, Weapon) else None
+    mode = ready_positions_mode(rules)
+    if mode == "off":
+        if not proper_firing_stance(shooter_rt):
+            return [SituationStanceModifier4B.FIRING_FROM_THE_HIP]
+        return []
+
+    ready = current_weapon_ready(shooter_rt, w)
+    if ready in AIMING_READY:
+        # Must match ALM golden cells — do not hardcode pistol −4 here.
+        if not proper_firing_stance(shooter_rt):
+            return [SituationStanceModifier4B.FIRING_FROM_THE_HIP]
+        return []
+
+    pose = ready_pose(w, ready)
+    if pose is not None and pose.alm_mod is not None:
+        return [pose.alm_mod]
+    if not proper_firing_stance(shooter_rt):
+        return [SituationStanceModifier4B.FIRING_FROM_THE_HIP]
+    return []
+
+
 def plan_fire_ac(
     preview: PendingShotPreview,
     shooter_rt: TokenCombatRuntime,
     fire_kind: str,
     weapon: Weapon | Grenade | None,
+    *,
+    house_rules: dict[str, Any] | None = None,
 ) -> FireAcPlan:
     """Derive hip from stance and aim time from accumulated Aim AC (independent)."""
     is_grenade = fire_kind == "grenade" or isinstance(weapon, Grenade)
@@ -56,7 +115,12 @@ def plan_fire_ac(
         grenade_arm_time = int(weapon.arm_time or 0)
 
     accumulated = int(shooter_rt.aim_ac_accumulated or 0)
-    is_hip = not is_grenade and not proper_firing_stance(shooter_rt)
+    ready_mods: list[SituationStanceModifier4B] = []
+    if not is_grenade:
+        ready_mods = ready_position_alm_mods(
+            shooter_rt, weapon if isinstance(weapon, Weapon) else None, rules=house_rules
+        )
+    is_hip = bool(ready_mods)
     requested = max(1, int(preview.aim_time_ac or 1))
 
     if is_grenade:
@@ -81,6 +145,7 @@ def plan_fire_ac(
         is_burst=is_burst,
         is_grenade=is_grenade,
         grenade_arm_time=grenade_arm_time,
+        ready_alm_mods=ready_mods,
     )
 
 
@@ -89,17 +154,19 @@ def sync_preview_from_plan(
     plan: FireAcPlan,
     shooter_rt: TokenCombatRuntime,
 ) -> None:
-    """Apply hip fire mods and aim time to preview before resolve."""
+    """Apply ready/hip fire mods and aim time to preview before resolve."""
     preview.aim_time_ac = plan.effective_aim_time
-    hip_name = SituationStanceModifier4B.FIRING_FROM_THE_HIP.name
-    if plan.is_hip:
-        if hip_name not in preview.stance_mods:
-            preview.stance_mods = list(preview.stance_mods) + [hip_name]
+    cleaned = [m for m in preview.stance_mods if m not in _READY_ALM_NAMES]
+    for mod in plan.ready_alm_mods:
+        if mod.name not in cleaned:
+            cleaned.append(mod.name)
+    preview.stance_mods = cleaned
+    if plan.ready_alm_mods:
         note = "Hip fire (not in firing stance)"
+        if SituationStanceModifier4B.FIRING_PISTOL_WITH_ONE_HAND in plan.ready_alm_mods:
+            note = "Pistol one-hand ready (Table 4B)"
         if note not in " ".join(preview.notes):
             preview.notes = list(preview.notes) + [note]
-    else:
-        preview.stance_mods = [m for m in preview.stance_mods if m != hip_name]
     aim_note = f"Aim time {plan.effective_aim_time}"
     if aim_note not in " ".join(preview.notes):
         preview.notes = list(preview.notes) + [aim_note]
