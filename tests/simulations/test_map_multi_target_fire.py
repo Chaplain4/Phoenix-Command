@@ -242,7 +242,8 @@ def test_dispatch_burst_builds_target_group() -> None:
                 chars,
                 MapState(),
                 {},
-            )
+        ctx=LosContext.build(),
+    )
     assert outcome.kind == "burst"
     assert "group" in captured
     assert len(captured["group"].targets) == 2
@@ -297,7 +298,8 @@ def test_tof_multi_los_miss_one_target() -> None:
                 chars,
                 MapState(),
                 {},
-            )
+        ctx=LosContext.build(),
+    )
     assert any("e2" in r or "Enemy2" in r for r in outcome.miss_reasons)
     assert len(outcome.shot_results) == 1
 
@@ -319,7 +321,7 @@ def test_enrich_preview_sets_burst_targets() -> None:
     ammo = _ammo()
     enriched = enrich_preview_targets(
         preview, shooter, tokens, map_state, {}, weapon, ammo,
-        house_rules={"geometry.los": "on"}, revision=0,
+        ctx=LosContext.build({"geometry.los": "on"}, revision=0),
     )
     assert enriched.fire_kind == "burst"
     assert "e1" in enriched.target_token_ids or "e2" in enriched.target_token_ids
@@ -358,7 +360,7 @@ def test_burst_cone_aim_centered_inside_60_deg_fof() -> None:
     )
     enriched = enrich_preview_targets(
         preview, shooter, tokens, map_state, {}, _weapon(), _ammo(),
-        house_rules={"geometry.los": "on"}, revision=0,
+        ctx=LosContext.build({"geometry.los": "on"}, revision=0),
     )
     assert "e_in" in enriched.target_token_ids
     assert "e_out" not in enriched.target_token_ids
@@ -377,7 +379,7 @@ def test_burst_cone_aim_centered_inside_60_deg_fof() -> None:
     )
     enriched_wide = enrich_preview_targets(
         preview_wide, shooter, tokens, map_state, {}, _weapon(), _ammo(),
-        house_rules={"geometry.los": "on"}, revision=0,
+        ctx=LosContext.build({"geometry.los": "on"}, revision=0),
     )
     assert "e_out" not in enriched_wide.target_token_ids
 
@@ -427,7 +429,8 @@ def test_dispatch_grenade_scatter_center_not_aim() -> None:
                 chars,
                 map_state,
                 {},
-            )
+        ctx=LosContext.build(),
+    )
     assert centers == [(5, 0)]
 
 
@@ -477,7 +480,8 @@ def test_dispatch_agl_two_centers() -> None:
                 chars,
                 map_state,
                 {},
-            )
+        ctx=LosContext.build(),
+    )
     assert outcome.kind == "agl"
     assert centers == [(3, 0), (4, 0)]
     assert outcome.pending_blast is not None
@@ -534,7 +538,8 @@ def test_dispatch_agl_single_uses_one_shot_not_burst() -> None:
                     map_state,
                     {},
                     apply_blast=False,
-                )
+        ctx=LosContext.build(),
+    )
     burst_mock.assert_not_called()
     single_mock.assert_called_once()
     assert outcome.kind == "explosive"
@@ -584,7 +589,8 @@ def test_agl_auto_ags17_rof_one_landing() -> None:
                 map_state,
                 {},
                 apply_blast=False,
-            )
+        ctx=LosContext.build(),
+    )
     assert outcome.kind == "agl"
     assert len(outcome.explosive_results) == 1
     assert outcome.pending_blast is not None

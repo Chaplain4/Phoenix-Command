@@ -1596,7 +1596,7 @@ class MainWindow(QMainWindow):
             weapon,
             ammo,
             self._characters_by_name(),
-            **self._game_bridge.state.los_call_kwargs(),
+            ctx=self._game_bridge.state.los_context(),
         )
 
     def _pick_enemy_token_id(self, shooter_id: str) -> str | None:
@@ -1845,7 +1845,7 @@ class MainWindow(QMainWindow):
             weapon,
             ammo,
             self._characters_by_name(),
-            **self._game_bridge.state.los_call_kwargs(),
+            ctx=self._game_bridge.state.los_context(),
         )
         return preview, ""
 
@@ -2246,7 +2246,7 @@ class MainWindow(QMainWindow):
             apply_blast=not review,
             abs_impulse=abs_impulse,
             event_mpc=event_mpc,
-            **self._game_bridge.state.los_call_kwargs(),
+            ctx=self._game_bridge.state.los_context(),
         )
         package = outcome.pending_blast
         has_victims = package and any(p.victims for p in package.passes)
@@ -2278,7 +2278,7 @@ class MainWindow(QMainWindow):
                             mods,
                             abs_impulse=abs_impulse,
                             event_mpc=event_mpc,
-                            **self._game_bridge.state.los_call_kwargs(),
+                            ctx=self._game_bridge.state.los_context(),
                         )
                     )
             else:
@@ -2478,7 +2478,7 @@ class MainWindow(QMainWindow):
             self.hex_map_view.get_map_state(),
             ic.token_runtime,
             abs_impulse=self._combat_engine().absolute_impulse_index(),
-            **self._game_bridge.state.los_call_kwargs(),
+            ctx=self._game_bridge.state.los_context(),
         )
         self._apply_map_fire_outcome(outcome)
 

@@ -120,8 +120,7 @@ def _fingerprint(house_rules, revision: int) -> dict:
         {},
         _weapon(),
         _ammo(),
-        house_rules=rules_req,
-        revision=rev,
+        ctx=LosContext.build(rules_req, revision=rev),
     )
     preview_fp = (
         enriched.fire_kind,

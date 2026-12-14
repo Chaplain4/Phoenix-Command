@@ -46,7 +46,7 @@ def test_enrich_preview_targets_grenade_no_name_error() -> None:
     tokens = TokenState(placements={"s": shooter, "t": target})
     result = enrich_preview_targets(
         preview, shooter, tokens, ms, {}, grenade, grenade,
-        house_rules={"geometry.los": "on"}, revision=0,
+        ctx=LosContext.build({"geometry.los": "on"}, revision=0),
     )
     assert result.fire_kind in ("grenade", "agl", "explosive")
     assert result.target_token_ids
@@ -61,7 +61,7 @@ def test_filter_ids_by_los_respects_pen() -> None:
     tokens = TokenState(placements={"s": shooter, "t": target})
     clear_optical, blocked_optical = filter_ids_by_los(
         shooter, ["t"], tokens, ms, {}, ammo=None,
-        house_rules={"geometry.los": "on"}, revision=0,
+        ctx=LosContext.build({"geometry.los": "on"}, revision=0),
     )
     assert "t" in blocked_optical
     assert clear_optical == []
@@ -69,7 +69,7 @@ def test_filter_ids_by_los_respects_pen() -> None:
 
     clear_pen, _ = filter_ids_by_los(
         shooter, ["t"], tokens, ms, {}, ammo=ammo_556nato_m16a2_fmj,
-        house_rules={"geometry.los": "on"}, revision=0,
+        ctx=LosContext.build({"geometry.los": "on"}, revision=0),
     )
     assert "t" in clear_pen
     pen = float(ammo_556nato_m16a2_fmj.get_pen(2))
@@ -95,7 +95,7 @@ def test_enrich_preview_targets_grenade_none_range_hexes() -> None:
     tokens = TokenState(placements={"s": shooter, "t": target})
     result = enrich_preview_targets(
         preview, shooter, tokens, ms, {}, rgd_5, rgd_5,
-        house_rules={"geometry.los": "on"}, revision=0,
+        ctx=LosContext.build({"geometry.los": "on"}, revision=0),
     )
     assert result.fire_kind == "grenade"
     assert "t" in result.target_token_ids

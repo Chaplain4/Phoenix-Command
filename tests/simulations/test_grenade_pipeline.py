@@ -1,3 +1,4 @@
+from phoenix_command.simulations.los_context import LosContext
 """Grenade pick up, arm, throw AC and fuse scheduler tests."""
 
 from phoenix_command.models.character import Character
@@ -191,6 +192,7 @@ def test_hand_detonation_applies_wounds_to_thrower() -> None:
         map_state,
         ic.token_runtime,
         abs_impulse=engine.absolute_impulse_index(),
+        ctx=LosContext.build(),
     )
     thrower_hits = [r for r in outcome.shot_results if r.target is char and r.hit]
     assert thrower_hits, "thrower must receive blast/shrapnel ShotResults"
@@ -304,6 +306,7 @@ def test_fuse_resolve_uses_catalog_when_consumed() -> None:
         map_state,
         {},
         abs_impulse=1,
+        ctx=LosContext.build(),
     )
     assert "no blast data" not in " ".join(outcome.messages).lower()
     assert outcome.blast_ammo is not None or outcome.shot_results or outcome.pending_blast
@@ -360,7 +363,8 @@ def test_grenade_throw_message_includes_roll_not_duplicate_channel() -> None:
             MapState(),
             {},
             apply_blast=False,
-        )
+        ctx=LosContext.build(),
+    )
     assert outcome.kind == "grenade"
     assert any("Grenade HIT (roll 42 vs 53%)" == m for m in outcome.messages)
     assert outcome.explosive_results  # still stored for fuse schedule / package

@@ -1,3 +1,4 @@
+from phoenix_command.simulations.los_context import LosContext
 """AGL burst: ROF off-target landing tests."""
 
 from unittest.mock import patch
@@ -223,7 +224,8 @@ def test_dispatch_agl_zero_on_target_three_landings() -> None:
                 map_state,
                 {},
                 apply_blast=False,
-            )
+        ctx=LosContext.build(),
+    )
     assert len(outcome.explosive_results) == 3
     assert outcome.pending_blast is not None
     assert len(outcome.pending_blast.passes) == 3
@@ -304,7 +306,7 @@ def _agl_preview_setup(weapon, range_hexes: int, stance_mods: list[str] | None =
     runtime = {"s": TokenCombatRuntime(), "e1": TokenCombatRuntime()}
     out = enrich_preview_targets(
         preview, shooter_tok, tokens, ms, runtime, weapon, ammo, {"Shooter": shooter},
-        house_rules={"geometry.los": "on"}, revision=0,
+        ctx=LosContext.build({"geometry.los": "on"}, revision=0),
     )
     return out, shooter_tok, tokens, ms, runtime, shooter, ammo
 
@@ -405,7 +407,7 @@ def test_agl_preview_stance_edit_replaces_note_and_matches_roll() -> None:
     preview.stance_mods = [SituationStanceModifier4B.PRONE_AND_BRACED.name]
     preview = enrich_preview_targets(
         preview, shooter_tok, tokens, ms, runtime, m19, ammo, {"Shooter": shooter},
-        house_rules={"geometry.los": "on"}, revision=0,
+        ctx=LosContext.build({"geometry.los": "on"}, revision=0),
     )
     notes = [n for n in preview.notes if n.startswith("AGL auto:")]
     assert len(notes) == 1

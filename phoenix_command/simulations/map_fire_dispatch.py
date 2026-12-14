@@ -115,11 +115,9 @@ def resolve_pending_grenade_explosion(
     token_runtime: dict | None = None,
     abs_impulse: int = 0,
     *,
-    house_rules: dict | None = None,
-    revision: int = 0,
+    ctx: LosContext,
 ) -> MapFireOutcome:
     """Apply blast damage for a fuse-delayed grenade."""
-    from phoenix_command.session.domains.house_rules import house_rules_from_dict
 
     preview = PendingShotPreview.from_dict(pending.preview_snapshot or {})
     if not preview.shooter_token_id and pending.shooter_token_id:
@@ -136,7 +134,6 @@ def resolve_pending_grenade_explosion(
     if not getattr(explosive_ammo, "explosive_data", None):
         outcome.messages.append("Grenade exploded (no blast data)")
         return outcome
-    rules = house_rules if house_rules is not None else house_rules_from_dict()
     outcome.blast_ammo = explosive_ammo
     package = _build_blast_package(
         preview,
@@ -146,8 +143,7 @@ def resolve_pending_grenade_explosion(
         token_runtime or {},
         explosive_ammo,
         explosive_results,
-        house_rules=rules,
-        revision=revision,
+        ctx=ctx,
     )
     outcome.pending_blast = package
     mod_overrides = _deserialize_blast_mod_overrides(pending.blast_mod_overrides)
@@ -162,8 +158,7 @@ def resolve_pending_grenade_explosion(
             token_runtime,
             mod_overrides or None,
             abs_impulse=abs_impulse,
-            house_rules=rules,
-            revision=revision,
+            ctx=ctx,
         )
     )
     outcome.messages.append(
@@ -304,8 +299,7 @@ def enrich_preview_targets(
     ammo: AmmoType | Grenade | None,
     characters: dict[str, Character] | None = None,
     *,
-    house_rules: dict,
-    revision: int,
+    ctx: LosContext,
 ) -> PendingShotPreview:
     """Fill multi-target / aim fields from map geometry based on fire mode."""
     kind = infer_fire_kind(preview.fire_mode, weapon, ammo)
@@ -349,7 +343,7 @@ def enrich_preview_targets(
         for tid, dist_m in victims:
             tok = tokens.placements[tid]
             ctx = build_map_shot_context(shooter, _rt(runtime, shooter.token_id), tok, _rt(runtime, tid), map_state,
-                weapon=weapon if isinstance(weapon, Weapon) else None, ctx=LosContext.build(house_rules, revision=revision))
+                weapon=weapon if isinstance(weapon, Weapon) else None, ctx=ctx)
             entry = _per_from_ctx(ctx)
             entry["distance_m"] = dist_m
             entry["notes"] = list(entry.get("notes", [])) + [f"blast dist {dist_m:.1f}m"]
@@ -414,7 +408,7 @@ def enrich_preview_targets(
             aim_q=aim_q,
             aim_r=aim_r,
             primary_range_hexes=primary_rng if aim_q is not None else None,
-            max_depth_hexes=100.0, ctx=LosContext.build(house_rules, revision=revision))
+            max_depth_hexes=100.0, ctx=ctx)
         clear = [i for i in infos if i.los_clear]
         ordered_ids = [i.token_id for i in clear]
         if designated_id and designated_id in ordered_ids:
@@ -463,7 +457,7 @@ def enrich_preview_targets(
                         stok,
                         _rt(runtime, sid),
                         map_state,
-                        weapon=weapon if isinstance(weapon, Weapon) else None, ctx=LosContext.build(house_rules, revision=revision))
+                        weapon=weapon if isinstance(weapon, Weapon) else None, ctx=ctx)
                     preview.per_target[sid] = _per_from_ctx(ctx)
         return preview
 
@@ -495,7 +489,7 @@ def enrich_preview_targets(
                     stok,
                     _rt(runtime, sid),
                     map_state,
-                    weapon=weapon if isinstance(weapon, Weapon) else None, ctx=LosContext.build(house_rules, revision=revision))
+                    weapon=weapon if isinstance(weapon, Weapon) else None, ctx=ctx)
                 preview.per_target[sid] = _per_from_ctx(ctx)
         else:
             preview.target_token_ids = [preview.target_token_id] if preview.target_token_id else []
@@ -601,8 +595,7 @@ def _barriers_for_pair(
     shooter_tok,
     target_tok,
     *,
-    house_rules=None,
-    revision: int = 0,
+    ctx: LosContext,
     shooter_stance: str | None = None,
     target_stance: str | None = None,
 ):
@@ -613,7 +606,7 @@ def _barriers_for_pair(
         shooter_tok,
         target_tok,
         shooter_stance=shooter_stance,
-        target_stance=target_stance, ctx=LosContext.build(house_rules, revision=revision))
+        target_stance=target_stance, ctx=ctx)
     return crossings or None
 
 
@@ -626,16 +619,12 @@ def _params_for_target(
     target_tok=None,
     token_runtime: dict | None = None,
     weapon: Weapon | Grenade | None = None,
-    house_rules: dict | None = None,
-    revision: int = 0,
+    ctx: LosContext,
 ) -> ShotParameters:
     runtime = token_runtime or {}
     s_rt = runtime.get(preview.shooter_token_id)
     t_id = (target_tok.token_id if target_tok else None) or preview.target_token_id
     t_rt = runtime.get(t_id) if t_id else None
-    from phoenix_command.session.domains.house_rules import house_rules_from_dict
-
-    rules = house_rules if house_rules is not None else house_rules_from_dict()
     return _shot_params_from_preview(
         preview,
         per,
@@ -643,8 +632,7 @@ def _params_for_target(
             map_state,
             shooter_tok,
             target_tok,
-            house_rules=rules,
-            revision=revision,
+            ctx=ctx,
             shooter_stance=getattr(s_rt, "stance", "standing") if s_rt else "standing",
             target_stance=getattr(t_rt, "stance", "standing") if t_rt else "standing",
         ),
@@ -770,8 +758,7 @@ def filter_ids_by_los(
     token_runtime: dict,
     ammo: AmmoType | None = None,
     *,
-    house_rules: dict,
-    revision: int,
+    ctx: LosContext,
 ) -> tuple[list[str], list[str]]:
     """Return (clear_ids, blocked_ids)."""
     mph = map_state.grid.meters_per_hex if map_state else 1.0
@@ -790,7 +777,7 @@ def filter_ids_by_los(
             shooter_tok,
             tok,
             token_runtime.get(tid),
-            pen=pen, ctx=LosContext.build(house_rules, revision=revision))
+            pen=pen, ctx=ctx)
         if los.blocked:
             blocked.append(tid)
         else:
@@ -858,14 +845,11 @@ def dispatch_map_fire(
     abs_impulse: int = 0,
     event_mpc: float | None = None,
     *,
-    house_rules: dict | None = None,
-    revision: int = 0,
+    ctx: LosContext,
 ) -> MapFireOutcome:
     """Route preview to the correct CombatSimulator method."""
-    from phoenix_command.session.domains.house_rules import house_rules_from_dict
 
     runtime = token_runtime or {}
-    rules = house_rules if house_rules is not None else house_rules_from_dict()
     kind = infer_fire_kind(preview.fire_mode, weapon, ammo)
     preview.fire_kind = kind
     shooter_tok = tokens.placements.get(preview.shooter_token_id)
@@ -898,8 +882,7 @@ def dispatch_map_fire(
                 token_runtime=runtime,
                 apply_blast=apply_blast,
                 abs_impulse=abs_impulse,
-                house_rules=rules,
-                revision=revision,
+                ctx=ctx,
             )
         )
 
@@ -916,8 +899,7 @@ def dispatch_map_fire(
             map_state,
             runtime,
             ammo=ammo,
-            house_rules=rules,
-            revision=revision,
+            ctx=ctx,
         )
         for tid in blocked:
             name = (tokens.placements.get(tid) or TokenPlacement(token_id=tid)).character_name or tid
@@ -931,8 +913,7 @@ def dispatch_map_fire(
         tg = _build_target_group(
             primary_ids, preview, tokens, characters, map_state, shooter_tok, runtime,
             weapon=weapon,
-            house_rules=rules,
-            revision=revision,
+            ctx=ctx,
         )
         if not tg:
             outcome.miss_reasons.append("no valid burst targets")
@@ -962,8 +943,7 @@ def dispatch_map_fire(
                 target_tok=tokens.placements.get(tid),
                 token_runtime=runtime,
                 weapon=weapon,
-                house_rules=rules,
-                revision=revision,
+                ctx=ctx,
             )
         outcome.shot_results = CombatSimulator.three_round_burst(
             shooter,
@@ -988,8 +968,7 @@ def dispatch_map_fire(
                 map_state,
                 runtime,
                 ammo=ammo,
-                house_rules=rules,
-                revision=revision,
+                ctx=ctx,
             )
             for sid in sec_blocked:
                 sn = (tokens.placements.get(sid) or TokenPlacement(token_id=sid)).character_name or sid
@@ -1014,8 +993,7 @@ def dispatch_map_fire(
                 target_tok=tokens.placements.get(kid),
                 token_runtime=runtime,
                 weapon=weapon,
-                house_rules=rules,
-                revision=revision,
+                ctx=ctx,
             )
             )
             fronts.append(bool(per.get("is_front", preview.is_front)))
@@ -1032,8 +1010,7 @@ def dispatch_map_fire(
         primary_group = _build_target_group(
             kept_primary, preview, tokens, characters, map_state, shooter_tok, runtime,
             weapon=weapon,
-            house_rules=rules,
-            revision=revision,
+            ctx=ctx,
         )
         pattern_groups: list[TargetGroup] = []
         for pid in kept_primary:
@@ -1046,8 +1023,7 @@ def dispatch_map_fire(
                     map_state,
                     runtime,
                     ammo=ammo,
-                    house_rules=rules,
-                    revision=revision,
+                    ctx=ctx,
                 )
                 for sid in blocked:
                     sn = (tokens.placements.get(sid) or TokenPlacement(token_id=sid)).character_name or sid
@@ -1057,8 +1033,7 @@ def dispatch_map_fire(
                 pg = _build_target_group(
                     sec_ids, preview, tokens, characters, map_state, shooter_tok, runtime,
                     weapon=weapon,
-            house_rules=rules,
-            revision=revision,
+            ctx=ctx,
                 )
                 pattern_groups.append(
                     pg
@@ -1093,8 +1068,7 @@ def dispatch_map_fire(
                 target_tok=tokens.placements.get(tid),
                 token_runtime=runtime,
                 weapon=weapon,
-                house_rules=rules,
-                revision=revision,
+                ctx=ctx,
             )
     result = CombatSimulator.single_shot(
         shooter,
@@ -1120,8 +1094,7 @@ def _build_target_group(
     token_runtime: dict | None = None,
     weapon: Weapon | Grenade | None = None,
     *,
-    house_rules: dict | None = None,
-    revision: int = 0,
+    ctx: LosContext,
 ) -> TargetGroup | None:
     chars, kept, _ = _chars_for_ids(token_ids, tokens, characters)
     if not chars:
@@ -1140,8 +1113,7 @@ def _build_target_group(
                 target_tok=tokens.placements.get(tid),
                 token_runtime=token_runtime,
                 weapon=weapon,
-                house_rules=house_rules,
-                revision=revision,
+                ctx=ctx,
             )
         )
         fronts.append(bool(per.get("is_front", preview.is_front)))
@@ -1162,8 +1134,7 @@ def _build_blast_package(
     explosive_ammo,
     explosive_results: list[ExplosiveShotResult],
     *,
-    house_rules: dict | None = None,
-    revision: int = 0,
+    ctx: LosContext,
 ) -> PendingBlastPackage:
     aim_q, aim_r = preview.aim_q, preview.aim_r
     shooter_tok = tokens.placements.get(preview.shooter_token_id)
@@ -1208,7 +1179,7 @@ def _build_blast_package(
                 ch,
                 runtime.get(tid),
                 explosive_ammo=explosive_ammo,
-                ctx=LosContext.build(house_rules, revision=revision),
+                ctx=ctx,
             )
             specs.append(
                 BlastVictimSpec(
@@ -1244,20 +1215,17 @@ def apply_pending_blast_damage(
     *,
     apply_runtime: bool = True,
     event_mpc: float | None = None,
-    house_rules: dict | None = None,
-    revision: int = 0,
+    ctx: LosContext,
 ) -> list[ShotResult]:
     """Resolve one explosion_damage pass per grenade using derived or overridden mods.
 
     When ``apply_runtime`` is False, only ShotResults are returned (caller / ``_finalize``
     applies knockdowns and wounds once).
     """
-    from phoenix_command.session.domains.house_rules import house_rules_from_dict
 
     shooter_tok = tokens.placements.get(preview.shooter_token_id)
     runtime = token_runtime or {}
     overrides = mod_overrides or {}
-    rules = house_rules if house_rules is not None else house_rules_from_dict()
     results: list[ShotResult] = []
     for blast_pass in package.passes:
         targets, ranges_b, exposures, sp_list, fronts, blast_mods = [], [], [], [], [], []
@@ -1280,8 +1248,7 @@ def apply_pending_blast_damage(
                 shooter_tok=shooter_tok,
                 target_tok=tok,
                 token_runtime=runtime,
-                house_rules=rules,
-                revision=revision,
+                ctx=ctx,
             )
             )
             fronts.append(bool(per.get("is_front", True)))
@@ -1314,8 +1281,7 @@ def _dispatch_explosive(
     apply_blast: bool = True,
     abs_impulse: int = 0,
     *,
-    house_rules: dict | None = None,
-    revision: int = 0,
+    ctx: LosContext,
 ) -> MapFireOutcome:
     aim_q = preview.aim_q
     aim_r = preview.aim_r
@@ -1400,8 +1366,7 @@ def _dispatch_explosive(
         token_runtime or {},
         explosive_ammo,
         outcome.explosive_results,
-        house_rules=house_rules,
-        revision=revision,
+        ctx=ctx,
     )
     outcome.pending_blast = package
     for blast_pass in package.passes:
@@ -1443,8 +1408,7 @@ def _dispatch_explosive(
                 token_runtime,
                 abs_impulse=abs_impulse,
                 apply_runtime=False,
-                house_rules=house_rules,
-                revision=revision,
+                ctx=ctx,
             )
         )
     return outcome

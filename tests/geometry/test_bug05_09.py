@@ -26,7 +26,7 @@ from phoenix_command.session.domains.map_state import (
     MapState,
 )
 from phoenix_command.session.domains.token_state import TokenPlacement
-from phoenix_command.session.game_state import GameState, los_call_kwargs
+from phoenix_command.session.game_state import GameState
 from phoenix_command.simulations.map_cover import gather_barrier_crossings
 from phoenix_command.simulations.map_los import check_los
 from phoenix_command.simulations.map_shot_context import build_map_shot_context
@@ -66,67 +66,102 @@ def test_bug05_geometry_los_off_no_geo_crossings_on_paths():
     assert not any("Geo (" in n for n in los.notes)
 
 
-def test_bug05_ast_all_calls_pass_house_rules():
-    """Every call to a function that takes house_rules must pass it (or **los_call_kwargs)."""
-    root = Path(__file__).resolve().parents[2] / "phoenix_command"
-    funcs_with_hr: set[str] = set()
-    for path in root.rglob("*.py"):
-        # W6a: LosContext.build(house_rules=...) must not register bare name "build"
-        # (collides with unrelated .build() calls). W6d replaces this guard entirely.
-        if path.name == "los_context.py":
-            continue
+_LOS_CTX_MODULES = (
+    "map_cover.py",
+    "map_los.py",
+    "map_shot_context.py",
+    "map_fire_targets.py",
+    "map_blast.py",
+    "map_fire_dispatch.py",
+)
+
+
+_REQUIRED_CTX_FUNCS = frozenset(
+    {
+        "gather_barrier_crossings",
+        "check_los",
+        "build_map_shot_context",
+        "tokens_in_arc",
+        "derive_blast_modifiers",
+        "_cover_from_blast",
+        "enrich_preview_targets",
+        "dispatch_map_fire",
+        "filter_ids_by_los",
+        "resolve_pending_grenade_explosion",
+        "apply_pending_blast_damage",
+        "_barriers_for_pair",
+        "_params_for_target",
+        "_build_target_group",
+        "_build_blast_package",
+        "_dispatch_explosive",
+        "_geo_los_enabled",
+    }
+)
+
+
+def test_bug05_ast_public_apis_require_ctx_not_house_rules():
+    """LOS/fire APIs take required ctx and no house_rules parameter."""
+    root = Path(__file__).resolve().parents[2] / "phoenix_command" / "simulations"
+    bad: list[str] = []
+    for name in _LOS_CTX_MODULES:
+        path = root / name
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
+        for node in tree.body:
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            args = list(node.args.args) + list(node.args.kwonlyargs)
-            if not any(a.arg == "house_rules" for a in args):
+            if node.name not in _REQUIRED_CTX_FUNCS:
                 continue
-            # Skip tiny internal helpers that take house_rules positionally only.
-            non_self = [a.arg for a in args if a.arg != "self"]
-            if non_self == ["house_rules"]:
+            names = [a.arg for a in list(node.args.args) + list(node.args.kwonlyargs)]
+            if "house_rules" in names:
+                bad.append(f"{name}:{node.lineno}:{node.name}: still has house_rules")
+            if "ctx" not in names:
+                bad.append(f"{name}:{node.lineno}:{node.name}: missing ctx")
                 continue
-            funcs_with_hr.add(node.name)
+            for a, d in zip(node.args.kwonlyargs, node.args.kw_defaults):
+                if a.arg == "ctx" and d is not None:
+                    bad.append(f"{name}:{node.lineno}:{node.name}: ctx has default")
+    assert not bad, bad
 
-    missing = []
+
+def test_bug05_house_rules_from_dict_only_in_allowed_modules():
+    """house_rules_from_dict( only in LosContext factory + house_rules/session_meta."""
+    root = Path(__file__).resolve().parents[2] / "phoenix_command"
+    allowed = {
+        root / "simulations" / "los_context.py",
+        root / "session" / "domains" / "house_rules.py",
+        root / "session" / "domains" / "session_meta.py",
+    }
+    offenders: list[str] = []
     for path in root.rglob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            name = None
-            if isinstance(node.func, ast.Name):
-                name = node.func.id
-            elif isinstance(node.func, ast.Attribute):
-                name = node.func.attr
-            if name not in funcs_with_hr:
-                continue
-            kw = {k.arg for k in node.keywords if k.arg}
-            has_explicit = "house_rules" in kw and "revision" in kw
-            has_unpack = any(
-                isinstance(k.value, ast.Call)
-                and (
-                    (isinstance(k.value.func, ast.Name) and k.value.func.id == "los_call_kwargs")
-                    or (
-                        isinstance(k.value.func, ast.Attribute)
-                        and k.value.func.attr == "los_call_kwargs"
-                    )
-                )
-                for k in node.keywords
-                if k.arg is None
-            )
-            if not has_explicit and not has_unpack:
-                missing.append(f"{path.name}:{node.lineno}:{name}")
-    assert not missing, missing
+        text = path.read_text(encoding="utf-8")
+        if "house_rules_from_dict(" not in text:
+            continue
+        if path.resolve() in {p.resolve() for p in allowed}:
+            continue
+        # Count call sites (not def)
+        for i, line in enumerate(text.splitlines(), 1):
+            if "house_rules_from_dict(" in line and "def house_rules_from_dict" not in line:
+                offenders.append(f"{path.relative_to(root)}:{i}")
+    assert not offenders, offenders
 
 
-def test_bug05_los_call_kwargs_from_state():
+def test_bug05_los_call_kwargs_absent():
+    root = Path(__file__).resolve().parents[2] / "phoenix_command"
+    hits = []
+    for path in root.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        if "los_call_kwargs" in text:
+            hits.append(str(path.relative_to(root)))
+    assert not hits, hits
+
+
+def test_bug05_los_context_from_state_propagates_rules_and_revision():
     st = GameState()
     st.meta.house_rules["geometry.los"] = "off"
     st.revision = 7
-    kw = los_call_kwargs(st)
-    assert kw["house_rules"]["geometry.los"] == "off"
-    assert kw["revision"] == 7
+    ctx = st.los_context()
+    assert ctx.house_rules["geometry.los"] == "off"
+    assert ctx.revision == 7
 
 
 def test_bug05_tokens_in_arc_off_no_geo_notes():
