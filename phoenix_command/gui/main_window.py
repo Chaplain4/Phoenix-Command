@@ -2079,16 +2079,16 @@ class MainWindow(QMainWindow):
         )
         if not ok:
             return False, msg
+        fire_warn_tagged = ""
         if fire_warns:
             # One [WARN] prefix; do not duplicate if message already tagged.
             warn_txt = fire_warns[0]
-            tagged = (
+            fire_warn_tagged = (
                 warn_txt
                 if warn_txt.startswith("[WARN]")
                 else f"[WARN] {warn_txt}"
             )
-            self.statusBar().showMessage(tagged)
-            self.combat_log.append_system(tagged)
+            self.combat_log.append_system(fire_warn_tagged)
 
         from phoenix_command.simulations import impulse_fire_queue
         from phoenix_command.models.gear import Grenade
@@ -2136,6 +2136,11 @@ class MainWindow(QMainWindow):
                 self.combat_zone.refresh_cards()
                 self._refresh_selected_stats()
 
+        def _status_with_warn(base: str) -> str:
+            if fire_warn_tagged and "[WARN]" not in base:
+                return f"{base} {fire_warn_tagged}"
+            return base
+
         if preview.tof_impulses and preview.tof_impulses > 0:
             engine = self._combat_engine()
             engine.schedule_projectile(
@@ -2150,7 +2155,11 @@ class MainWindow(QMainWindow):
                 f"Shot in flight: {shooter.name} → {label}, TOF {preview.tof_impulses} impulse(s) "
                 f"(MPC={mpc_stamp:g})"
             )
-            self.statusBar().showMessage(f"Projectile in flight ({preview.tof_impulses} impulses)")
+            self.statusBar().showMessage(
+                _status_with_warn(
+                    f"Projectile in flight ({preview.tof_impulses} impulses)"
+                )
+            )
             self._notify_game_state_changed(domain="impulse_combat", immediate=True)
             return True, "scheduled"
 
@@ -2184,18 +2193,22 @@ class MainWindow(QMainWindow):
             _finish_grenade_hand()
             self._apply_map_fire_outcome(outcome)
             self.hex_map_view._refresh_combat_ui()
+            if fire_warn_tagged:
+                self.statusBar().showMessage(fire_warn_tagged)
             self._notify_game_state_changed(domain="impulse_combat", immediate=True)
             return True, "resolved"
 
         # §5.7: enqueue for end-of-impulse MPC resolution (resolved on Advance Impulse).
         engine = self._combat_engine()
         engine.enqueue_impulse_fire(preview.shooter_token_id, preview, mpc_stamp)
-        self.combat_log.append_system(
-            f"Fire queued for end of impulse at MPC={mpc_stamp:g} ({shooter.name})"
-        )
-        self.statusBar().showMessage(
+        queue_msg = (
             f"Fire queued (MPC={mpc_stamp:g}) — resolves on Advance Impulse"
         )
+        self.combat_log.append_system(
+            f"Fire queued for end of impulse at MPC={mpc_stamp:g} ({shooter.name})"
+            + (f" {fire_warn_tagged}" if fire_warn_tagged else "")
+        )
+        self.statusBar().showMessage(_status_with_warn(queue_msg))
         _finish_grenade_hand()
         self.hex_map_view._refresh_combat_ui()
         self._notify_game_state_changed(domain="impulse_combat", immediate=True)

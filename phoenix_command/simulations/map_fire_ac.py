@@ -238,9 +238,9 @@ def validate_fire_geometry(
         if mode == "warn":
             return FireGeometryGate(
                 ok=True,
-                message="map_unavailable",
+                message="[WARN] Map unavailable — muzzle not checked",
                 reason_code="map_unavailable",
-                warnings=["map_unavailable"],
+                warnings=["[WARN] Map unavailable — muzzle not checked"],
             )
         # block
         return FireGeometryGate(

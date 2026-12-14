@@ -283,8 +283,9 @@ def test_bug07_map_none_warn_ok_with_warning() -> None:
         house_rules={"hr.weapon_sweep": "warn"},
     )
     assert geom.ok is True
-    assert "map_unavailable" in geom.warnings
     assert geom.reason_code == "map_unavailable"
+    assert any("Map unavailable" in w for w in geom.warnings)
+    assert all(w.count("[WARN]") <= 1 for w in geom.warnings)
 
 
 def test_bug07_map_none_no_placement_ok() -> None:

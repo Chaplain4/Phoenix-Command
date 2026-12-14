@@ -180,6 +180,9 @@ def _discover_probe_scripts(bridge: Path) -> list[tuple[str, Path]]:
             continue
         if add_dir.name == "qa-probes-add-r10":
             continue  # already listed explicitly
+        # Superseded by chunk3b/c — stale P7 after Q-pistol canon (−4).
+        if add_dir.name == "qa-probes-add-chunk3":
+            continue
         for script in sorted(add_dir.glob("probe_*.py")):
             if script.name.startswith("_"):
                 continue
