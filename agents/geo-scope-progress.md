@@ -1,13 +1,13 @@
 # Free-geometry / aim-drift — progress
 
 Plan: `.cursor/plans/geo_slice1_chunks_19ee02f3.plan.md`  
-Updated: `2026-12-14T09:26:03Z`
+Updated: `2026-12-14T09:57:39Z`
 
 C1+C2 done. TECHDEBT (id 11) tracks MapInteractionController refactor (W1 overlays/gizmo in_qa; W2 pending). C3 in_progress.
 
 ## Side tracks (TECHDEBT)
 
-- **#11** 🔎 `in_qa` — MapInteractionController / overlays / gizmo (TECHDEBT) (retest `retest-2026-12-12T14-48-39Z`)
+- **#11** 🔎 `in_qa` — MapInteractionController / overlays / gizmo (TECHDEBT) (retest `retest-2026-12-14T09-57-39Z`)
 
 | # | Slice | Status | Title | Z / ids | Done when | Retest |
 |---|-------|--------|-------|---------|-----------|--------|
@@ -21,7 +21,7 @@ C1+C2 done. TECHDEBT (id 11) tracks MapInteractionController refactor (W1 overla
 | **8** | 3 | ⏳ `pending` | offset + hex capacity | Z6, Z7, Z9, Z10 | Z6–Z7, Z9–Z10 | `—` |
 | **9** | 3 | ⏳ `pending` | friendly fire + stray simple | Z18, Z30 | Z18, Z30 (not Z50) | `—` |
 | **10** | 4 | ⏳ `pending` | Phase 4/5 editor/doors/blast | Z8 | Z8 / later editor phases | `—` |
-| **11** | TD | 🔎 `in_qa` | MapInteractionController / overlays / gizmo (TECHDEBT) | TECHDEBT-2026-12-08-refactor-chunk, TD-W1, TD-W2, BUG-2026-12-09-09, BUG-2026-12-09-10 | W1 rebuild_finished+restore_gizmo Pass; W2 gesture/history; -09/-10 closed or re-verified | `retest-2026-12-12T14-48-39Z` |
+| **11** | TD | 🔎 `in_qa` | MapInteractionController / overlays / gizmo (TECHDEBT) | TECHDEBT-2026-12-08-refactor-chunk, TD-W1, TD-W2, BUG-2026-12-09-09, BUG-2026-12-09-10 | W1 rebuild_finished+restore_gizmo Pass; W2 gesture/history; -09/-10 closed or re-verified | `retest-2026-12-14T09-57-39Z` |
 
 **2/11** chunks done (only `done`; in_qa/fail do not count).
 
