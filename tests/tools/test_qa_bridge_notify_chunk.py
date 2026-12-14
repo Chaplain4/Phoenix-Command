@@ -466,6 +466,41 @@ def test_mark_done_pass_promotes_and_advances(progress_files, bridge, monkeypatc
     assert progress.count_done(data) == 2
 
 
+def test_mark_done_accepts_results_map(progress_files, bridge, monkeypatch):
+    """DONE packets may use results: {checklist_id: \"Pass\"} instead of a list."""
+    progress.mark_chunk(2, status="in_qa", retest_id="chunk2-ready-map")
+    ids = ["C2-chunk2", "Z1", "QA-bridge-status"]
+    ready = {
+        "type": "retest_ready",
+        "id": "chunk2-ready-map",
+        "checklist_ids": ids,
+    }
+    (bridge / "retest" / "READY-chunk2-ready-map.json").write_text(
+        json.dumps(ready), encoding="utf-8"
+    )
+    done = {
+        "type": "retest_done",
+        "retest_id": "chunk2-ready-map",
+        "results": {cid: "Pass" for cid in ids},
+    }
+    path = bridge / "retest" / "DONE-map.json"
+    path.write_text(json.dumps(done), encoding="utf-8")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "qa_bridge_notify_chunk.py",
+            "--chunk",
+            "2",
+            "--mark-done",
+            "--qa-done",
+            str(path),
+        ],
+    )
+    assert notify.main() == 0
+    assert progress.chunk_by_id(progress.load_progress(), 2)["status"] == "done"
+
+
 def test_ready_after_fail_in_qa_count_stable(progress_files, bridge, monkeypatch):
     progress.mark_chunk(2, status="fail", summary="failed")
     assert progress.count_done(progress.load_progress()) == 1
