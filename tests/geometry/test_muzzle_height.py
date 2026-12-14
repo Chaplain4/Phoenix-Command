@@ -58,9 +58,8 @@ def test_full_wall_blocks_muzzle() -> None:
 
 def test_window_sill_eps_boundary() -> None:
     m4 = _find("M4A1")
-    z = muzzle_height("standing")  # 1.5
     # Window opening: solid only below sill / above head — model as slab under sill.
-    sill = 1.5
+    sill = muzzle_height("standing")  # 1.5 standing
     below = GeoSegment(
         "sill_body",
         Segment(Vec2(0.25, -1.0), Vec2(0.25, 1.0)),
