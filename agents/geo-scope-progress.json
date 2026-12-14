@@ -1,7 +1,7 @@
 {
   "scope": "free-geometry + aim-drift",
   "plan": ".cursor/plans/geo_slice1_chunks_19ee02f3.plan.md",
-  "updated_at": "2026-12-14T09:57:39Z",
+  "updated_at": "2026-12-14T10:16:00Z",
   "notes": "C1+C2 done. TECHDEBT (id 11) tracks MapInteractionController refactor (W1 overlays/gizmo in_qa; W2 pending). C3 in_progress.",
   "chunks": [
     {
@@ -196,9 +196,9 @@
       "done_when": "W1 rebuild_finished+restore_gizmo Pass; W2 gesture/history; -09/-10 closed or re-verified",
       "days": "parallel",
       "completed_at": null,
-      "retest_id": "retest-2026-12-14T09-57-39Z",
-      "pytest": "1349 passed, 7 deselected (not perf); pytest -m perf: 7 passed (relative ≤1.5×rebuild_full, rebuild_full<1.5s); ruff 0; run_all RESULT match 0 BAD; r10 30+3+2+3 0 BAD; tdw1 52/52; probe_batch_w2w4 40/40; edge_bug11_01_02 28/28; probe_tdw5_extract 98/98; baseline sha 2a1abb69…",
-      "last_summary": "TD-W6 LosContext extract (REQUEST §7): Pre-W6 BUG-2026-12-12-01 (skip done z_ids meta overwrite; restore #2 closing retest; M5/M7/M9b/M9c KILLED) + W6a frozen LosContext+MappingProxyType + golden None/{}/on/off×rev + W6b leaf cover/los/shot/targets + W6c map_blast + W6d dispatch/GUI. Behavior unchanged. house_rules in map_fire_dispatch.py: 42 → 0; house_rules_from_dict fallbacks 6+1 → 1 (LosContext.build only). los_call_kwargs removed. Chunk #2 remains done with chunk2-2026-12-09T08-25-20Z (not overwritten). Chunk #11 in_qa; no --mark-done. W5.5 deferred."
+      "retest_id": "retest-2026-12-14T10-10-44Z",
+      "pytest": "GATES all_green: 1351 passed, 7 deselected; perf 7 passed ratios_ok rebuild_full=176ms; ruff 0; probes run_all+r10+tdw1+batch+bug11+tdw5 0 BAD; baseline 2a1abb69…",
+      "last_summary": "[QA-LIGHT] TD-W6 LosContext extract + Pre-W6 handoff (qa_full_gates). Behavior unchanged; golden stable. GATES-retest-2026-12-14T10-10-44Z.json all_green=true; SYNC-retest-2026-12-14T10-10-44Z.{bundle,tar.gz,sha256}; mutations KILLED (none survived); perf-ab ratios_ok. Chunk #2 meta untouched; #11 in_qa; no --mark-done. W5.5 deferred."
     }
   ],
   "updated": "2026-12-10T12:06:19Z"
