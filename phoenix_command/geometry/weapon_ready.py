@@ -63,6 +63,31 @@ PISTOL_READY: frozenset[WeaponReady] = frozenset(
     }
 )
 
+# Canonical ordered tables for change_weapon_ready (class from held weapon).
+# holstered is a legal target and a legal current for both classes.
+LONG_READY_TARGETS: tuple[WeaponReady, ...] = (
+    WeaponReady.SHOULDERED,
+    WeaponReady.HIGH_READY,
+    WeaponReady.LOW_READY,
+    WeaponReady.COMPRESSED,
+    WeaponReady.HOLSTERED,
+)
+
+PISTOL_READY_TARGETS: tuple[WeaponReady, ...] = (
+    WeaponReady.PISTOL_EXTENDED,
+    WeaponReady.PISTOL_HIGH_READY,
+    WeaponReady.PISTOL_LOW_READY,
+    WeaponReady.PISTOL_COMPRESSED,
+    WeaponReady.HOLSTERED,
+)
+
+
+def allowed_ready_for_weapon(weapon: Weapon | None) -> tuple[WeaponReady, ...]:
+    """Legal target ready poses for the held weapon class (stable order)."""
+    if is_pistol_class(weapon):
+        return PISTOL_READY_TARGETS
+    return LONG_READY_TARGETS
+
 
 @dataclass(frozen=True, slots=True)
 class ReadyPose:

@@ -229,6 +229,25 @@ def validate_fire_geometry(
             message="Weapon holstered — cannot fire",
             reason_code="weapon_holstered",
         )
+    from phoenix_command.simulations.weapon_sweep import weapon_sweep_mode
+
+    mode = weapon_sweep_mode(house_rules)
+    if placement is not None and map_state is None:
+        if mode in ("off", "allow"):
+            return FireGeometryGate(ok=True)
+        if mode == "warn":
+            return FireGeometryGate(
+                ok=True,
+                message="map_unavailable",
+                reason_code="map_unavailable",
+                warnings=["map_unavailable"],
+            )
+        # block
+        return FireGeometryGate(
+            ok=False,
+            message="[BLOCK] Map unavailable for muzzle check",
+            reason_code="map_unavailable",
+        )
     if placement is None or map_state is None:
         return FireGeometryGate(ok=True)
 
@@ -255,7 +274,7 @@ def validate_fire_geometry(
         )
     return FireGeometryGate(
         ok=False,
-        message=gate.message or "Muzzle blocked",
+        message=f"[BLOCK] {gate.message or 'Muzzle blocked'}",
         reason_code=gate.reason_code or "muzzle_blocked",
         blocked_by=list(gate.blocked_by),
     )
@@ -270,7 +289,9 @@ def validate_fire_ac(
     placement: Any = None,
     map_state: Any = None,
     house_rules: dict[str, Any] | None = None,
+    warnings_out: list[str] | None = None,
 ) -> tuple[bool, str]:
+    """Return (ok, message). Warn-mode geometry warnings append to warnings_out."""
     if rt.knockdown_phase == "falling":
         return False, "Knocked off feet this impulse"
     if rt.knockdown_phase == "grounded" and not rt.hands_free:
@@ -279,9 +300,12 @@ def validate_fire_ac(
     total_needed = owed + plan.fire_cost
     if total_needed > rt.ac_remaining:
         if owed > 0:
-            return False, (
-                f"Need {owed:.0f} AC recover + {plan.fire_cost:.0f} AC fire, "
-                f"have {rt.ac_remaining:.1f}"
+            return (
+                False,
+                (
+                    f"Need {owed:.0f} AC recover + {plan.fire_cost:.0f} AC fire, "
+                    f"have {rt.ac_remaining:.1f}"
+                ),
             )
         return False, f"Need {plan.fire_cost:.0f} AC, have {rt.ac_remaining:.1f}"
     if fire_kind in SINGLE_FIRE_KINDS and not rt.weapon_cycled:
@@ -296,9 +320,12 @@ def validate_fire_ac(
         return False, mpc_msg
     if not plan.is_grenade and plan.requested_aim_time > 1:
         if rt.aim_ac_accumulated < plan.requested_aim_time:
-            return False, (
-                f"Need {plan.requested_aim_time} AC aim, "
-                f"have {int(rt.aim_ac_accumulated)}"
+            return (
+                False,
+                (
+                    f"Need {plan.requested_aim_time} AC aim, "
+                    f"have {int(rt.aim_ac_accumulated)}"
+                ),
             )
     geom = validate_fire_geometry(
         rt,
@@ -310,6 +337,8 @@ def validate_fire_ac(
     )
     if not geom.ok:
         return False, geom.message or (geom.reason_code or "Fire blocked")
+    if warnings_out is not None and geom.warnings:
+        warnings_out.extend(geom.warnings)
     return True, ""
 
 

@@ -265,6 +265,13 @@ def _ready_clear_hint(
     return None
 
 
+def _sweep_filter_tip_slide(
+    pens: dict[str, float], *, tip_eps: float
+) -> dict[str, float]:
+    """Sweep-only: tip graze (pen ≤ tip_eps) is not a hit (sliding)."""
+    return {eid: d for eid, d in pens.items() if d > tip_eps}
+
+
 def sweep_weapon(
     center: Vec2,
     angle0: float,
@@ -278,7 +285,7 @@ def sweep_weapon(
     ignore_height: bool = False,
     layer: "MapLayer | None" = None,
 ) -> SweepResult:
-    """Annular sector sweep; allow turn if final clear or non-worsening penetration."""
+    """Annular sector sweep; allow turn iff non-worsening penetration (rule b)."""
     r = parse_weapon_ready(ready) or WeaponReady.SHOULDERED
     if r == WeaponReady.HOLSTERED or weapon is None:
         return SweepResult(blocked=False, message="")
@@ -295,7 +302,9 @@ def sweep_weapon(
     if base.segment is None:
         return SweepResult(blocked=False, message="")
 
-    baseline = _segment_hit_penetrations(
+    pen_eps = max(world.eps_m, 1e-4)
+    tip_eps = max(world.eps_m, GEO_EPS_MIN_M)
+    raw_baseline = _segment_hit_penetrations(
         base.segment,
         world.segments,
         muzzle_z=base.muzzle_z,
@@ -303,11 +312,11 @@ def sweep_weapon(
         ignore_height=ignore_height,
         layer=layer,
     )
+    baseline = _sweep_filter_tip_slide(raw_baseline, tip_eps=tip_eps)
     angles = _sample_angles(angle0, angle1)
-    pen_eps = max(world.eps_m, 1e-4)
 
-    # Sample all poses (include end).
-    sample_pens: list[dict[str, float] | None] = []
+    # Sample all poses (include end); tip-slide filter matches baseline.
+    sample_pens: list[dict[str, float]] = []
     for ang in angles:
         ws = weapon_segment(
             center, ang, weapon, r, stance, right_handed=right_handed
@@ -315,32 +324,22 @@ def sweep_weapon(
         if ws.segment is None:
             sample_pens.append({})
             continue
-        sample_pens.append(
-            _segment_hit_penetrations(
-                ws.segment,
-                world.segments,
-                muzzle_z=ws.muzzle_z,
-                eps=world.eps_m,
-                ignore_height=ignore_height,
-                layer=layer,
-            )
+        raw = _segment_hit_penetrations(
+            ws.segment,
+            world.segments,
+            muzzle_z=ws.muzzle_z,
+            eps=world.eps_m,
+            ignore_height=ignore_height,
+            layer=layer,
         )
+        sample_pens.append(_sweep_filter_tip_slide(raw, tip_eps=tip_eps))
 
-    end_pens = sample_pens[-1] if sample_pens else {}
-    # (a) Final pose clear → allowed (even if mid samples worsen).
-    if not end_pens:
-        return SweepResult(
-            blocked=False,
-            max_free_turn_deg=abs(math.degrees(delta)),
-        )
-
-    # (b) Non-worsening vs start on every sample, and no new element ids.
+    # (b) Non-worsening vs start on every sample i≥1, and no new element ids.
+    # No early exit on final-clear (removed rule a — mid-arc walls must block).
     first_bad_i: int | None = None
     block_ids: list[str] = []
     for i, pens in enumerate(sample_pens):
-        pens = pens or {}
         if i == 0:
-            # Start pose is the baseline; never mark i=0 as the block sample.
             continue
         new_ids = [eid for eid in pens if eid not in baseline]
         worsened = [
@@ -354,7 +353,6 @@ def sweep_weapon(
                 block_ids = new_ids or worsened
 
     if first_bad_i is None:
-        # End still hits but never worsened / no new ids → allowed.
         return SweepResult(
             blocked=False,
             max_free_turn_deg=abs(math.degrees(delta)),

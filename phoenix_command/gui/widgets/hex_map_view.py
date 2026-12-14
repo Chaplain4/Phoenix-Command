@@ -155,6 +155,7 @@ class HexMapView(QWidget):
         self._target_overlay_items: list = []
         self._in_redraw = False
         self._combat_callbacks = None  # set by main window
+        self._held_weapon_provider = None  # token_id -> Weapon | None
         # Debounce combat wheel facing so 60–120° is one Table 7B action (1 AC).
         self._facing_wheel_accum = 0
         self._facing_wheel_token: str | None = None
@@ -2041,6 +2042,17 @@ class HexMapView(QWidget):
         self._combat_callbacks = provider
         self._refresh_combat_ui()
 
+    def set_held_weapon_provider(self, provider) -> None:
+        """Callable(token_id) -> Weapon | None for change_weapon_ready class menu."""
+        self._held_weapon_provider = provider
+        self._refresh_combat_ui()
+
+    def _sync_held_weapon_for_ready(self, token_id: str | None) -> None:
+        weapon = None
+        if token_id and self._held_weapon_provider is not None:
+            weapon = self._held_weapon_provider(token_id)
+        self._combat_bar.set_held_weapon_for_ready(weapon)
+
     def _refresh_combat_ui(self) -> None:
         labels: dict[str, str] = {}
         for tid, tok in self._scene.token_state.placements.items():
@@ -2063,6 +2075,7 @@ class HexMapView(QWidget):
             self._impulse_combat.selected_token_id = sel
             self._scene.set_selected_token_id(sel)
             self._combat_bar.select_token(sel)
+            self._sync_held_weapon_for_ready(sel)
             if self._combat_callbacks:
                 self._combat_bar.set_available_actions(self._combat_callbacks(sel))
         else:
@@ -2071,6 +2084,7 @@ class HexMapView(QWidget):
             self._scene.set_selected_token_id(None)
             # Defence in depth: set_tokens({}) already clears; pin bar selection.
             self._combat_bar._selected_token_id = None
+            self._sync_held_weapon_for_ready(None)
             self._combat_bar.set_available_actions([])
             self.combat_token_changed.emit("")
         self._refresh_route_overlay()
@@ -2125,6 +2139,7 @@ class HexMapView(QWidget):
         self._impulse_combat.selected_token_id = token_id
         self._selected_token_id = token_id
         self._scene.set_selected_token_id(token_id)
+        self._sync_held_weapon_for_ready(token_id)
         if self._combat_callbacks:
             self._combat_bar.set_available_actions(self._combat_callbacks(token_id))
         rt = self._impulse_combat.token_runtime.get(token_id)

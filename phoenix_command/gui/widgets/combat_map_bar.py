@@ -36,7 +36,7 @@ class CombatMapBar(QWidget):
         self._available_actions: list[tuple[str, str, float | str]] = []
         self._all_actions: list[tuple[str, str, float | str]] = []
         self._selected_token_id: str | None = None
-        self._ready_poses_pistol = False
+        self._held_weapon_for_ready = None  # Weapon | None for change_weapon_ready dialog
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -154,9 +154,9 @@ class CombatMapBar(QWidget):
         self.setMinimumWidth(0)
         self.setVisible(False)
 
-    def set_ready_poses_pistol(self, is_pistol: bool) -> None:
-        """Hint for change_weapon_ready dialog when current ready is holstered."""
-        self._ready_poses_pistol = bool(is_pistol)
+    def set_held_weapon_for_ready(self, weapon) -> None:
+        """Held weapon for change_weapon_ready class-legal pose list."""
+        self._held_weapon_for_ready = weapon
 
     def set_host(self, is_host: bool) -> None:
         self._is_host = is_host
@@ -345,20 +345,13 @@ class CombatMapBar(QWidget):
             from PyQt6.QtWidgets import QInputDialog
 
             from phoenix_command.geometry.weapon_ready import (
-                LONG_READY,
-                PISTOL_READY,
+                allowed_ready_for_weapon,
                 parse_weapon_ready,
             )
 
             rt = self._impulse_combat.token_runtime.get(self._selected_token_id or "")
             cur = parse_weapon_ready(getattr(rt, "weapon_ready", None)) if rt else None
-            if cur in PISTOL_READY:
-                poses = PISTOL_READY
-            elif cur in LONG_READY:
-                poses = LONG_READY
-            else:
-                # Holstered / unknown: offer long poses; pistol sessions use pistol ready ids.
-                poses = PISTOL_READY if getattr(self, "_ready_poses_pistol", False) else LONG_READY
+            poses = allowed_ready_for_weapon(self._held_weapon_for_ready)
             choices = [p.value for p in poses if cur is None or p != cur]
             if not choices:
                 return

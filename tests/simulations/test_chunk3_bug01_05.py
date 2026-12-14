@@ -381,7 +381,7 @@ def test_turn_away_from_wall_when_muzzle_starts_inside_allowed() -> None:
     from phoenix_command.geometry.world import GeoSegment
 
     grid = HexGridConfig()
-    # Wall ahead; start facing into it, turn away (negative)
+    # Wall ahead; start facing into it, turn away (+π/2) — pens decrease under (b).
     world = GeoWorld(
         revision=0,
         grid=grid,
@@ -398,12 +398,39 @@ def test_turn_away_from_wall_when_muzzle_starts_inside_allowed() -> None:
     away = sweep_weapon(
         Vec2(0.0, 0.0),
         0.0,
-        -math.pi / 2,
+        math.pi / 2,
         m4,
         WeaponReady.SHOULDERED,
         world,
     )
     assert away.blocked is False
+
+
+def test_turn_into_shoulder_deepens_pen_blocked() -> None:
+    """Same soft-lock start; −π/2 grows pen via shoulder offset → block under (b)."""
+    from phoenix_command.geometry.primitives import Segment
+    from phoenix_command.geometry.world import GeoSegment
+
+    grid = HexGridConfig()
+    world = GeoWorld(
+        revision=0,
+        grid=grid,
+        segments=[
+            GeoSegment("front", Segment(Vec2(0.3, -2.0), Vec2(0.3, 2.0))),
+        ],
+        eps_m=1e-6,
+    )
+    m4 = _find("M4A1")
+    deepen = sweep_weapon(
+        Vec2(0.0, 0.0),
+        0.0,
+        -math.pi / 2,
+        m4,
+        WeaponReady.SHOULDERED,
+        world,
+    )
+    assert deepen.blocked is True
+    assert "max free turn" in (deepen.message or "").lower()
 
 
 def test_turn_along_same_wall_deeper_blocked() -> None:

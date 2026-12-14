@@ -1460,7 +1460,7 @@ class ImpulseCombatEngine:
         )
         if warnings:
             result.warnings = list(result.warnings) + warnings
-            if result.message:
+            if result.message and "[WARN]" not in result.message:
                 result.message = f"{result.message} [WARN] {warnings[0]}"
         return result
 
@@ -1475,6 +1475,16 @@ class ImpulseCombatEngine:
         weapon = self._held_weapon(char, rt) if char else None
         if weapon is None and new_ready != WeaponReady.HOLSTERED:
             return ActionResult(False, "No weapon held")
+        from phoenix_command.geometry.weapon_ready import allowed_ready_for_weapon
+
+        allowed = allowed_ready_for_weapon(weapon)
+        if new_ready not in allowed:
+            return ActionResult(
+                False,
+                f"[BLOCK] Ready pose {new_ready.value} not legal for held weapon",
+                0.0,
+                reason_code="ready_class_mismatch",
+            )
         gate = check_ready_change(
             placement,
             rt,

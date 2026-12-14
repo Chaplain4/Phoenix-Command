@@ -229,6 +229,7 @@ class MainWindow(QMainWindow):
         self.hex_map_view.combat_token_changed.connect(self._select_character_for_token)
         self.hex_map_view.status_message.connect(self.statusBar().showMessage)
         self.hex_map_view.set_action_provider(self._token_available_actions)
+        self.hex_map_view.set_held_weapon_provider(self._held_weapon_for_token)
         self._shot_preview_dialog = None
         self._center_tabs.addTab(self.combat_zone, "Combat")
         self._center_tabs.addTab(self.hex_map_view, "Map")
@@ -1287,6 +1288,13 @@ class MainWindow(QMainWindow):
         """Solo (None) and host may resolve combat; guests only send intents."""
         return self._session_role != "guest"
 
+    def _live_map_state(self):
+        """Authoritative map from the view (offline/fresh session may leave state.map None)."""
+        live = self.hex_map_view.get_map_state()
+        if live is not None:
+            self._game_bridge.state.map = live
+        return live
+
     def _combat_engine(self) -> ImpulseCombatEngine:
         tokens = self.hex_map_view.get_token_state()
         ic = self.hex_map_view.get_impulse_combat_state()
@@ -1295,7 +1303,7 @@ class MainWindow(QMainWindow):
         engine = ImpulseCombatEngine(
             ic,
             tokens,
-            self._game_bridge.state.map or self.hex_map_view.get_map_state(),
+            self._live_map_state(),
             self._characters_by_name(),
         )
         engine._set_house_rules(dict(self._game_bridge.state.meta.house_rules))
@@ -1306,6 +1314,16 @@ class MainWindow(QMainWindow):
         if self._session_role == "guest":
             actions = [a for a in actions if a[0] != "set_medical_aid"]
         return actions
+
+    def _held_weapon_for_token(self, token_id: str):
+        """Held weapon for CombatMapBar change_weapon_ready class-legal menu."""
+        engine = self._combat_engine()
+        tok = engine.tokens.placements.get(token_id)
+        if tok is None:
+            return None
+        rt = engine.get_runtime(token_id)
+        char = engine.characters.get(tok.character_name or "")
+        return ImpulseCombatEngine._held_weapon(char, rt)
 
     def _apply_combat_action(
         self,
@@ -1434,10 +1452,12 @@ class MainWindow(QMainWindow):
                         token_id, action, args, self._player_id, is_host=True
                     )
         msg = result.message if result.message else "Action applied"
-        if getattr(result, "warnings", None):
-            msg = f"{msg} | " + " | ".join(result.warnings)
+        # Avoid doubling [WARN] when engine already tagged the message.
+        if getattr(result, "warnings", None) and "[WARN]" not in msg:
+            msg = f"{msg} [WARN] {result.warnings[0]}"
         if not result.success and getattr(result, "reason_code", None):
-            msg = f"[{result.reason_code}] {msg}"
+            if f"[{result.reason_code}]" not in msg:
+                msg = f"[{result.reason_code}] {msg}"
         self.statusBar().showMessage(msg)
         self.combat_log.append_system(msg)
         if action == "pick_up_grenade" and result.success:
@@ -2044,17 +2064,31 @@ class MainWindow(QMainWindow):
             weapon,
             house_rules=dict(self._game_bridge.state.meta.house_rules),
         )
+        house_rules = dict(self._game_bridge.state.meta.house_rules)
+        live_map = self._live_map_state()
+        fire_warns: list[str] = []
         ok, msg = validate_fire_ac(
             plan,
             shooter_rt,
             fire_kind,
             weapon=weapon,
             placement=shooter_tok,
-            map_state=self._game_bridge.state.map,
-            house_rules=dict(self._game_bridge.state.meta.house_rules),
+            map_state=live_map,
+            house_rules=house_rules,
+            warnings_out=fire_warns,
         )
         if not ok:
             return False, msg
+        if fire_warns:
+            # One [WARN] prefix; do not duplicate if message already tagged.
+            warn_txt = fire_warns[0]
+            tagged = (
+                warn_txt
+                if warn_txt.startswith("[WARN]")
+                else f"[WARN] {warn_txt}"
+            )
+            self.statusBar().showMessage(tagged)
+            self.combat_log.append_system(tagged)
 
         from phoenix_command.simulations import impulse_fire_queue
         from phoenix_command.models.gear import Grenade
@@ -2212,6 +2246,30 @@ class MainWindow(QMainWindow):
             )
             return
 
+        # Re-check muzzle/holstered at resolve time (map may have changed).
+        from phoenix_command.simulations.map_fire_ac import validate_fire_geometry
+
+        house_rules = dict(self._game_bridge.state.meta.house_rules)
+        live_map = self._live_map_state()
+        geom = validate_fire_geometry(
+            shooter_rt,
+            preview.fire_kind or "single",
+            weapon,
+            placement=shooter_tok,
+            map_state=live_map,
+            house_rules=house_rules,
+        )
+        if not geom.ok:
+            self.combat_log.append_system(
+                f"Fire cancelled (MPC={pf.mpc_stamp:g}): "
+                f"{geom.message or geom.reason_code or 'geometry'}"
+            )
+            return
+        if geom.warnings:
+            w0 = geom.warnings[0]
+            tagged = w0 if w0.startswith("[WARN]") else f"[WARN] {w0}"
+            self.combat_log.append_system(tagged)
+
         impulse_fire_queue.apply_mpc_injury_modifiers_to_preview(preview, alm_penalty)
 
         outcome = self._dispatch_map_fire_with_blast_review(
@@ -2221,7 +2279,7 @@ class MainWindow(QMainWindow):
             ammo,
             tokens,
             chars,
-            self.hex_map_view.get_map_state(),
+            live_map,
             ic.token_runtime,
             interactive=interactive,
             event_mpc=pf.mpc_stamp,
