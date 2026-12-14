@@ -337,12 +337,10 @@ def sweep_weapon(
     # (b) Non-worsening vs start on every sample, and no new element ids.
     first_bad_i: int | None = None
     block_ids: list[str] = []
-    last_free_i = 0
     for i, pens in enumerate(sample_pens):
         pens = pens or {}
         if i == 0:
             # Start pose is the baseline; never mark i=0 as the block sample.
-            last_free_i = 0
             continue
         new_ids = [eid for eid in pens if eid not in baseline]
         worsened = [
@@ -354,10 +352,6 @@ def sweep_weapon(
             if first_bad_i is None:
                 first_bad_i = i
                 block_ids = new_ids or worsened
-            # keep scanning to compute free_frac from last good sample
-        else:
-            if first_bad_i is None:
-                last_free_i = i
 
     if first_bad_i is None:
         # End still hits but never worsened / no new ids → allowed.

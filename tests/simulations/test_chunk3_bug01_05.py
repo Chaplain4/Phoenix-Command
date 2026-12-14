@@ -11,7 +11,6 @@ from phoenix_command.geometry.weapon import muzzle_blocked, sweep_weapon
 from phoenix_command.geometry.weapon_ready import WeaponReady
 from phoenix_command.geometry.world import GeoWorld
 from phoenix_command.models.character import Character
-from phoenix_command.models.enums import SituationStanceModifier4B
 from phoenix_command.models.gear import Weapon
 import phoenix_command.item_database.weapons as wm
 from phoenix_command.session.domains.impulse_combat_state import (
