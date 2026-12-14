@@ -109,7 +109,6 @@ def _with_token_obstacles(
         return world
     from phoenix_command.geometry.body import footprint_segments
     from phoenix_command.geometry.weapon_ready import WeaponReady, parse_weapon_ready
-    from phoenix_command.simulations.firing_stance import current_weapon_ready
 
     ignore = set(ignore_token_ids or ())
     ignore.add(shooter.token_id)

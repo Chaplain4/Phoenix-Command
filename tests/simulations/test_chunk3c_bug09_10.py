@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import math
 
-import pytest
-
 from phoenix_command.geometry.primitives import Segment, Vec2
 from phoenix_command.geometry.weapon import muzzle_blocked, sweep_weapon, weapon_segment
-from phoenix_command.geometry.weapon_ready import PISTOL_READY_TARGETS, WeaponReady
+from phoenix_command.geometry.weapon_ready import WeaponReady
 from phoenix_command.geometry.world import GeoSegment, GeoWorld
 from phoenix_command.models.character import Character
 from phoenix_command.models.gear import Weapon
