@@ -1,0 +1,54 @@
+{
+  "None|0": {
+    "kind": "single",
+    "n_shot_results": 0,
+    "miss_reasons": [
+      "no LOS → Target"
+    ]
+  },
+  "None|3": {
+    "kind": "single",
+    "n_shot_results": 0,
+    "miss_reasons": [
+      "no LOS → Target"
+    ]
+  },
+  "empty|0": {
+    "kind": "single",
+    "n_shot_results": 0,
+    "miss_reasons": [
+      "no LOS → Target"
+    ]
+  },
+  "empty|3": {
+    "kind": "single",
+    "n_shot_results": 0,
+    "miss_reasons": [
+      "no LOS → Target"
+    ]
+  },
+  "on|0": {
+    "kind": "single",
+    "n_shot_results": 0,
+    "miss_reasons": [
+      "no LOS → Target"
+    ]
+  },
+  "on|3": {
+    "kind": "single",
+    "n_shot_results": 0,
+    "miss_reasons": [
+      "no LOS → Target"
+    ]
+  },
+  "off|0": {
+    "kind": "single",
+    "n_shot_results": 1,
+    "miss_reasons": []
+  },
+  "off|3": {
+    "kind": "single",
+    "n_shot_results": 1,
+    "miss_reasons": []
+  }
+}
