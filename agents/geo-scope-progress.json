@@ -1,7 +1,7 @@
 {
   "scope": "free-geometry + aim-drift",
   "plan": ".cursor/plans/geo_slice1_chunks_19ee02f3.plan.md",
-  "updated_at": "2026-12-14T13:56:44Z",
+  "updated_at": "2026-12-14T14:44:13Z",
   "notes": "C1+C2 done. TECHDEBT (id 11) tracks MapInteractionController refactor (W1 overlays/gizmo in_qa; W2 pending). C3 in_progress.",
   "chunks": [
     {
@@ -59,9 +59,9 @@
       "done_when": "sweep + change_weapon_ready + 4B penalties; corridor golden; no Aim gate / draw→compressed",
       "days": "4–5",
       "completed_at": null,
-      "retest_id": "chunk3-2026-12-14T13-56-44Z",
-      "pytest": "1458 passed, 7 deselected",
-      "last_summary": "[QA-FULL] Chunk #3 FAIL red→green: BUG-2026-12-14-01…05 + M1–M5 + Arthur Q-pistol (−4). base_rev=73a2624. GATES-retest-chunk3-fail-2026-12-14.json all_green=true. probe_chunk3 ok=39 bad=2 (notes: P7 Q-pistol −4 vs probe −6; P3 soft-lock final-clear allows corridor 120° turn-away; Z4/Z5a radius golden unchanged). Mutations all KILLED. SYNC-chunk3-fail-2026-12-14.{bundle,tar.gz,sha256}. No --mark-done."
+      "retest_id": "chunk3-2026-12-14T14-44-13Z",
+      "pytest": "1495 passed, 7 deselected",
+      "last_summary": "[QA-FULL] Chunk #3b FAIL: BUG-06…08 + Q1b/Q3b/Q11 + minors. Drop sweep rule (a); tip-slide; _live_map_state; map_unavailable under block; ready class tables. base_rev=95655d4. GATES-retest-chunk3b-2026-12-14T14-39-17Z.json all_green=true. probe_chunk3b SUMMARY ok=53 bad=0. Mutations A–D all KILLED (perf-logs/chunk3b-2026-12-14T14-39-17Z/mutations.txt). SYNC-chunk3b-2026-12-14.{bundle,tar.gz,sha256}. No --mark-done."
     },
     {
       "id": 4,
