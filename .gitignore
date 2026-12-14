@@ -49,3 +49,6 @@ htmlcov/
 # OS
 .DS_Store
 Thumbs.db
+# Local QA gate scratch (real bridge is %LOCALAPPDATA%\PhoenixQA\qa-bridge)
+bridge/
+
