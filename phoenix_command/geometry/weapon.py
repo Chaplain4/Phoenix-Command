@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Iterable
+from typing import TYPE_CHECKING, Iterable
 
 from phoenix_command.geometry.primitives import GEO_EPS_MIN_M, Segment, Vec2, segment_intersection
 from phoenix_command.geometry.weapon_ready import (
@@ -19,6 +19,9 @@ from phoenix_command.geometry.weapon_ready import (
 from phoenix_command.geometry.world import GeoSegment, GeoWorld
 from phoenix_command.models.gear import Weapon
 from phoenix_command.simulations.map_cover import muzzle_height as stance_muzzle_height
+
+if TYPE_CHECKING:
+    from phoenix_command.session.domains.map_state import MapLayer
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +49,7 @@ class SweepResult:
     max_free_turn_deg: float | None = None
     message: str = ""
     hits: list[SweepHit] = field(default_factory=list)
+    hint_ready: str | None = None
 
 
 @dataclass
@@ -68,11 +72,10 @@ def _cache_key(
 @lru_cache(maxsize=256)
 def _cached_reach_dz(weapon_id: str, length_m: float, ready: str) -> tuple[float, float] | None:
     """Cache reach/dz by weapon identity (pose math only)."""
-    # Reconstruct pose without Weapon object using length override via synthetic.
     r = parse_weapon_ready(ready)
     if r is None or r == WeaponReady.HOLSTERED:
         return None
-    from phoenix_command.geometry.weapon_ready import _long_pose, _pistol_pose, LONG_READY, PISTOL_READY
+    from phoenix_command.geometry.weapon_ready import LONG_READY, PISTOL_READY, _long_pose, _pistol_pose
 
     if r in LONG_READY:
         pose = _long_pose(r, length_m)
@@ -89,7 +92,6 @@ def clear_weapon_geom_cache() -> None:
 
 def shoulder_pivot(center: Vec2, facing_rad: float, *, right_handed: bool = True) -> Vec2:
     """Shoulder point 0.15 m lateral from token center."""
-    # Facing is barrel direction; lateral is +90° (right) or −90° (left).
     side = facing_rad + (math.pi / 2.0 if right_handed else -math.pi / 2.0)
     return Vec2(
         center.x + SHOULDER_OFFSET_M * math.cos(side),
@@ -153,6 +155,60 @@ def _sample_angles(a0: float, a1: float, step_deg: float = 2.0) -> list[float]:
     return [a0 + delta * (i / n) for i in range(n + 1)]
 
 
+def _muzzle_in_gaps(
+    muzzle_z: float,
+    gaps: list[tuple[float, float]],
+    eps: float,
+) -> bool:
+    for z0, z1 in gaps:
+        lo, hi = (z0, z1) if z0 <= z1 else (z1, z0)
+        if lo - eps <= muzzle_z <= hi + eps:
+            return True
+    return False
+
+
+def _segment_hit_penetrations(
+    seg: Segment,
+    walls: Iterable[GeoSegment],
+    *,
+    muzzle_z: float,
+    eps: float,
+    ignore_height: bool = False,
+    layer: "MapLayer | None" = None,
+) -> dict[str, float]:
+    """Map element_id → penetration depth past first hit (m toward muzzle)."""
+    from phoenix_command.geometry.los import opening_gaps
+
+    out: dict[str, float] = {}
+    seg_len = max(seg.length(), GEO_EPS_MIN_M)
+    for g in walls:
+        if not g.blocks_movement:
+            continue
+        if not ignore_height:
+            if muzzle_z < g.z_low - eps or muzzle_z > g.z_high + eps:
+                continue
+        hit = segment_intersection(seg, g.segment, eps=eps)
+        if hit is None:
+            continue
+        t, u = hit
+        # Polyline parameter for opening gaps
+        s_along = float(g.along_s0) + float(u) * (float(g.along_s1) - float(g.along_s0))
+        gaps = opening_gaps(
+            layer,
+            g.element_id,
+            g.z_low,
+            g.z_high,
+            s_along=s_along,
+        )
+        if gaps and _muzzle_in_gaps(muzzle_z, gaps, eps):
+            continue
+        penetration = max(0.0, (1.0 - float(t)) * seg_len)
+        prev = out.get(g.element_id, 0.0)
+        if penetration > prev:
+            out[g.element_id] = penetration
+    return out
+
+
 def _segment_hits_walls(
     seg: Segment,
     walls: Iterable[GeoSegment],
@@ -160,17 +216,53 @@ def _segment_hits_walls(
     muzzle_z: float,
     eps: float,
     ignore_height: bool = False,
+    layer: "MapLayer | None" = None,
 ) -> list[str]:
-    hits: list[str] = []
-    for g in walls:
-        if not g.blocks_movement:
-            continue
-        if not ignore_height:
-            if muzzle_z < g.z_low - eps or muzzle_z > g.z_high + eps:
-                continue
-        if segment_intersection(seg, g.segment, eps=eps) is not None:
-            hits.append(g.element_id)
-    return hits
+    return list(
+        _segment_hit_penetrations(
+            seg,
+            walls,
+            muzzle_z=muzzle_z,
+            eps=eps,
+            ignore_height=ignore_height,
+            layer=layer,
+        ).keys()
+    )
+
+
+def _ready_clear_hint(
+    center: Vec2,
+    angle1: float,
+    weapon: Weapon | None,
+    world: GeoWorld,
+    stance: str,
+    *,
+    right_handed: bool,
+    layer: "MapLayer | None",
+    is_pistol: bool,
+) -> str | None:
+    from phoenix_command.geometry.weapon_ready import WeaponReady as WR
+    from phoenix_command.geometry.weapon_ready import is_pistol_class
+
+    candidates = (
+        [WR.PISTOL_COMPRESSED, WR.PISTOL_HIGH_READY, WR.PISTOL_LOW_READY]
+        if is_pistol or is_pistol_class(weapon)
+        else [WR.HIGH_READY, WR.COMPRESSED, WR.LOW_READY]
+    )
+    for cand in candidates:
+        mz = muzzle_blocked(
+            center,
+            angle1,
+            weapon,
+            cand,
+            world,
+            stance,
+            right_handed=right_handed,
+            layer=layer,
+        )
+        if not mz.blocked:
+            return cand.value
+    return None
 
 
 def sweep_weapon(
@@ -184,8 +276,9 @@ def sweep_weapon(
     *,
     right_handed: bool = True,
     ignore_height: bool = False,
+    layer: "MapLayer | None" = None,
 ) -> SweepResult:
-    """Annular sector sweep against movement-blocking geo segments."""
+    """Annular sector sweep; allow turn if final clear or non-worsening penetration."""
     r = parse_weapon_ready(ready) or WeaponReady.SHOULDERED
     if r == WeaponReady.HOLSTERED or weapon is None:
         return SweepResult(blocked=False, message="")
@@ -202,43 +295,105 @@ def sweep_weapon(
     if base.segment is None:
         return SweepResult(blocked=False, message="")
 
-    blocked_ids: list[str] = []
-    free_frac = 1.0
+    baseline = _segment_hit_penetrations(
+        base.segment,
+        world.segments,
+        muzzle_z=base.muzzle_z,
+        eps=world.eps_m,
+        ignore_height=ignore_height,
+        layer=layer,
+    )
     angles = _sample_angles(angle0, angle1)
-    for i, ang in enumerate(angles):
+    pen_eps = max(world.eps_m, 1e-4)
+
+    # Sample all poses (include end).
+    sample_pens: list[dict[str, float] | None] = []
+    for ang in angles:
         ws = weapon_segment(
             center, ang, weapon, r, stance, right_handed=right_handed
         )
         if ws.segment is None:
+            sample_pens.append({})
             continue
-        hits = _segment_hits_walls(
-            ws.segment,
-            world.segments,
-            muzzle_z=ws.muzzle_z,
-            eps=world.eps_m,
-            ignore_height=ignore_height,
+        sample_pens.append(
+            _segment_hit_penetrations(
+                ws.segment,
+                world.segments,
+                muzzle_z=ws.muzzle_z,
+                eps=world.eps_m,
+                ignore_height=ignore_height,
+                layer=layer,
+            )
         )
-        if hits:
-            blocked_ids = hits
-            free_frac = i / max(1, len(angles) - 1)
-            break
 
-    if not blocked_ids:
-        return SweepResult(blocked=False, max_free_turn_deg=abs(math.degrees(delta)))
+    end_pens = sample_pens[-1] if sample_pens else {}
+    # (a) Final pose clear → allowed (even if mid samples worsen).
+    if not end_pens:
+        return SweepResult(
+            blocked=False,
+            max_free_turn_deg=abs(math.degrees(delta)),
+        )
 
+    # (b) Non-worsening vs start on every sample, and no new element ids.
+    first_bad_i: int | None = None
+    block_ids: list[str] = []
+    last_free_i = 0
+    for i, pens in enumerate(sample_pens):
+        pens = pens or {}
+        if i == 0:
+            # Start pose is the baseline; never mark i=0 as the block sample.
+            last_free_i = 0
+            continue
+        new_ids = [eid for eid in pens if eid not in baseline]
+        worsened = [
+            eid
+            for eid, depth in pens.items()
+            if eid in baseline and depth > baseline[eid] + pen_eps
+        ]
+        if new_ids or worsened:
+            if first_bad_i is None:
+                first_bad_i = i
+                block_ids = new_ids or worsened
+            # keep scanning to compute free_frac from last good sample
+        else:
+            if first_bad_i is None:
+                last_free_i = i
+
+    if first_bad_i is None:
+        # End still hits but never worsened / no new ids → allowed.
+        return SweepResult(
+            blocked=False,
+            max_free_turn_deg=abs(math.degrees(delta)),
+        )
+
+    n = max(1, len(angles) - 1)
+    free_frac = max(0.0, (first_bad_i - 1) / n)
     max_free = abs(math.degrees(delta)) * free_frac
-    label = blocked_ids[0]
+    hint = _ready_clear_hint(
+        center,
+        angle1,
+        weapon,
+        world,
+        stance,
+        right_handed=right_handed,
+        layer=layer,
+        is_pistol=False,
+    )
+    label = block_ids[0] if block_ids else "wall"
     msg = (
         f"Turn blocked: barrel would hit {label}; "
         f"max free turn {max_free:.0f}°"
     )
+    if hint:
+        msg += f"; {hint} would clear"
     return SweepResult(
         blocked=True,
-        blocked_by=list(dict.fromkeys(blocked_ids)),
+        blocked_by=list(dict.fromkeys(block_ids)),
         reason_code="sweep_blocked",
         max_free_turn_deg=max_free,
         message=msg,
-        hits=[SweepHit(eid) for eid in blocked_ids],
+        hits=[SweepHit(eid) for eid in block_ids],
+        hint_ready=hint,
     )
 
 
@@ -252,6 +407,7 @@ def muzzle_blocked(
     *,
     right_handed: bool = True,
     ignore_height: bool = False,
+    layer: "MapLayer | None" = None,
 ) -> MuzzleResult:
     """True if shoulder→muzzle crosses a movement-blocking barrier at muzzle height."""
     r = parse_weapon_ready(ready) or WeaponReady.SHOULDERED
@@ -270,6 +426,7 @@ def muzzle_blocked(
         muzzle_z=ws.muzzle_z,
         eps=max(world.eps_m, GEO_EPS_MIN_M),
         ignore_height=ignore_height,
+        layer=layer,
     )
     if not hits:
         return MuzzleResult(blocked=False)
@@ -290,6 +447,7 @@ def ready_blocked(
     stance: str = "standing",
     *,
     right_handed: bool = True,
+    layer: "MapLayer | None" = None,
 ) -> MuzzleResult:
     """Target ready pose physically possible (segment clear at new height)."""
     r = parse_weapon_ready(new_ready)
@@ -302,7 +460,14 @@ def ready_blocked(
     if r == WeaponReady.HOLSTERED:
         return MuzzleResult(blocked=False)
     mz = muzzle_blocked(
-        center, facing_rad, weapon, r, world, stance, right_handed=right_handed
+        center,
+        facing_rad,
+        weapon,
+        r,
+        world,
+        stance,
+        right_handed=right_handed,
+        layer=layer,
     )
     if mz.blocked:
         return MuzzleResult(
@@ -322,8 +487,12 @@ def max_free_turn_deg(
     ready: WeaponReady | str,
     world: GeoWorld | None,
     stance: str = "standing",
+    *,
+    layer: "MapLayer | None" = None,
 ) -> float:
-    res = sweep_weapon(center, angle0, angle1, weapon, ready, world, stance)
+    res = sweep_weapon(
+        center, angle0, angle1, weapon, ready, world, stance, layer=layer
+    )
     if not res.blocked:
         return abs(math.degrees(_angle_delta(angle0, angle1)))
     return float(res.max_free_turn_deg or 0.0)

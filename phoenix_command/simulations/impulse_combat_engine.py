@@ -19,8 +19,15 @@ from phoenix_command.simulations.hex_tactical import (
     apply_free_facing,
     direction_index_to_facing,
 )
-from phoenix_command.geometry.weapon_ready import WeaponReady, default_ready_for_weapon, parse_weapon_ready
+from phoenix_command.geometry.weapon_ready import (
+    AIMING_READY,
+    WeaponReady,
+    default_ready_for_weapon,
+    parse_weapon_ready,
+)
 from phoenix_command.simulations.firing_stance import (
+    REASON_READY_NOT_AIMING,
+    current_weapon_ready,
     ensure_weapon_ready_default,
     on_weapon_ready_changed,
     set_firing_stance,
@@ -704,6 +711,18 @@ class ImpulseCombatEngine:
         action_def = BUILTIN_ACTIONS.get(action_id)
         if not action_def:
             return ActionResult(False, "Unknown action")
+        if action_id == "assume_firing_stance_cover":
+            rt0 = self.get_runtime(placement.token_id)
+            char0 = self.characters.get(placement.character_name or "")
+            w0 = self._held_weapon(char0, rt0) if char0 else None
+            ensure_weapon_ready_default(rt0, w0)
+            if current_weapon_ready(rt0, w0) not in AIMING_READY:
+                return ActionResult(
+                    False,
+                    "Cannot assume firing stance — weapon not in aiming ready",
+                    0.0,
+                    reason_code=REASON_READY_NOT_AIMING,
+                )
         cost_raw = action_def.cost
         if cost_raw == "RT":
             char = self.characters.get(placement.character_name or "")
@@ -745,11 +764,7 @@ class ImpulseCombatEngine:
         elif action_id == "look_over_cover":
             rt.looking_over_cover = True
         elif action_id == "assume_firing_stance_cover":
-            ensure_weapon_ready_default(rt, self._held_weapon(char, rt) if char else None)
-            # Cover assume: force aiming ready then held (explicit ready already aiming default).
             w = self._held_weapon(char, rt) if char else None
-            aiming = default_ready_for_weapon(w)
-            rt.weapon_ready = aiming.value
             set_firing_stance(rt, True, weapon=w)
             rt.looking_over_cover = True
         elif action_id == "assume_hip_firing_stance_cover":
@@ -1108,11 +1123,28 @@ class ImpulseCombatEngine:
             ):
                 return ActionResult(False, "Hex blocked by wall")
 
-        # Book: free ≤60° on enter — cost uses facing after that free turn.
+        # Book: free ≤60° on enter — cost uses facing after gate (actual, not proposed).
         desired_facing = direction_index_to_facing(dir_idx, orientation)
-        facing_after_free = apply_free_facing(
+        proposed_free = apply_free_facing(
             placement.facing, desired_facing, free_steps=2
         )
+        free_delta_preview = ((proposed_free - placement.facing + 6) % 12) - 6
+        facing_after_free = placement.facing
+        if free_delta_preview:
+            char_m = self.characters.get(placement.character_name or "")
+            weapon_m = self._held_weapon(char_m, rt) if char_m else None
+            gate_m = check_facing_sweep(
+                placement,
+                rt,
+                weapon_m,
+                self.map_state,
+                free_delta_preview,
+                rules=self._house_rules(),
+            )
+            if gate_m.allowed:
+                facing_after_free = proposed_free
+        else:
+            facing_after_free = proposed_free
         base_id = classify_movement_base(facing_after_free, dir_idx, orientation)
         terrain_cost, modifier_ids = self._terrain_modifiers(layer, target_q, target_r, rt.stance)
         if rt.disabled_leg and "injury_below_waist" not in modifier_ids:
@@ -1175,6 +1207,8 @@ class ImpulseCombatEngine:
                 placement.facing, desired_facing, free_steps=2
             )
             free_delta = ((proposed - placement.facing + 6) % 12) - 6
+            block_note = ""
+            warn_notes: list[str] = []
             if free_delta:
                 char = self.characters.get(placement.character_name or "")
                 weapon = self._held_weapon(char, rt) if char else None
@@ -1188,6 +1222,10 @@ class ImpulseCombatEngine:
                 )
                 if gate.allowed:
                     placement.facing = proposed
+                    if gate.warnings:
+                        warn_notes.extend(gate.warnings)
+                else:
+                    block_note = gate.message or "Free facing blocked"
             else:
                 placement.facing = proposed
             shot_timing.note_hex_entered(rt)
@@ -1202,6 +1240,11 @@ class ImpulseCombatEngine:
                 rt.braced = True
             name = placement.label or placement.character_name or placement.token_id
             msg = f"{name}: Moved to ({target_q},{target_r})"
+            if block_note:
+                msg = f"{msg} [BLOCK] {block_note}"
+            for wmsg in warn_notes:
+                msg = f"{msg} [WARN] {wmsg}"
+            return ActionResult(True, msg, spend, warnings=list(warn_notes))
         else:
             name = placement.label or placement.character_name or placement.token_id
             msg = f"{name}: Moving ({rt.move_progress * 100:.0f}% to {target_q},{target_r})"
@@ -1393,7 +1436,7 @@ class ImpulseCombatEngine:
         if not gate.allowed:
             return ActionResult(
                 False,
-                gate.message or "Sweep blocked",
+                f"[BLOCK] {gate.message or 'Sweep blocked'}",
                 0.0,
                 reason_code=gate.reason_code,
             )
@@ -1443,7 +1486,7 @@ class ImpulseCombatEngine:
         if not gate.allowed:
             return ActionResult(
                 False,
-                gate.message or "Ready pose blocked",
+                f"[BLOCK] {gate.message or 'Ready pose blocked'}",
                 0.0,
                 reason_code=gate.reason_code or "ready_blocked",
             )
@@ -1924,6 +1967,9 @@ class ImpulseCombatEngine:
             actions.append(("set_medical_aid", "Set Medical Aid", 0))
         weapon = self._held_weapon(char, rt)
         if weapon and rt.incap_effect not in ("Dazed", "Disoriented"):
+            actions.append(
+                ("change_weapon_ready", "Change Weapon Ready", 1)
+            )
             actions.append(("reload", f"Reload ({weapon.name})", float(weapon.reload_time)))
             if weapon.actions_to_cycle is not None:
                 actions.append(

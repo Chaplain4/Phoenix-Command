@@ -137,13 +137,31 @@ def test_off_skips_sweep() -> None:
 
 
 def test_preview_matches_confirm_verdict() -> None:
+    """Preview must call the same gate as confirm — not a stub allow."""
     engine, tok, rt, m4 = _engine({"hr.weapon_sweep": "block"})
+    # Glancing→into wall: confirm is blocked under penetration rule.
+    tok.facing = 1  # 30°
     prev = preview_facing_sweep(
-        tok, rt, m4, engine.map_state, 3, rules={"hr.weapon_sweep": "block"}
+        tok, rt, m4, engine.map_state, -1, rules={"hr.weapon_sweep": "block"}
     )
     conf = check_facing_sweep(
-        tok, rt, m4, engine.map_state, 3, rules={"hr.weapon_sweep": "block"}
+        tok, rt, m4, engine.map_state, -1, rules={"hr.weapon_sweep": "block"}
     )
     assert prev.allowed == conf.allowed
     assert prev.blocked == conf.blocked
     assert prev.reason_code == conf.reason_code
+    # At least one delta in corridor must be blocked so a stub preview cannot survive.
+    blocked_any = False
+    for delta in (-3, -2, -1, 1, 2, 3):
+        g = check_facing_sweep(
+            tok, rt, m4, engine.map_state, delta, rules={"hr.weapon_sweep": "block"}
+        )
+        if g.blocked:
+            blocked_any = True
+            p = preview_facing_sweep(
+                tok, rt, m4, engine.map_state, delta, rules={"hr.weapon_sweep": "block"}
+            )
+            assert p.blocked is True
+            assert p.allowed is False
+            break
+    assert blocked_any, "expected a blocked facing delta for mutation kill"

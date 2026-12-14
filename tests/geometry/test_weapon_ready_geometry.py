@@ -106,13 +106,20 @@ def test_unknown_weapon_type_is_long_and_sweep_counts() -> None:
     assert corridor_blocks_90deg_turn(pose.reach_m) is True
 
     rifle = _synth(length_deployed=40.0)
+    # Radius vs corridor half-width still blocks 90° for long unknown types.
+    pose = ready_pose(rifle, WeaponReady.SHOULDERED)
+    assert pose is not None
+    assert corridor_blocks_90deg_turn(pose.reach_m) is True
+    # Soft-lock rule (a): final clear can allow a turn that starts in a wall;
+    # use a turn that ends still penetrating (worsening) so sweep blocks.
+    world = _corridor_world()
     res = sweep_weapon(
         Vec2(0.0, 0.0),
-        0.0,
-        math.pi / 2,
+        math.radians(40),
+        math.radians(5),
         rifle,
         WeaponReady.SHOULDERED,
-        _corridor_world(),
+        world,
     )
     assert res.blocked is True
     assert res.reason_code == "sweep_blocked"

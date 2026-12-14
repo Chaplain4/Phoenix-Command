@@ -78,28 +78,34 @@ def test_off_matches_golden_for_any_weapon_ready() -> None:
     assert SituationStanceModifier4B.FIRING_PISTOL_WITH_ONE_HAND not in mods
 
 
-def test_on_aiming_ready_without_held_matches_golden_cell() -> None:
-    for kind in ("long", "pistol"):
-        cell = _golden_cell(kind, False)
-        weapon = _find(cell["weapon_name"])
-        ready = (
-            WeaponReady.SHOULDERED
-            if kind == "long"
-            else WeaponReady.PISTOL_EXTENDED
-        )
-        rt = TokenCombatRuntime(
-            firing_stance_held=False,
-            weapon_ready=ready.value,
-            held_weapon_name=weapon.name,
-        )
-        mods = ready_position_alm_mods(rt, weapon, rules={"hr.ready_positions": "on"})
-        # Expectation = golden cell mod names (not hardcoded −6/−4).
-        expected = [
-            m
-            for m in cell["context_stance_mods"]
-            if m != SituationStanceModifier4B.STANDING.name
-        ]
-        assert [m.name for m in mods] == expected
+def test_on_aiming_ready_without_held_long_matches_golden_v1() -> None:
+    cell = _golden_cell("long", False)
+    weapon = _find(cell["weapon_name"])
+    rt = TokenCombatRuntime(
+        firing_stance_held=False,
+        weapon_ready=WeaponReady.SHOULDERED.value,
+        held_weapon_name=weapon.name,
+    )
+    mods = ready_position_alm_mods(rt, weapon, rules={"hr.ready_positions": "on"})
+    expected = [
+        m
+        for m in cell["context_stance_mods"]
+        if m != SituationStanceModifier4B.STANDING.name
+    ]
+    assert [m.name for m in mods] == expected
+
+
+def test_on_pistol_extended_without_held_is_one_hand_v2() -> None:
+    """Arthur Q-pistol: aiming ready without held → −4 (not Hip −6)."""
+    weapon = _find("M1911A1")
+    rt = TokenCombatRuntime(
+        firing_stance_held=False,
+        weapon_ready=WeaponReady.PISTOL_EXTENDED.value,
+        held_weapon_name=weapon.name,
+    )
+    mods = ready_position_alm_mods(rt, weapon, rules={"hr.ready_positions": "on"})
+    assert mods == [SituationStanceModifier4B.FIRING_PISTOL_WITH_ONE_HAND]
+    assert SituationStanceModifier4B.FIRING_FROM_THE_HIP not in mods
 
 
 def test_on_high_ready_applies_table_4b_hip() -> None:

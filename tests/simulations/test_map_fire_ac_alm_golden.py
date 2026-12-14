@@ -43,11 +43,12 @@ def golden() -> dict:
 
 
 def test_alm_golden_matches_current_path(golden: dict) -> None:
-    """Old session without weapon_ready: mods must match frozen cells byte-for-byte."""
+    """v1 immutable: hr.ready_positions=off → Hip −6 even for pistol (byte-equal cells)."""
     by_key = {_cell_key(c): c for c in golden["cells"]}
     shooter = TokenPlacement(token_id="s", q=0, r=0)
     target = TokenPlacement(token_id="t", q=2, r=0)
-    ctx_los = LosContext.build({"geometry.los": "on"}, revision=0)
+    rules = {"geometry.los": "on", "hr.ready_positions": "off"}
+    ctx_los = LosContext.build(rules, revision=0)
 
     for cell in golden["cells"]:
         weapon = _find(cell["weapon_name"])
@@ -72,7 +73,7 @@ def test_alm_golden_matches_current_path(golden: dict) -> None:
             proposed_by="host",
             aim_time_ac=max(1, int(cell["aim_ac_accumulated"])),
         )
-        plan = plan_fire_ac(preview, rt, "single", weapon)
+        plan = plan_fire_ac(preview, rt, "single", weapon, house_rules=rules)
         sync_preview_from_plan(preview, plan, rt)
         mctx = build_map_shot_context(
             shooter,

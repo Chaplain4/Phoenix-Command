@@ -57,7 +57,7 @@ MUTATIONS_B = [
     (
         "facing_check_after_ac",
         "phoenix_command/simulations/impulse_combat_engine.py",
-        "if not gate.allowed:\n            return ActionResult(\n                False,\n                gate.message or \"Sweep blocked\",\n                0.0,\n                reason_code=gate.reason_code,\n            )\n        warnings = list(gate.warnings)",
+        "if not gate.allowed:\n            return ActionResult(\n                False,\n                f\"[BLOCK] {gate.message or 'Sweep blocked'}\",\n                0.0,\n                reason_code=gate.reason_code,\n            )\n        warnings = list(gate.warnings)",
         "warnings = list(gate.warnings)  # MUT: skip pre-AC block",
         ["tests/simulations/test_weapon_sweep_facing.py::test_block_facing_no_ac_no_facing_change"],
     ),
@@ -94,6 +94,62 @@ MUTATIONS_B = [
     ),
 ]
 
+# FAIL wave: BUG-01…05 + Q-pistol
+MUTATIONS_C = [
+    (
+        "assume_firing_restores_ready_write",
+        "phoenix_command/simulations/impulse_combat_engine.py",
+        'elif action_id == "assume_firing_stance_cover":\n            w = self._held_weapon(char, rt) if char else None\n            set_firing_stance(rt, True, weapon=w)\n            rt.looking_over_cover = True',
+        'elif action_id == "assume_firing_stance_cover":\n            w = self._held_weapon(char, rt) if char else None\n            from phoenix_command.geometry.weapon_ready import default_ready_for_weapon\n            aiming = default_ready_for_weapon(w)\n            rt.weapon_ready = aiming.value  # MUT restore :752\n            set_firing_stance(rt, True, weapon=w)\n            rt.looking_over_cover = True',
+        [
+            "tests/simulations/test_chunk3_bug01_05.py::test_assume_firing_stance_cover_refuses_non_aiming_no_ac",
+            "tests/simulations/test_set_firing_stance_ast.py::test_weapon_ready_writes_allowlisted",
+        ],
+    ),
+    (
+        "pistol_extended_hip_minus6",
+        "phoenix_command/simulations/map_fire_ac.py",
+        "if ready in AIMING_READY:\n        if not proper_firing_stance(shooter_rt):\n            if is_pistol_class(w):\n                return [SituationStanceModifier4B.FIRING_PISTOL_WITH_ONE_HAND]\n            return [SituationStanceModifier4B.FIRING_FROM_THE_HIP]\n        return []",
+        "if ready in AIMING_READY:\n        if not proper_firing_stance(shooter_rt):\n            return [SituationStanceModifier4B.FIRING_FROM_THE_HIP]  # MUT: pistol −6\n        return []",
+        [
+            "tests/simulations/test_map_fire_ac_alm_golden_v2.py::test_mutation_extended_without_held_minus6_killed",
+            "tests/simulations/test_ready_positions_alm.py::test_on_pistol_extended_without_held_is_one_hand_v2",
+        ],
+    ),
+    (
+        "ignore_openings_in_muzzle",
+        "phoenix_command/geometry/weapon.py",
+        "gaps = opening_gaps(\n            layer,\n            g.element_id,\n            g.z_low,\n            g.z_high,\n            s_along=s_along,\n        )\n        if gaps and _muzzle_in_gaps(muzzle_z, gaps, eps):\n            continue",
+        "gaps = []  # MUT ignore openings\n        if gaps and _muzzle_in_gaps(muzzle_z, gaps, eps):\n            continue",
+        ["tests/simulations/test_chunk3_bug01_05.py::test_muzzle_through_window_opening_not_blocked"],
+    ),
+    (
+        "remove_validate_fire_geometry_call",
+        "phoenix_command/simulations/map_fire_ac.py",
+        "geom = validate_fire_geometry(\n        rt,\n        fire_kind,\n        weapon,\n        placement=placement,\n        map_state=map_state,\n        house_rules=house_rules,\n    )\n    if not geom.ok:\n        return False, geom.message or (geom.reason_code or \"Fire blocked\")\n    return True, \"\"",
+        "return True, \"\"  # MUT: skip fire geometry gate",
+        [
+            "tests/simulations/test_chunk3_bug01_05.py::test_fire_refused_holstered",
+            "tests/simulations/test_chunk3_bug01_05.py::test_fire_refused_muzzle_blocked_no_ac",
+            "tests/simulations/test_validate_fire_geometry_ast.py::test_fire_paths_call_validate_fire_gate",
+        ],
+    ),
+    (
+        "soft_lock_require_end_clear_only",
+        "phoenix_command/geometry/weapon.py",
+        "# (a) Final pose clear → allowed (even if mid samples worsen).\n    if not end_pens:\n        return SweepResult(\n            blocked=False,\n            max_free_turn_deg=abs(math.degrees(delta)),\n        )",
+        "# MUT: ignore final-clear rule (a)\n    if False and not end_pens:\n        return SweepResult(\n            blocked=False,\n            max_free_turn_deg=abs(math.degrees(delta)),\n        )",
+        ["tests/simulations/test_chunk3_bug01_05.py::test_turn_away_from_wall_when_muzzle_starts_inside_allowed"],
+    ),
+    (
+        "route_free_without_gate",
+        "phoenix_command/simulations/impulse_combat_engine.py",
+        "if free_delta:\n                char = self.characters.get(placement.character_name or \"\")\n                weapon = self._held_weapon(char, rt) if char else None\n                gate = check_facing_sweep(\n                    placement,\n                    rt,\n                    weapon,\n                    self.map_state,\n                    free_delta,\n                    rules=self._house_rules(),\n                )\n                if gate.allowed:\n                    placement.facing = proposed\n                    if gate.warnings:\n                        warn_notes.extend(gate.warnings)\n                else:\n                    block_note = gate.message or \"Free facing blocked\"\n            else:\n                placement.facing = proposed",
+        "placement.facing = proposed  # MUT: free ≤60° without gate\n            if False:\n                block_note = \"\"",
+        ["tests/simulations/test_chunk3_bug01_05.py::test_route_free_facing_blocked_keeps_facing_and_block_msg"],
+    ),
+]
+
 
 def _run_mut(name: str, rel: str, find: str, repl: str, nodes: list[str], out_lines: list[str]) -> None:
     src = _REPO / rel
@@ -121,7 +177,7 @@ def _run_mut(name: str, rel: str, find: str, repl: str, nodes: list[str], out_li
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--wave", choices=("A", "B", "all"), default="all")
+    ap.add_argument("--wave", choices=("A", "B", "C", "all"), default="all")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
     muts = []
@@ -129,6 +185,8 @@ def main() -> int:
         muts.extend(MUTATIONS_A)
     if args.wave in ("B", "all"):
         muts.extend(MUTATIONS_B)
+    if args.wave in ("C", "all"):
+        muts.extend(MUTATIONS_C)
     lines = [f"chunk3 mutations wave={args.wave}", ""]
     for m in muts:
         _run_mut(*m, lines)

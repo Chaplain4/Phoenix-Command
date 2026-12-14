@@ -93,6 +93,15 @@ class GameStateBridge:
                 players=self.state.meta.players,
             )
         sync = getattr(window, "_sync_geometry_los_action", None)
+        # Also sync Options house-rule menus when present.
+        for name in ("_sync_weapon_sweep_actions", "_sync_ready_positions_actions"):
+            extra = getattr(window, name, None)
+            if callable(extra):
+                try:
+                    extra()
+                except Exception:
+                    pass
+        # keep geometry sync below
         if callable(sync):
             sync()
 

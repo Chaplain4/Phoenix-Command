@@ -58,22 +58,28 @@ def token_center_m(placement: TokenPlacement, map_state: MapState | None) -> Vec
     return Vec2((x_px - ox) * mpp, (y_px - oy) * mpp)
 
 
+def _layer_for(
+    map_state: MapState | None,
+    placement: TokenPlacement,
+):
+    if map_state is None:
+        return None
+    lid = placement.layer_id or map_state.active_layer_id
+    for ly in map_state.layers:
+        if ly.id == lid:
+            return ly
+    if map_state.layers:
+        return map_state.layers[0]
+    return None
+
+
 def _world_for(
     map_state: MapState | None,
     placement: TokenPlacement,
     revision: int = 0,
 ) -> GeoWorld | None:
-    if map_state is None:
-        return None
-    layer = None
-    lid = placement.layer_id or map_state.active_layer_id
-    for ly in map_state.layers:
-        if ly.id == lid:
-            layer = ly
-            break
-    if layer is None and map_state.layers:
-        layer = map_state.layers[0]
-    if layer is None:
+    layer = _layer_for(map_state, placement)
+    if layer is None or map_state is None:
         return None
     return GeoWorld.from_layer(layer, map_state.grid, revision=revision)
 
@@ -144,6 +150,7 @@ def check_facing_sweep(
     if ready == WeaponReady.HOLSTERED:
         return _gate(mode, False, reason=None, message="")
 
+    layer = _layer_for(map_state, placement)
     world = _world_for(map_state, placement, revision=revision)
     center = token_center_m(placement, map_state)
     a0 = facing_to_radians(placement.facing)
@@ -159,6 +166,7 @@ def check_facing_sweep(
         world,
         rt.stance,
         ignore_height=ignore_height,
+        layer=layer,
     )
     return _gate(
         mode,
@@ -183,6 +191,7 @@ def check_ready_change(
     mode = weapon_sweep_mode(rules if ctx is None else dict(ctx.house_rules or {}))
     if mode in ("off", "allow"):
         return _gate(mode, False, reason=None, message="")
+    layer = _layer_for(map_state, placement)
     world = _world_for(
         map_state,
         placement,
@@ -191,7 +200,7 @@ def check_ready_change(
     center = token_center_m(placement, map_state)
     ang = facing_to_radians(placement.facing)
     raw: MuzzleResult = ready_blocked(
-        center, ang, weapon, new_ready, world, rt.stance
+        center, ang, weapon, new_ready, world, rt.stance, layer=layer
     )
     return _gate(
         mode,
@@ -215,6 +224,7 @@ def check_muzzle(
     mode = weapon_sweep_mode(rules if ctx is None else dict(ctx.house_rules or {}))
     if mode in ("off", "allow"):
         return _gate(mode, False, reason=None, message="")
+    layer = _layer_for(map_state, placement)
     world = _world_for(
         map_state,
         placement,
@@ -231,6 +241,7 @@ def check_muzzle(
         world,
         rt.stance,
         ignore_height=ignore_height,
+        layer=layer,
     )
     return _gate(
         mode,

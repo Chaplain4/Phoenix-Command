@@ -163,6 +163,38 @@ class MainWindow(QMainWindow):
         self._geo_los_action.toggled.connect(self._on_geometry_los_toggled)
         self._sync_geometry_los_action()
 
+        sweep_menu = options_menu.addMenu("Weapon &sweep (hr.weapon_sweep)")
+        self._weapon_sweep_actions: dict[str, object] = {}
+        from PyQt6.QtGui import QActionGroup
+
+        sweep_group = QActionGroup(self)
+        sweep_group.setExclusive(True)
+        for mode in ("off", "warn", "block"):
+            act = sweep_menu.addAction(mode)
+            act.setCheckable(True)
+            act.setData(mode)
+            sweep_group.addAction(act)
+            act.triggered.connect(
+                lambda checked, m=mode: checked and self._on_weapon_sweep_mode(m)
+            )
+            self._weapon_sweep_actions[mode] = act
+
+        ready_menu = options_menu.addMenu("Ready &positions ALM (hr.ready_positions)")
+        self._ready_positions_actions: dict[str, object] = {}
+        ready_group = QActionGroup(self)
+        ready_group.setExclusive(True)
+        for mode in ("on", "off"):
+            act = ready_menu.addAction(mode)
+            act.setCheckable(True)
+            act.setData(mode)
+            ready_group.addAction(act)
+            act.triggered.connect(
+                lambda checked, m=mode: checked and self._on_ready_positions_mode(m)
+            )
+            self._ready_positions_actions[mode] = act
+        self._sync_weapon_sweep_actions()
+        self._sync_ready_positions_actions()
+
         help_menu = menubar.addMenu("&Help")
         help_menu.addAction("&Documentation")
         help_menu.addAction("&About")
@@ -269,6 +301,13 @@ class MainWindow(QMainWindow):
         self._new_session_action.setEnabled(not guest)
         if hasattr(self, "combat_zone"):
             self.combat_zone.set_actions_enabled(not guest)
+        # House-rule Options: host write / guest read-only
+        for act in getattr(self, "_weapon_sweep_actions", {}).values():
+            act.setEnabled(not guest)
+        for act in getattr(self, "_ready_positions_actions", {}).values():
+            act.setEnabled(not guest)
+        if getattr(self, "_geo_los_action", None) is not None:
+            self._geo_los_action.setEnabled(not guest)
 
     def _notify_game_state_changed(self, domain: str = "combat", immediate: bool = False) -> None:
         if self._session_role == "host" and self._publisher:
@@ -2005,7 +2044,15 @@ class MainWindow(QMainWindow):
             weapon,
             house_rules=dict(self._game_bridge.state.meta.house_rules),
         )
-        ok, msg = validate_fire_ac(plan, shooter_rt, fire_kind)
+        ok, msg = validate_fire_ac(
+            plan,
+            shooter_rt,
+            fire_kind,
+            weapon=weapon,
+            placement=shooter_tok,
+            map_state=self._game_bridge.state.map,
+            house_rules=dict(self._game_bridge.state.meta.house_rules),
+        )
         if not ok:
             return False, msg
 
@@ -2216,11 +2263,64 @@ class MainWindow(QMainWindow):
 
     def _on_geometry_los_toggled(self, checked: bool) -> None:
         """Options → Free-geometry LOS writes meta.house_rules and syncs."""
+        if self._session_role == "guest":
+            self._sync_geometry_los_action()
+            return
         state = self._game_bridge.state
         rules = dict(state.meta.house_rules)
         rules["geometry.los"] = "on" if checked else "off"
         state.meta.house_rules = rules
         state.bump_revision()
+        self._notify_game_state_changed(domain="meta", immediate=True)
+
+    def _sync_weapon_sweep_actions(self) -> None:
+        actions = getattr(self, "_weapon_sweep_actions", None)
+        if not actions:
+            return
+        from PyQt6.QtCore import QSignalBlocker
+
+        rules = self._game_bridge.state.meta.house_rules
+        mode = str(rules.get("hr.weapon_sweep", "block")).lower()
+        if mode == "allow":
+            mode = "off"
+        for key, act in actions.items():
+            with QSignalBlocker(act):
+                act.setChecked(key == mode)
+
+    def _on_weapon_sweep_mode(self, mode: str) -> None:
+        if self._session_role == "guest":
+            self._sync_weapon_sweep_actions()
+            return
+        state = self._game_bridge.state
+        rules = dict(state.meta.house_rules)
+        rules["hr.weapon_sweep"] = mode
+        state.meta.house_rules = rules
+        state.bump_revision()
+        self._sync_weapon_sweep_actions()
+        self._notify_game_state_changed(domain="meta", immediate=True)
+
+    def _sync_ready_positions_actions(self) -> None:
+        actions = getattr(self, "_ready_positions_actions", None)
+        if not actions:
+            return
+        from PyQt6.QtCore import QSignalBlocker
+
+        rules = self._game_bridge.state.meta.house_rules
+        mode = str(rules.get("hr.ready_positions", "on")).lower()
+        for key, act in actions.items():
+            with QSignalBlocker(act):
+                act.setChecked(key == mode)
+
+    def _on_ready_positions_mode(self, mode: str) -> None:
+        if self._session_role == "guest":
+            self._sync_ready_positions_actions()
+            return
+        state = self._game_bridge.state
+        rules = dict(state.meta.house_rules)
+        rules["hr.ready_positions"] = mode
+        state.meta.house_rules = rules
+        state.bump_revision()
+        self._sync_ready_positions_actions()
         self._notify_game_state_changed(domain="meta", immediate=True)
 
     def _dispatch_map_fire_with_blast_review(

@@ -7,6 +7,8 @@ from typing import Any
 
 from phoenix_command.geometry.weapon_ready import (
     AIMING_READY,
+    WeaponReady,
+    is_pistol_class,
     ready_pose,
 )
 from phoenix_command.models.enums import SituationStanceModifier4B
@@ -71,9 +73,9 @@ def ready_position_alm_mods(
 ) -> list[SituationStanceModifier4B]:
     """Table 4B / legacy hip mods from weapon_ready + hr.ready_positions.
 
-    ``off`` → only ``firing_stance_held`` (matches pre-W3d ALM golden).
-    ``on`` + aiming ready → same as golden (no held → Hip −6 for long *and* pistol today).
-    ``on`` + other ready → pose Table 4B row (Hip −6 / pistol −4).
+    ``off`` → only ``firing_stance_held`` (ALM golden v1 / pre-W3d).
+    ``on`` + aiming ready without held: long → Hip −6; pistol → One Hand −4 (v2).
+    ``on`` + other ready → pose Table 4B row.
     """
     if isinstance(weapon, Grenade):
         return []
@@ -86,8 +88,9 @@ def ready_position_alm_mods(
 
     ready = current_weapon_ready(shooter_rt, w)
     if ready in AIMING_READY:
-        # Must match ALM golden cells — do not hardcode pistol −4 here.
         if not proper_firing_stance(shooter_rt):
+            if is_pistol_class(w):
+                return [SituationStanceModifier4B.FIRING_PISTOL_WITH_ONE_HAND]
             return [SituationStanceModifier4B.FIRING_FROM_THE_HIP]
         return []
 
@@ -95,6 +98,8 @@ def ready_position_alm_mods(
     if pose is not None and pose.alm_mod is not None:
         return [pose.alm_mod]
     if not proper_firing_stance(shooter_rt):
+        if is_pistol_class(w):
+            return [SituationStanceModifier4B.FIRING_PISTOL_WITH_ONE_HAND]
         return [SituationStanceModifier4B.FIRING_FROM_THE_HIP]
     return []
 
@@ -188,10 +193,83 @@ def _consume_owed_ac(rt: TokenCombatRuntime, amount: float) -> float:
     return amount - left
 
 
+@dataclass
+class FireGeometryGate:
+    """Result of holstered / muzzle pre-AC fire gate."""
+
+    ok: bool
+    message: str = ""
+    reason_code: str | None = None
+    blocked_by: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+def validate_fire_geometry(
+    rt: TokenCombatRuntime,
+    fire_kind: str,
+    weapon: Weapon | Grenade | None,
+    *,
+    placement: Any = None,
+    map_state: Any = None,
+    house_rules: dict[str, Any] | None = None,
+) -> FireGeometryGate:
+    """Sole pre-AC holstered/muzzle gate for all fire paths (grenades skip muzzle).
+
+    Call from every fire entrypoint before AC spend. Guest NACK uses reason_code.
+    """
+    is_grenade = fire_kind == "grenade" or isinstance(weapon, Grenade)
+    if is_grenade:
+        return FireGeometryGate(ok=True)
+
+    w = weapon if isinstance(weapon, Weapon) else None
+    ready = current_weapon_ready(rt, w)
+    if ready == WeaponReady.HOLSTERED:
+        return FireGeometryGate(
+            ok=False,
+            message="Weapon holstered — cannot fire",
+            reason_code="weapon_holstered",
+        )
+    if placement is None or map_state is None:
+        return FireGeometryGate(ok=True)
+
+    from phoenix_command.simulations.weapon_sweep import check_muzzle
+
+    gate = check_muzzle(
+        placement,
+        rt,
+        w,
+        map_state,
+        rules=house_rules,
+    )
+    if gate.mode in ("off", "allow"):
+        return FireGeometryGate(ok=True)
+    if not gate.blocked:
+        return FireGeometryGate(ok=True)
+    if gate.mode == "warn":
+        return FireGeometryGate(
+            ok=True,
+            message=gate.message,
+            reason_code=gate.reason_code,
+            blocked_by=list(gate.blocked_by),
+            warnings=list(gate.warnings) or ([gate.message] if gate.message else []),
+        )
+    return FireGeometryGate(
+        ok=False,
+        message=gate.message or "Muzzle blocked",
+        reason_code=gate.reason_code or "muzzle_blocked",
+        blocked_by=list(gate.blocked_by),
+    )
+
+
 def validate_fire_ac(
     plan: FireAcPlan,
     rt: TokenCombatRuntime,
     fire_kind: str,
+    *,
+    weapon: Weapon | Grenade | None = None,
+    placement: Any = None,
+    map_state: Any = None,
+    house_rules: dict[str, Any] | None = None,
 ) -> tuple[bool, str]:
     if rt.knockdown_phase == "falling":
         return False, "Knocked off feet this impulse"
@@ -222,6 +300,16 @@ def validate_fire_ac(
                 f"Need {plan.requested_aim_time} AC aim, "
                 f"have {int(rt.aim_ac_accumulated)}"
             )
+    geom = validate_fire_geometry(
+        rt,
+        fire_kind,
+        weapon,
+        placement=placement,
+        map_state=map_state,
+        house_rules=house_rules,
+    )
+    if not geom.ok:
+        return False, geom.message or (geom.reason_code or "Fire blocked")
     return True, ""
 
 

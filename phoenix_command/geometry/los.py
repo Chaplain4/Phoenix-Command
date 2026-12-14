@@ -52,7 +52,7 @@ def _segment_blocks_vision(seg: GeoSegment, custom: dict | None) -> bool:
     return resolve_blocks_vision(seg.material, custom, seg.blocks_los)
 
 
-def _opening_gaps(
+def opening_gaps(
     layer: MapLayer | None,
     element_id: str,
     wall_z_low: float,
@@ -61,7 +61,10 @@ def _opening_gaps(
     s_along: float,
     eps_s: float = 1e-9,
 ) -> list[tuple[float, float]]:
-    """Height gaps cut by GeoWall openings that cover ``s_along`` on the polyline."""
+    """Height gaps cut by GeoWall openings that cover ``s_along`` on the polyline.
+
+    Public for weapon muzzle/sweep (same rules as LOS). Closed door → no gap.
+    """
     if layer is None:
         return []
     geometry = getattr(layer, "geometry", None) or {}
@@ -179,7 +182,7 @@ def crossings_between(
         # eps along polyline ≈ metric eps / wall length (dimensionless)
         # Use full wall scale via segment span; small floor.
         eps_s = max(1e-9, world.eps_m / max(wall_len_m, world.eps_m) * abs(seg.along_s1 - seg.along_s0))
-        gaps = _opening_gaps(
+        gaps = opening_gaps(
             layer,
             seg.element_id,
             seg.z_low,
