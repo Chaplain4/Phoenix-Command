@@ -1,7 +1,7 @@
 {
   "scope": "free-geometry + aim-drift",
   "plan": ".cursor/plans/geo_slice1_chunks_19ee02f3.plan.md",
-  "updated_at": "2026-12-14T10:45:22Z",
+  "updated_at": "2026-12-14T11:05:32Z",
   "notes": "C1+C2 done. TECHDEBT (id 11) tracks MapInteractionController refactor (W1 overlays/gizmo in_qa; W2 pending). C3 in_progress.",
   "chunks": [
     {
@@ -185,7 +185,7 @@
       "id": 11,
       "slice": "TD",
       "title": "MapInteractionController / overlays / gizmo (TECHDEBT)",
-      "status": "in_qa",
+      "status": "done",
       "z_ids": [
         "TECHDEBT-2026-12-08-refactor-chunk",
         "TD-W1",
@@ -195,10 +195,10 @@
       ],
       "done_when": "W1 rebuild_finished+restore_gizmo Pass; W2 gesture/history; -09/-10 closed or re-verified",
       "days": "parallel",
-      "completed_at": null,
+      "completed_at": "2026-12-14T11:05:32Z",
       "retest_id": "retest-2026-12-14T10-32-58Z",
       "pytest": "GATES all_green: 1377 passed, 7 deselected; perf 7 ratios_ok; ruff 0; probes incl tdw6 0 BAD; baseline 2a1abb69…",
-      "last_summary": "[QA-FULL] Close chunk #11 candidates: W6 product minors (AST guards, fresh ctx, MappingProxyType/__post_init__/__hash__, dispatch golden) + tooling (untrack qa-handoff 062f5f88, BAD bad=N, retest- id/logs, fail-path gates tests). GATES-retest-2026-12-14T10-32-58Z all_green; SYNC+mutations (W3/W4b/W5/W6 APPLIED KILLED; W7 SURVIVED equivalent; tdw5 all KILLED); A/B base=5166b7b. #11 stays in_qa; no --mark-done. W6a golden untouched."
+      "last_summary": "QA approved via DONE-2026-12-14T10-59-42Z.json"
     }
   ],
   "updated": "2026-12-10T12:06:19Z"

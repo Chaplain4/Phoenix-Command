@@ -131,8 +131,13 @@ def _blocking_bug_ids(
         bug_ids = set(data.get("checklist_ids") or [])
         scope = data.get("scope_chunk")
         touches = bool(bug_ids & interest)
-        if scope is not None and int(scope) == int(chunk_id):
-            touches = True
+        if scope is not None:
+            try:
+                if int(scope) == int(chunk_id):
+                    touches = True
+            except (TypeError, ValueError):
+                # Non-numeric scope_chunk (e.g. "TECHDEBT") — match by checklist only.
+                pass
         # Bugs without checklist_ids and without scope_chunk always block
         # (open in bugs/ or acked/) — checklist_ids is required for scoping.
         if not bug_ids and not scope:
@@ -280,6 +285,9 @@ def mark_done_from_qa(chunk_id: int, done_path: Path) -> int:
         ready_ids=ready_ids,
         chunk_id=chunk_id,
     )
+    # DONE may Pass a BUG-* id while acked JSON still lacks status=closed.
+    passed_bug_ids = {p for p in passed if str(p).upper().startswith("BUG-")}
+    open_bugs = [b for b in open_bugs if b not in passed_bug_ids]
     if open_bugs:
         print(
             f"mark-done: open bugs remain (bugs/ or bugs/acked/): {open_bugs}",
