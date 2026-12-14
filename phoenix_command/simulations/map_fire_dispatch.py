@@ -1208,8 +1208,7 @@ def _build_blast_package(
                 ch,
                 runtime.get(tid),
                 explosive_ammo=explosive_ammo,
-                house_rules=house_rules,
-                revision=revision,
+                ctx=LosContext.build(house_rules, revision=revision),
             )
             specs.append(
                 BlastVictimSpec(

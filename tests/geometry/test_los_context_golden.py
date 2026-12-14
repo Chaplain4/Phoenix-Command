@@ -101,7 +101,7 @@ def _fingerprint(house_rules, revision: int) -> dict:
     )
 
     mods = derive_blast_modifiers(
-        ms, s.q, s.r, t, None, TokenCombatRuntime(), house_rules=hr_kw, revision=rev
+        ms, s.q, s.r, t, None, TokenCombatRuntime(), ctx=LosContext.build(hr_kw, revision=rev)
     )
     blast_fp = tuple(m.name for m in mods)
 

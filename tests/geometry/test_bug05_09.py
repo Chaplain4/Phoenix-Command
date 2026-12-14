@@ -200,10 +200,10 @@ def test_bug05_blast_cover_off_ignores_geo():
     ms = MapState(grid=grid, layers=[layer], active_layer_id="L")
     victim = TokenPlacement(token_id="t", q=0, r=2, layer_id="L")
     on_mods = derive_blast_modifiers(
-        ms, 0, 0, victim, house_rules={"geometry.los": "on"}, revision=1
+        ms, 0, 0, victim, ctx=LosContext.build({"geometry.los": "on"}, revision=1)
     )
     off_mods = derive_blast_modifiers(
-        ms, 0, 0, victim, house_rules={"geometry.los": "off"}, revision=1
+        ms, 0, 0, victim, ctx=LosContext.build({"geometry.los": "off"}, revision=1)
     )
     # Off must not invent solid/partial cover from the geo wall alone.
     from phoenix_command.models.enums import BlastModifier

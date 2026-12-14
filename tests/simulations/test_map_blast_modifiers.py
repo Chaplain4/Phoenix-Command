@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 from phoenix_command.item_database.armor import iotv, mich_tc2000
+from phoenix_command.simulations.los_context import LosContext
 from phoenix_command.models.character import Character
 from phoenix_command.models.enums import BlastModifier
 from phoenix_command.models.gear import ExplosiveData
@@ -138,7 +139,7 @@ def test_layer_has_ceiling_auto_and_override() -> None:
 
 def test_open_hex_is_in_the_open() -> None:
     ms, _ = _map()
-    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char())
+    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), ctx=LosContext.build())
     assert mods == [BlastModifier.IN_THE_OPEN]
     assert len(_env_only(mods)) == 1
 
@@ -146,7 +147,7 @@ def test_open_hex_is_in_the_open() -> None:
 def test_prone_stacks_with_open() -> None:
     ms, _ = _map()
     rt = TokenCombatRuntime(stance="prone")
-    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), rt)
+    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), rt, ctx=LosContext.build())
     assert mods == [BlastModifier.IN_THE_OPEN, BlastModifier.PRONE]
 
 
@@ -156,7 +157,7 @@ def test_combat_suit_helmet_and_plate() -> None:
     ch.add_gear(iotv)
     assert has_combat_suit_protection(ch)
     ms, _ = _map()
-    mods = derive_blast_modifiers(ms, 5, 0, _tok(), ch)
+    mods = derive_blast_modifiers(ms, 5, 0, _tok(), ch, ctx=LosContext.build())
     assert BlastModifier.IN_COMBAT_SUIT in mods
     assert BlastModifier.IN_THE_OPEN in mods
 
@@ -175,26 +176,26 @@ def test_soft_vest_only_not_combat_suit() -> None:
 
 def test_explicit_trench_kind() -> None:
     ms, _ = _map(kind="trench")
-    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char())
+    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), ctx=LosContext.build())
     assert _env_only(mods) == [BlastModifier.IN_OPEN_TRENCH]
 
 
 def test_explicit_floor_kind_is_small_room() -> None:
     ms, _ = _map(kind="floor")
-    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char())
+    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), ctx=LosContext.build())
     assert _env_only(mods) == [BlastModifier.IN_SMALL_ROOM]
 
 
 def test_explicit_basement_kind_is_small_room() -> None:
     ms, _ = _map(kind="basement")
-    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char())
+    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), ctx=LosContext.build())
     assert _env_only(mods) == [BlastModifier.IN_SMALL_ROOM]
 
 
 def test_deep_water_terrain() -> None:
     ms, layer = _map()
     layer.terrain["0,0"] = TerrainTile(terrain_type="water_deep")
-    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char())
+    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), ctx=LosContext.build())
     assert _env_only(mods) == [BlastModifier.UNDERWATER]
 
 
@@ -234,14 +235,14 @@ def test_four_walls_open_door_with_ceiling_still_room() -> None:
     ]
     _put_edge_walls(layer, 0, 0, [0, 1, 2, 3], openings=openings)
     assert count_enclosure_rays(ms, _tok()) >= 4
-    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char())
+    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), ctx=LosContext.build())
     assert _env_only(mods) == [BlastModifier.IN_SMALL_ROOM]
 
 
 def test_ground_walls_with_explicit_ceiling_is_room() -> None:
     ms, layer = _map(kind="ground", has_ceiling=True)
     _put_edge_walls(layer, 0, 0, [0, 1, 2, 3])
-    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char())
+    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), ctx=LosContext.build())
     assert _env_only(mods) == [BlastModifier.IN_SMALL_ROOM]
 
 
@@ -249,7 +250,7 @@ def test_three_walls_not_small_room() -> None:
     ms, layer = _map()
     _put_edge_walls(layer, 0, 0, [0, 1, 2])
     assert count_enclosure_rays(ms, _tok()) == 3
-    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char())
+    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), ctx=LosContext.build())
     assert BlastModifier.IN_SMALL_ROOM not in mods
     assert _env_only(mods) == [BlastModifier.IN_THE_OPEN]
 
@@ -258,14 +259,14 @@ def test_three_walls_with_floor_kind_is_room() -> None:
     # Indoor hard signal (roofed interior) without full enclosure
     ms, layer = _map(kind="floor")
     _put_edge_walls(layer, 0, 0, [0, 1, 2])
-    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char())
+    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), ctx=LosContext.build())
     assert _env_only(mods) == [BlastModifier.IN_SMALL_ROOM]
 
 
 def test_wide_pool_open_top_is_trench_not_room() -> None:
     ms, layer = _map(kind="trench", elevation=0)
     _put_edge_walls(layer, 0, 0, list(range(6)))
-    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char())
+    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), ctx=LosContext.build())
     assert _env_only(mods) == [BlastModifier.IN_OPEN_TRENCH]
     assert BlastModifier.IN_SMALL_ROOM not in mods
 
@@ -274,7 +275,7 @@ def test_floor_with_ceiling_false_and_walls_is_trench() -> None:
     ms, layer = _map(kind="floor", has_ceiling=False)
     _put_edge_walls(layer, 0, 0, list(range(6)))
     assert layer_has_ceiling(layer) is False
-    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char())
+    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), ctx=LosContext.build())
     assert _env_only(mods) == [BlastModifier.IN_OPEN_TRENCH]
 
 
@@ -282,27 +283,27 @@ def test_linear_foxhole_depression_is_trench() -> None:
     # Single neighbor berm is not a trench; need ≥4 high neighbors or terrain tag.
     ms, layer = _map()
     layer.obstacles["1,0"] = Obstacle(height=1.5, material="common_furniture", blocks_los=True)
-    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char())
+    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), ctx=LosContext.build())
     assert _env_only(mods) == [BlastModifier.IN_THE_OPEN]
     for dq, dr in ((1, 0), (0, 1), (-1, 1), (-1, 0)):
         layer.obstacles[f"{dq},{dr}"] = Obstacle(
             height=1.5, material="common_furniture", blocks_los=True
         )
-    mods2 = derive_blast_modifiers(ms, 5, 0, _tok(), _char())
+    mods2 = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), ctx=LosContext.build())
     assert _env_only(mods2) == [BlastModifier.IN_OPEN_TRENCH]
 
 
 def test_foxhole_terrain_tag_is_trench() -> None:
     ms, layer = _map()
     layer.terrain["0,0"] = TerrainTile(terrain_type="foxhole")
-    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char())
+    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), ctx=LosContext.build())
     assert _env_only(mods) == [BlastModifier.IN_OPEN_TRENCH]
 
 
 def test_indoor_terrain_on_ground_is_room() -> None:
     ms, layer = _map(kind="ground")
     layer.terrain["0,0"] = TerrainTile(terrain_type="indoor")
-    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char())
+    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), ctx=LosContext.build())
     assert _env_only(mods) == [BlastModifier.IN_SMALL_ROOM]
 
 
@@ -312,7 +313,7 @@ def test_room_prone_suit_stacks() -> None:
     ch.add_gear(mich_tc2000)
     ch.add_gear(iotv)
     rt = TokenCombatRuntime(stance="prone")
-    mods = derive_blast_modifiers(ms, 5, 0, _tok(), ch, rt)
+    mods = derive_blast_modifiers(ms, 5, 0, _tok(), ch, rt, ctx=LosContext.build())
     assert mods[0] == BlastModifier.IN_SMALL_ROOM
     assert BlastModifier.PRONE in mods
     assert BlastModifier.IN_COMBAT_SUIT in mods
@@ -325,7 +326,7 @@ def test_solid_cover_stacks_with_open() -> None:
         material="wall_brick_6", thickness=8.0, height=2.5, protection_factor=8.0
     )
     victim = _tok(q=2, r=0)
-    mods = derive_blast_modifiers(ms, 0, 0, victim, _char())
+    mods = derive_blast_modifiers(ms, 0, 0, victim, _char(), ctx=LosContext.build())
     assert BlastModifier.IN_THE_OPEN in mods
     assert BlastModifier.BEHIND_SOLID_COVER in mods
     assert len(_env_only(mods)) == 1
@@ -345,12 +346,12 @@ def test_enclosure_ray_length_follows_concussion_radius() -> None:
     # With ammo radius 2, wall at step 3 not seen → not enclosed on that ray alone
     mods_short = derive_blast_modifiers(
         ms, 5, 0, _tok(), _char(), explosive_ammo=ammo
-    )
+    , ctx=LosContext.build())
     assert BlastModifier.IN_SMALL_ROOM not in mods_short
     # Longer radius sees the wall on one ray only — still not room
     mods_long = derive_blast_modifiers(
         ms, 5, 0, _tok(), _char(), enclosure_max_hexes=4
-    )
+    , ctx=LosContext.build())
     assert BlastModifier.IN_SMALL_ROOM not in mods_long
     assert count_enclosure_rays(ms, _tok(), max_hexes=4) == 1
 
@@ -361,7 +362,7 @@ def test_enclosure_within_concussion_radius_counts() -> None:
     _put_edge_walls(layer, 0, 0, [0, 1, 2, 3])
     ammo = _tiny_concussion_ammo(2)
     assert count_enclosure_rays(ms, _tok(), max_hexes=concussion_radius_hexes(ammo)) >= 4
-    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), explosive_ammo=ammo)
+    mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), explosive_ammo=ammo, ctx=LosContext.build())
     assert _env_only(mods) == [BlastModifier.IN_SMALL_ROOM]
 
 
