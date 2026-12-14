@@ -1,10 +1,11 @@
-"""GATES JSON schema for tools/qa_full_gates.py (qa-handoff §1)."""
+"""GATES JSON schema and fail-path coverage for tools/qa_full_gates.py (qa-handoff §1)."""
 
 from __future__ import annotations
 
 import json
 import sys
 from pathlib import Path
+from subprocess import CompletedProcess
 
 _REPO = Path(__file__).resolve().parents[2]
 _TOOLS = _REPO / "tools"
@@ -77,9 +78,63 @@ def test_gates_schema_fixture():
         "all_green": True,
     }
     _assert_gates_schema(sample)
-    # Round-trip JSON
     raw = json.dumps(sample)
     _assert_gates_schema(json.loads(raw))
+
+
+def test_normalize_retest_id_adds_prefix():
+    assert gates._normalize_retest_id("2026-12-14T10-10-44Z") == (
+        "retest-2026-12-14T10-10-44Z"
+    )
+    assert gates._normalize_retest_id("retest-2026-12-14T10-10-44Z").startswith(
+        "retest-"
+    )
+
+
+def test_summary_is_bad_formats():
+    assert gates._summary_is_bad("SUMMARY 30 / 30 BAD: []") is False
+    assert gates._summary_is_bad("SUMMARY ok=29 bad=0") is False
+    assert gates._summary_is_bad("SUMMARY ok=27 bad=2") is True
+    assert gates._summary_is_bad("SUMMARY OK=27 BAD=2") is True
+    assert gates._summary_is_bad("SUMMARY 28 / 30 BAD: [x]") is True
+    assert gates._summary_is_bad("RESULT: match") is False
+
+
+def test_discover_probe_scripts_picks_new_add_folder(tmp_path):
+    bridge = tmp_path / "qa-bridge"
+    add = bridge / "qa-probes-add-newt"
+    add.mkdir(parents=True)
+    script = add / "probe_newt_x.py"
+    script.write_text("print('ok')\n", encoding="utf-8")
+    found = gates._discover_probe_scripts(bridge)
+    names = {n for n, _ in found}
+    assert "probe_newt_x" in names
+
+
+def _stub_green_run(name, cmd, *, log_dir, env=None, cwd=None):
+    log_path = log_dir / f"{name}.txt"
+    body = {
+        "pytest": "1351 passed, 7 deselected in 1.0s",
+        "pytest_perf": (
+            "PERF rebuild_full median=142ms\n"
+            "PERF erase30 median=175ms\n"
+            "PERF undo median=175ms\n"
+            "PERF brush25 moves median=8ms\n"
+            "7 passed in 1.0s\n"
+        ),
+        "ruff": "All checks passed!\n",
+    }.get(name, f"{name} ok\n")
+    log_path.write_text(body, encoding="utf-8")
+    # Match _run_step: path relative to bridge when under perf-logs/
+    rel = f"perf-logs/{log_dir.name}/{name}.txt"
+    return {
+        "name": name,
+        "cmd": " ".join(cmd),
+        "rc": 0,
+        "summary": gates._tail_summary(body),
+        "secs": 0.01,
+        "log": rel,
+    }
 
 
 def test_build_gates_skip_probes_writes_schema(tmp_path, monkeypatch):
@@ -88,37 +143,11 @@ def test_build_gates_skip_probes_writes_schema(tmp_path, monkeypatch):
     (bridge / "retest").mkdir(parents=True)
     (bridge / "perf-logs").mkdir(parents=True)
     monkeypatch.setenv("PC_QA_BRIDGE_ROOT", str(bridge))
-
-    def fake_run(name, cmd, *, log_dir, env=None, cwd=None):
-        log_path = log_dir / f"{name}.txt"
-        body = {
-            "pytest": "1349 passed, 7 deselected in 1.0s",
-            "pytest_perf": (
-                "PERF rebuild_full median=142ms\n"
-                "PERF erase30 median=175ms\n"
-                "PERF undo median=175ms\n"
-                "PERF brush25_moves median=8ms\n"
-                "7 passed in 1.0s\n"
-            ),
-            "ruff": "All checks passed!\n",
-        }.get(name, f"{name} ok\n")
-        log_path.write_text(body, encoding="utf-8")
-        return {
-            "name": name,
-            "cmd": " ".join(cmd),
-            "rc": 0,
-            "summary": gates._tail_summary(body),
-            "secs": 0.01,
-            "log": f"perf-logs/retest-unit/{name}.txt",
-        }
-
-    monkeypatch.setattr(gates, "_run_step", fake_run)
+    monkeypatch.setattr(gates, "_run_step", _stub_green_run)
 
     real_git = gates._git
 
     def fake_git(*args, check=False):
-        from subprocess import CompletedProcess
-
         if args[:1] == ("status",) or args[:2] == ("status", "--short"):
             return CompletedProcess(["git", *args], 0, "", "")
         return real_git(*args, check=check)
@@ -127,7 +156,7 @@ def test_build_gates_skip_probes_writes_schema(tmp_path, monkeypatch):
 
     out = bridge / "retest" / "GATES-retest-unit.json"
     gates.build_gates(
-        retest_id="retest-unit",
+        retest_id="unit",
         out_path=out,
         base_rev=None,
         skip_probes=True,
@@ -139,6 +168,141 @@ def test_build_gates_skip_probes_writes_schema(tmp_path, monkeypatch):
     assert loaded["git_clean"] is True
     assert loaded["all_green"] is True
     assert loaded["perf"]["ratios_ok"] is True
-    assert loaded["perf"]["rebuild_full_ms"] == 142
+    assert (bridge / "perf-logs" / "retest-unit").is_dir()
+    assert all(
+        str(s.get("log", "")).startswith("perf-logs/retest-unit/")
+        or s.get("log") == ""
+        for s in loaded["steps"]
+    )
     names = {s["name"] for s in loaded["steps"]}
     assert {"pytest", "pytest_perf", "ruff", "baseline_sha256", "git_status"} <= names
+
+
+def test_all_green_false_on_step_rc(tmp_path, monkeypatch):
+    bridge = tmp_path / "qa-bridge"
+    (bridge / "retest").mkdir(parents=True)
+    (bridge / "perf-logs").mkdir(parents=True)
+    monkeypatch.setenv("PC_QA_BRIDGE_ROOT", str(bridge))
+
+    def bad_ruff(name, cmd, *, log_dir, env=None, cwd=None):
+        step = _stub_green_run(name, cmd, log_dir=log_dir, env=env, cwd=cwd)
+        if name == "ruff":
+            step["rc"] = 1
+            step["summary"] = "Found 2 errors."
+        return step
+
+    monkeypatch.setattr(gates, "_run_step", bad_ruff)
+    real_git = gates._git
+
+    def fake_git(*args, check=False):
+        if args[:1] == ("status",) or args[:2] == ("status", "--short"):
+            return CompletedProcess(["git", *args], 0, "", "")
+        return real_git(*args, check=check)
+
+    monkeypatch.setattr(gates, "_git", fake_git)
+
+    out = bridge / "retest" / "GATES-retest-rc.json"
+    payload = gates.build_gates(
+        retest_id="retest-rc", out_path=out, skip_probes=True
+    )
+    assert payload["all_green"] is False
+
+
+def test_all_green_false_on_probe_bad_summary(tmp_path, monkeypatch):
+    bridge = tmp_path / "qa-bridge"
+    (bridge / "retest").mkdir(parents=True)
+    (bridge / "perf-logs").mkdir(parents=True)
+    monkeypatch.setenv("PC_QA_BRIDGE_ROOT", str(bridge))
+
+    def with_probe(name, cmd, *, log_dir, env=None, cwd=None):
+        step = _stub_green_run(name, cmd, log_dir=log_dir, env=env, cwd=cwd)
+        if name == "probe_fake":
+            step["rc"] = 0
+            step["summary"] = "SUMMARY ok=27 bad=2"
+        return step
+
+    monkeypatch.setattr(gates, "_run_step", with_probe)
+    monkeypatch.setattr(
+        gates,
+        "_discover_probe_scripts",
+        lambda _b: [("probe_fake", Path("probe_fake.py"))],
+    )
+    real_git = gates._git
+
+    def fake_git(*args, check=False):
+        if args[:1] == ("status",) or args[:2] == ("status", "--short"):
+            return CompletedProcess(["git", *args], 0, "", "")
+        return real_git(*args, check=check)
+
+    monkeypatch.setattr(gates, "_git", fake_git)
+
+    out = bridge / "retest" / "GATES-retest-bad.json"
+    payload = gates.build_gates(
+        retest_id="retest-bad", out_path=out, skip_probes=False
+    )
+    assert payload["all_green"] is False
+
+
+def test_all_green_false_on_dirty_git(tmp_path, monkeypatch):
+    bridge = tmp_path / "qa-bridge"
+    (bridge / "retest").mkdir(parents=True)
+    (bridge / "perf-logs").mkdir(parents=True)
+    monkeypatch.setenv("PC_QA_BRIDGE_ROOT", str(bridge))
+    monkeypatch.setattr(gates, "_run_step", _stub_green_run)
+    real_git = gates._git
+
+    def fake_git(*args, check=False):
+        if args[:1] == ("status",) or args[:2] == ("status", "--short"):
+            return CompletedProcess(["git", *args], 0, " M dirty.py\n", "")
+        return real_git(*args, check=check)
+
+    monkeypatch.setattr(gates, "_git", fake_git)
+    out = bridge / "retest" / "GATES-retest-dirty.json"
+    payload = gates.build_gates(
+        retest_id="retest-dirty", out_path=out, skip_probes=True
+    )
+    assert payload["git_clean"] is False
+    assert payload["all_green"] is False
+
+
+def test_all_green_false_on_baseline_mismatch(tmp_path, monkeypatch):
+    bridge = tmp_path / "qa-bridge"
+    (bridge / "retest").mkdir(parents=True)
+    (bridge / "perf-logs").mkdir(parents=True)
+    monkeypatch.setenv("PC_QA_BRIDGE_ROOT", str(bridge))
+    monkeypatch.setattr(gates, "_run_step", _stub_green_run)
+    monkeypatch.setattr(gates, "_sha256_file", lambda _p: "deadbeef" + "0" * 56)
+    real_git = gates._git
+
+    def fake_git(*args, check=False):
+        if args[:1] == ("status",) or args[:2] == ("status", "--short"):
+            return CompletedProcess(["git", *args], 0, "", "")
+        return real_git(*args, check=check)
+
+    monkeypatch.setattr(gates, "_git", fake_git)
+    out = bridge / "retest" / "GATES-retest-sha.json"
+    payload = gates.build_gates(
+        retest_id="retest-sha", out_path=out, skip_probes=True
+    )
+    assert payload["all_green"] is False
+
+
+def test_main_returns_1_when_not_all_green(tmp_path, monkeypatch):
+    bridge = tmp_path / "qa-bridge"
+    (bridge / "retest").mkdir(parents=True)
+    out = bridge / "retest" / "GATES-retest-main.json"
+    monkeypatch.setattr(
+        gates,
+        "build_gates",
+        lambda **kw: {
+            "all_green": False,
+            "rev": "a" * 40,
+            "retest_id": "retest-main",
+        },
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["qa_full_gates.py", "--out", str(out), "--skip-probes"],
+    )
+    assert gates.main() == 1

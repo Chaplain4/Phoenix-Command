@@ -35,6 +35,8 @@ wheels/
 # IDE
 .idea/
 .vscode/
+# Local Cursor rules (qa-handoff.mdc is QA-owned; do not commit)
+/.cursor/
 *.swp
 *.swo
 *~

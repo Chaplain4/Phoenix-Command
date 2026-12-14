@@ -190,6 +190,55 @@ def _discover_probe_scripts(bridge: Path) -> list[tuple[str, Path]]:
     return found
 
 
+def _normalize_retest_id(raw: str) -> str:
+    """Ensure retest_id is ``retest-<…>`` (colon-safe for paths)."""
+    rid = (raw or "").strip().replace(":", "-")
+    if not rid:
+        return rid
+    if not rid.startswith("retest-"):
+        rid = f"retest-{rid}"
+    return rid
+
+
+def _summary_is_bad(summary: str) -> bool:
+    """True if a probe/step summary indicates BAD failures (case-insensitive)."""
+    summ = str(summary or "")
+    if not summ:
+        return False
+    # Explicit empty BAD lists are green
+    if re.search(r"BAD:\s*\[\s*\]", summ, re.I):
+        return False
+    if re.search(r"\b0\s*BAD\b", summ, re.I):
+        return False
+    if re.search(r"\bbad\s*=\s*0\b", summ, re.I):
+        return False
+    # Non-empty BAD: […] or SUMMARY N/M BAD: [x]
+    if re.search(r"BAD:\s*\[.+\]", summ, re.I):
+        return True
+    if re.search(r"\b[1-9]\d*\s*BAD\b", summ, re.I):
+        return True
+    # SUMMARY ok=N bad=M (M>=1)
+    if re.search(r"\bbad\s*=\s*[1-9]", summ, re.I):
+        return True
+    # SUMMARY ok=N … where ok < total if total present: SUMMARY ok=27 bad=2 already caught;
+    # also SUMMARY ok=27/29 style
+    m = re.search(r"SUMMARY\s+ok\s*=\s*(\d+)\s*(?:/\s*(\d+))?", summ, re.I)
+    if m and m.group(2) is not None:
+        ok_n, total_n = int(m.group(1)), int(m.group(2))
+        if ok_n < total_n:
+            return True
+    m2 = re.search(
+        r"SUMMARY\s+(\d+)\s*/\s*(\d+)\s+BAD:",
+        summ,
+        re.I,
+    )
+    if m2 and int(m2.group(1)) < int(m2.group(2)):
+        # Only if BAD list not empty — empty already returned False above
+        if re.search(r"BAD:\s*\[.+\]", summ, re.I):
+            return True
+    return False
+
+
 def _find_base_rev(explicit: str | None) -> str:
     if explicit:
         return explicit
@@ -223,7 +272,8 @@ def build_gates(
 ) -> dict:
     ensure_layout(bridge_root())
     bridge = bridge_root()
-    safe_id = retest_id.replace(":", "-")
+    retest_id = _normalize_retest_id(retest_id)
+    safe_id = retest_id  # already colon-normalized
     log_dir = bridge / "perf-logs" / safe_id
     log_dir.mkdir(parents=True, exist_ok=True)
 
@@ -318,16 +368,8 @@ def build_gates(
     failing = [s for s in steps if int(s.get("rc", 1)) != 0]
     # Probe BAD in summary also fails all_green even if rc==0
     for s in steps:
-        summ = str(s.get("summary") or "")
-        if re.search(r"\bBAD\b", summ) and "BAD: []" not in summ and "0 BAD" not in summ:
-            if "SUMMARY" in summ and "BAD: []" in summ:
-                continue
-            if re.search(r"BAD:\s*\[.+\]", summ) or re.search(
-                r"SUMMARY\s+\d+\s*/\s*\d+\s+BAD:\s*\[(?!\])", summ
-            ):
-                failing.append(s)
-            elif re.search(r"\b[1-9]\d*\s*BAD\b", summ):
-                failing.append(s)
+        if _summary_is_bad(str(s.get("summary") or "")):
+            failing.append(s)
 
     all_green = not failing and bool(perf_block["ratios_ok"]) and baseline_ok
 
@@ -372,7 +414,14 @@ def main() -> int:
     )
     args = p.parse_args()
     out_path = Path(args.out)
-    retest_id = args.retest_id or out_path.stem.replace("GATES-", "")
+    retest_id = _normalize_retest_id(
+        args.retest_id or out_path.stem.replace("GATES-", "")
+    )
+    # Prefer canonical GATES-retest-*.json name when out stem lacked prefix
+    if out_path.name.startswith("GATES-") and not out_path.name.startswith(
+        "GATES-retest-"
+    ):
+        out_path = out_path.with_name(f"GATES-{retest_id}.json")
     payload = build_gates(
         retest_id=retest_id,
         out_path=out_path,
