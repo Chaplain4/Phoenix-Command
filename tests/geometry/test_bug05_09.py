@@ -330,6 +330,14 @@ def test_bug05_los_context_not_hashable():
         hash(ctx)
 
 
+def test_bug05_los_context_build_source_wraps_mapping_proxy():
+    """W1: build must pass MappingProxyType(resolved) (not rely only on __post_init__)."""
+    import inspect
+
+    src = inspect.getsource(LosContext.build)
+    assert "MappingProxyType(resolved)" in src
+
+
 def test_bug05_tokens_in_arc_off_no_geo_notes():
     from phoenix_command.session.domains.impulse_combat_state import TokenCombatRuntime
     from phoenix_command.session.domains.token_state import TokenState
