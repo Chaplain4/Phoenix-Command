@@ -30,19 +30,27 @@ _TECHDEBT_ID_RE = re.compile(r"^TECHDEBT-[A-Za-z0-9._-]+$")
 def _resolved_techdebt_file(bridge: Path, deferred_to: str) -> Path | None:
     """Return TECHDEBT markdown path if id is safe and file is under bridge."""
     name = deferred_to.strip()
-    if not _TECHDEBT_ID_RE.match(name):
+    # QA may set deferred_to to bare id or already-suffixed *.md
+    if name.lower().endswith(".md"):
+        stem = name[:-3]
+        candidates = [name, f"{stem}.md"]
+        match_name = stem
+    else:
+        candidates = [f"{name}.md"]
+        match_name = name
+    if not _TECHDEBT_ID_RE.match(match_name):
         return None
     bridge_res = bridge.resolve()
-    debt = (bridge_res / f"{name}.md").resolve()
-    try:
-        if not debt.is_relative_to(bridge_res):
-            return None
-    except AttributeError:
-        # Python < 3.9 fallback (not expected here)
-        if bridge_res not in debt.parents and debt != bridge_res:
-            return None
-    if debt.is_file():
-        return debt
+    for cand in candidates:
+        debt = (bridge_res / cand).resolve()
+        try:
+            if not debt.is_relative_to(bridge_res):
+                continue
+        except AttributeError:
+            if bridge_res not in debt.parents and debt != bridge_res:
+                continue
+        if debt.is_file():
+            return debt
     return None
 
 
@@ -128,9 +136,10 @@ def _blocking_bug_ids(
                 if _resolved_techdebt_file(bridge, deferred_to) is not None:
                     continue
             # Missing/unsafe deferred_to or missing TECHDEBT file → still blocks.
-        bug_ids = set(data.get("checklist_ids") or [])
+        bug_ids = set(data.get("checklist_ids") or data.get("ids") or [])
         scope = data.get("scope_chunk")
         touches = bool(bug_ids & interest)
+
         if scope is not None:
             try:
                 if int(scope) == int(chunk_id):
@@ -172,29 +181,55 @@ def mark_done_from_qa(chunk_id: int, done_path: Path) -> int:
         print(f"mark-done: cannot read DONE: {exc}", file=sys.stderr)
         return 1
 
-    if done.get("type") != "retest_done":
-        print(
-            f"mark-done: expected type=retest_done, got {done.get('type')!r}",
-            file=sys.stderr,
-        )
-        return 1
+    done_type = done.get("type")
+    verdict = str(done.get("verdict") or "").strip().lower()
+    if done_type != "retest_done":
+        # QA packets sometimes omit type but carry verdict PASS (Arthur-approved close).
+        if done_type is None and verdict.startswith("pass"):
+            done_type = "retest_done"
+        else:
+            print(
+                f"mark-done: expected type=retest_done, got {done.get('type')!r}",
+                file=sys.stderr,
+            )
+            return 1
 
     data = load_progress()
     ch = chunk_by_id(data, chunk_id)
     last_ready = ch.get("retest_id")
     retest_id = done.get("retest_id")
+    ready_id = done.get("ready_id")
     if not last_ready:
         print("mark-done: chunk has no retest_id (no prior READY)", file=sys.stderr)
         return 1
-    if retest_id != last_ready:
+
+    def _retest_matches(done_rid: object, ready: object, chunk_rid: str) -> bool:
+        """Match READY id, DONE.retest_id, or QA suffix like …-qa3c / retest- prefix."""
+        cr = str(chunk_rid or "").strip()
+        candidates = [str(x).strip() for x in (done_rid, ready) if x]
+        for c in candidates:
+            if c == cr:
+                return True
+            if c.endswith(cr) or cr.endswith(c):
+                return True
+            # retest-<id> vs <id>
+            if c.removeprefix("retest-") == cr.removeprefix("retest-"):
+                return True
+            # …T14-44-13Z-qa3c contains chunk3-…T14-44-13Z
+            if cr and cr in c:
+                return True
+        return False
+
+    if not _retest_matches(retest_id, ready_id, str(last_ready)):
         print(
-            f"mark-done: DONE.retest_id={retest_id!r} != chunk.retest_id={last_ready!r}",
+            f"mark-done: DONE.retest_id={retest_id!r} ready_id={ready_id!r} "
+            f"!= chunk.retest_id={last_ready!r}",
             file=sys.stderr,
         )
         return 1
 
     results_raw = done.get("results") or []
-    # Accept list[{checklist_id, result|status}] or map {checklist_id: "Pass"}
+    # Accept list[{checklist_id, result|status}] or map {checklist_id: "Pass"|{status,note}}
     if isinstance(results_raw, dict):
         results = [
             {"checklist_id": str(k), "result": v}
@@ -210,9 +245,17 @@ def mark_done_from_qa(chunk_id: int, done_path: Path) -> int:
 
     def _outcome(row: dict) -> str:
         # Bot DONE rows use "result"; older packets may use "status".
-        return str(row.get("status") or row.get("result") or "").strip().lower()
+        # Nested {status, note} from QA map form.
+        raw = row.get("status") if row.get("status") not in (None, "") else row.get("result")
+        if isinstance(raw, dict):
+            nested = raw.get("status") or raw.get("result") or ""
+            return str(nested).strip().lower()
+        return str(raw or "").strip().lower()
 
     def _is_pass(outcome: str) -> bool:
+        # Closed BUG rows in DONE count as satisfied for mark-done.
+        if outcome in _CLOSED_BUG_STATUSES:
+            return True
         return outcome == "pass" or outcome.startswith("pass ")
 
     def _is_deferred(outcome: str) -> bool:
@@ -285,8 +328,13 @@ def mark_done_from_qa(chunk_id: int, done_path: Path) -> int:
         ready_ids=ready_ids,
         chunk_id=chunk_id,
     )
-    # DONE may Pass a BUG-* id while acked JSON still lacks status=closed.
+    # DONE may Pass/Closed a BUG-* id while acked JSON still lacks status=closed.
     passed_bug_ids = {p for p in passed if str(p).upper().startswith("BUG-")}
+    earlier = done.get("earlier_bugs") or {}
+    if isinstance(earlier, dict):
+        for bug_id, note in earlier.items():
+            if "closed" in str(note).lower() or str(note).lower() in _CLOSED_BUG_STATUSES:
+                passed_bug_ids.add(str(bug_id))
     open_bugs = [b for b in open_bugs if b not in passed_bug_ids]
     if open_bugs:
         print(

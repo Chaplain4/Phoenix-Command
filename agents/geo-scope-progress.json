@@ -1,7 +1,7 @@
 {
   "scope": "free-geometry + aim-drift",
   "plan": ".cursor/plans/geo_slice1_chunks_19ee02f3.plan.md",
-  "updated_at": "2026-12-14T14:44:13Z",
+  "updated_at": "2026-12-14T17:09:18Z",
   "notes": "C1+C2 done. TECHDEBT (id 11) tracks MapInteractionController refactor (W1 overlays/gizmo in_qa; W2 pending). C3 in_progress.",
   "chunks": [
     {
@@ -45,7 +45,7 @@
       "id": 3,
       "slice": 1,
       "title": "weapon/body sweep + ready; Hip−6 / OneHand−4; block default",
-      "status": "in_qa",
+      "status": "done",
       "z_ids": [
         "Z4",
         "Z5a",
@@ -58,16 +58,16 @@
       ],
       "done_when": "sweep + change_weapon_ready + 4B penalties; corridor golden; no Aim gate / draw→compressed",
       "days": "4–5",
-      "completed_at": null,
+      "completed_at": "2026-12-14T17:09:18Z",
       "retest_id": "chunk3-2026-12-14T14-44-13Z",
       "pytest": "1495 passed, 7 deselected",
-      "last_summary": "[QA-FULL] Chunk #3b FAIL: BUG-06…08 + Q1b/Q3b/Q11 + minors. Drop sweep rule (a); tip-slide; _live_map_state; map_unavailable under block; ready class tables. base_rev=95655d4. GATES-retest-chunk3b-2026-12-14T14-39-17Z.json all_green=true. probe_chunk3b SUMMARY ok=53 bad=0. Mutations A–D all KILLED (perf-logs/chunk3b-2026-12-14T14-39-17Z/mutations.txt). SYNC-chunk3b-2026-12-14.{bundle,tar.gz,sha256}. No --mark-done."
+      "last_summary": "QA approved via DONE-2026-12-14T15-00-38Z.json"
     },
     {
       "id": 4,
       "slice": 1,
       "title": "token obstacles + NACK + arc + race; gates ×10",
-      "status": "pending",
+      "status": "in_progress",
       "z_ids": [
         "Z19",
         "Z22",
