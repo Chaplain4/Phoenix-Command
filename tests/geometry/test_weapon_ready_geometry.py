@@ -137,6 +137,11 @@ def test_holstered_no_segment_no_sweep_no_muzzle() -> None:
     )
 
 
+def test_margin_r8_constant_is_nonzero() -> None:
+    """Mutation guard: R8 margin must stay > 0 (not weakened to 0)."""
+    assert READY_MARGIN_R8_M >= 0.05
+
+
 def test_margin_r8_pistols_under_0327m() -> None:
     """Extended blocks with margin; compressed clears with margin (not barely)."""
     pistols = [

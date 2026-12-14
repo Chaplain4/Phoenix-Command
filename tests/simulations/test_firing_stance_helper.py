@@ -14,6 +14,7 @@ from phoenix_command.session.domains.map_state import MapState
 from phoenix_command.session.domains.token_state import TokenPlacement, TokenState
 from phoenix_command.simulations.firing_stance import (
     REASON_READY_NOT_AIMING,
+    on_weapon_ready_changed,
     set_firing_stance,
 )
 from phoenix_command.simulations.impulse_combat_engine import ImpulseCombatEngine
@@ -94,6 +95,20 @@ def test_knockdown_high_ready_held_stays_false() -> None:
         aim_r=None,
     )
     assert rt.firing_stance_held is False
+
+
+def test_on_weapon_ready_changed_clears_aim_directly() -> None:
+    """Unit guard: non-aiming ready clears Aim (kills mutation that skips clear_aim_state)."""
+    rt = TokenCombatRuntime(
+        weapon_ready=WeaponReady.SHOULDERED.value,
+        firing_stance_held=True,
+        aim_ac_accumulated=4.0,
+        aim_target_token_id="t2",
+    )
+    on_weapon_ready_changed(rt, WeaponReady.HIGH_READY)
+    assert rt.firing_stance_held is False
+    assert rt.aim_ac_accumulated == 0.0
+    assert rt.aim_target_token_id is None
 
 
 def test_change_weapon_ready_clears_held_and_aim() -> None:

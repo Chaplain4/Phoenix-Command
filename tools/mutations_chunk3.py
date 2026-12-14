@@ -25,7 +25,10 @@ MUTATIONS_A = [
         "phoenix_command/geometry/weapon_ready.py",
         "READY_MARGIN_R8_M = 0.05",
         "READY_MARGIN_R8_M = 0.0  # MUT",
-        ["tests/geometry/test_weapon_ready_geometry.py::test_margin_r8_pistols_under_0327m"],
+        [
+            "tests/geometry/test_weapon_ready_geometry.py::test_margin_r8_constant_is_nonzero",
+            "tests/geometry/test_weapon_ready_geometry.py::test_margin_r8_pistols_under_0327m",
+        ],
     ),
     (
         "unknown_as_pistol",
@@ -63,7 +66,10 @@ MUTATIONS_B = [
         "phoenix_command/simulations/firing_stance.py",
         "if r not in AIMING_READY:\n        rt.firing_stance_held = False\n        from phoenix_command.simulations.map_fire_ac import clear_aim_state\n\n        clear_aim_state(rt)",
         "if r not in AIMING_READY:\n        rt.firing_stance_held = False  # MUT: no Aim clear",
-        ["tests/simulations/test_firing_stance_helper.py::test_change_weapon_ready_clears_held_and_aim"],
+        [
+            "tests/simulations/test_firing_stance_helper.py::test_on_weapon_ready_changed_clears_aim_directly",
+            "tests/simulations/test_firing_stance_helper.py::test_change_weapon_ready_clears_held_and_aim",
+        ],
     ),
     (
         "off_still_applies_4b",
