@@ -128,10 +128,24 @@ def make_intent_nack(
     intent_id: str,
     reason: str,
     player_id: str | None = None,
+    *,
+    reason_code: str | None = None,
+    blocked_by: list[str] | None = None,
+    suggestion: str | None = None,
+    max_free_angle_deg: float | None = None,
 ) -> SyncMessage:
+    """INTENT_NACK; optional machine fields ignored by old guests (text-only)."""
     payload: dict[str, Any] = {"intent_id": intent_id, "reason": reason}
     if player_id is not None:
         payload["player_id"] = player_id
+    if reason_code is not None:
+        payload["reason_code"] = str(reason_code)
+    if blocked_by:
+        payload["blocked_by"] = [str(x) for x in blocked_by]
+    if suggestion is not None:
+        payload["suggestion"] = str(suggestion)
+    if max_free_angle_deg is not None:
+        payload["max_free_angle_deg"] = float(max_free_angle_deg)
     return SyncMessage(
         type=MessageType.INTENT_NACK,
         payload=payload,

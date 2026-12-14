@@ -33,7 +33,11 @@ from phoenix_command.simulations.firing_stance import (
     set_firing_stance,
 )
 from phoenix_command.simulations.map_fire_ac import clear_aim_state, proper_firing_stance
-from phoenix_command.simulations.weapon_sweep import check_facing_sweep, check_ready_change
+from phoenix_command.simulations.weapon_sweep import (
+    check_facing_sweep,
+    check_ready_change,
+    check_stance_weapon,
+)
 from phoenix_command.simulations.map_knockdown import HANDS_FREE_AC
 from phoenix_command.simulations import map_route
 from phoenix_command.simulations import grenade_fuse
@@ -143,6 +147,8 @@ class ActionResult:
     ac_spent: float = 0.0
     warnings: list[str] = field(default_factory=list)
     reason_code: str | None = None
+    blocked_by: list[str] = field(default_factory=list)
+    max_free_angle_deg: float | None = None
 
 
 class ImpulseCombatEngine:
@@ -829,9 +835,29 @@ class ImpulseCombatEngine:
         rt0 = self.get_runtime(placement.token_id)
         if rt0.disabled_leg and STANCE_ACTION_MAP[action_id] != "prone":
             return ActionResult(False, "Disabled leg — crawl only (prone)")
+        new_stance = STANCE_ACTION_MAP[action_id]
+        char = self.characters.get(placement.character_name or "")
+        weapon = self._held_weapon(char, rt0) if char else None
+        gate = check_stance_weapon(
+            placement,
+            rt0,
+            weapon,
+            self.map_state,
+            new_stance,
+            rules=self._house_rules(),
+            **self._token_sweep_kwargs(),
+        )
+        if not gate.allowed:
+            return ActionResult(
+                False,
+                f"[BLOCK] {gate.message or 'Stance change blocked'}",
+                0.0,
+                reason_code=gate.reason_code or "stance_weapon_blocked",
+                blocked_by=list(gate.blocked_by),
+            )
 
         def _complete(rt: TokenCombatRuntime) -> None:
-            rt.stance = STANCE_ACTION_MAP[action_id]
+            rt.stance = new_stance
             rt.braced = False
             rt.firing_stance_held = False
             rt.looking_over_cover = False
@@ -1140,6 +1166,7 @@ class ImpulseCombatEngine:
                 self.map_state,
                 free_delta_preview,
                 rules=self._house_rules(),
+                **self._token_sweep_kwargs(),
             )
             if gate_m.allowed:
                 facing_after_free = proposed_free
@@ -1219,6 +1246,7 @@ class ImpulseCombatEngine:
                     self.map_state,
                     free_delta,
                     rules=self._house_rules(),
+                    **self._token_sweep_kwargs(),
                 )
                 if gate.allowed:
                     placement.facing = proposed
@@ -1402,6 +1430,15 @@ class ImpulseCombatEngine:
     def _set_house_rules(self, rules: dict[str, Any] | None) -> None:
         self._session_house_rules = dict(rules or {})
 
+    def _token_sweep_kwargs(
+        self, ignore_token_ids: set[str] | frozenset[str] | None = None
+    ) -> dict[str, Any]:
+        return {
+            "tokens": self.tokens.placements,
+            "token_runtimes": self.impulse_combat.token_runtime,
+            "ignore_token_ids": ignore_token_ids,
+        }
+
     def _apply_facing_change(
         self, placement: TokenPlacement, action_id: str, delta_steps: int
     ) -> ActionResult:
@@ -1432,13 +1469,16 @@ class ImpulseCombatEngine:
             self.map_state,
             delta,
             rules=self._house_rules(),
+            **self._token_sweep_kwargs(),
         )
         if not gate.allowed:
             return ActionResult(
                 False,
                 f"[BLOCK] {gate.message or 'Sweep blocked'}",
                 0.0,
-                reason_code=gate.reason_code,
+                reason_code=gate.reason_code or "sweep_blocked",
+                blocked_by=list(gate.blocked_by),
+                max_free_angle_deg=gate.max_free_turn_deg,
             )
         warnings = list(gate.warnings)
 
@@ -1492,6 +1532,7 @@ class ImpulseCombatEngine:
             self.map_state,
             new_ready,
             rules=self._house_rules(),
+            **self._token_sweep_kwargs(),
         )
         if not gate.allowed:
             return ActionResult(
@@ -1499,6 +1540,7 @@ class ImpulseCombatEngine:
                 f"[BLOCK] {gate.message or 'Ready pose blocked'}",
                 0.0,
                 reason_code=gate.reason_code or "ready_blocked",
+                blocked_by=list(gate.blocked_by),
             )
         cost = float(BUILTIN_ACTIONS["change_weapon_ready"].cost)
         if rt.ac_remaining < cost:

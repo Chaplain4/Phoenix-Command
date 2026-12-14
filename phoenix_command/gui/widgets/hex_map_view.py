@@ -153,9 +153,11 @@ class HexMapView(QWidget):
         self._fire_overlay_preview = None  # last set_fire_overlay arg; cleared on invalidate
         self._route_overlay_items: list = []
         self._target_overlay_items: list = []
+        self._sweep_overlay_items: list = []
         self._in_redraw = False
         self._combat_callbacks = None  # set by main window
         self._held_weapon_provider = None  # token_id -> Weapon | None
+        self._house_rules_provider = None  # () -> dict
         # Debounce combat wheel facing so 60–120° is one Table 7B action (1 AC).
         self._facing_wheel_accum = 0
         self._facing_wheel_token: str | None = None
@@ -410,6 +412,7 @@ class HexMapView(QWidget):
         steps = self._facing_wheel_accum
         self._facing_wheel_accum = 0
         self._facing_wheel_token = None
+        self.clear_sweep_overlay()
         if not tid or steps == 0:
             return
         # Clamp to ±4 steps (120°); round magnitude up to at least 2 (60°).
@@ -422,6 +425,17 @@ class HexMapView(QWidget):
             action = "facing_change_60_firing"
             steps = sign * min(2, mag)  # firing stance: 60° / 2 AC per book action
         self.combat_action_requested.emit(tid, action, {"delta_steps": steps})
+
+    def _facing_wheel_preview_steps(self) -> int:
+        steps = int(self._facing_wheel_accum)
+        if steps == 0:
+            return 0
+        sign = 1 if steps > 0 else -1
+        mag = min(4, max(2, abs(steps)))
+        rt = self._impulse_combat.token_runtime.get(self._facing_wheel_token or "")
+        if rt and rt.firing_stance_held:
+            return sign * min(2, mag)
+        return sign * mag
 
     def _try_rotate_selected_token(self, event) -> bool:
         """Rotate selected token with mouse wheel (edit free; combat = facing action)."""
@@ -437,6 +451,7 @@ class HexMapView(QWidget):
                 self._flush_facing_wheel()
             self._facing_wheel_token = self._selected_token_id
             self._facing_wheel_accum += delta * 2  # one notch = 60° = 2 facing steps
+            self._refresh_facing_sweep_preview()
             self._facing_wheel_timer.start()
             return True
         if not self._editable:
@@ -1852,6 +1867,157 @@ class HexMapView(QWidget):
                 pass
         self._target_overlay_items.clear()
 
+    def clear_sweep_overlay(self) -> None:
+        for item in getattr(self, "_sweep_overlay_items", []):
+            try:
+                if item.scene() is not None:
+                    self._scene.removeItem(item)
+            except RuntimeError:
+                pass
+        self._sweep_overlay_items = []
+
+    def _draw_facing_sweep_arc(
+        self,
+        token_id: str,
+        delta_steps: int,
+        *,
+        max_free_deg: float | None,
+        blocked: bool,
+    ) -> None:
+        """Z22: green free sector + red blocked remainder for facing preview."""
+        from PyQt6.QtGui import QPolygonF
+        from PyQt6.QtWidgets import QGraphicsPolygonItem
+        from phoenix_command.geometry.world import meters_per_px
+        from phoenix_command.simulations.hex_frame import facing_to_radians
+
+        self.clear_sweep_overlay()
+        if not token_id or delta_steps == 0:
+            return
+        tok = self._scene.token_state.placements.get(token_id)
+        if tok is None:
+            return
+        grid = self._scene.map_state.grid
+        sx, sy = axial_to_pixel(tok.q, tok.r, grid)
+        a0 = facing_to_radians(int(tok.facing))
+        total_deg = abs(delta_steps) * 30.0
+        sign = 1.0 if delta_steps > 0 else -1.0
+        free_deg = total_deg
+        if blocked and max_free_deg is not None:
+            free_deg = max(0.0, min(total_deg, float(max_free_deg)))
+        elif blocked:
+            free_deg = 0.0
+        reach_px = float(grid.size) * 4.0
+        if callable(self._held_weapon_provider):
+            try:
+                w = self._held_weapon_provider(token_id)
+                if w is not None:
+                    from phoenix_command.geometry.weapon import weapon_segment
+                    from phoenix_command.simulations.firing_stance import (
+                        current_weapon_ready,
+                    )
+                    from phoenix_command.simulations.weapon_sweep import token_center_m
+
+                    rt = self._impulse_combat.token_runtime.get(token_id)
+                    if rt is not None:
+                        ready = current_weapon_ready(rt, w)
+                        center = token_center_m(tok, self._scene.map_state)
+                        seg = weapon_segment(
+                            center, a0, w, ready, rt.stance or "standing"
+                        )
+                        mpp = meters_per_px(grid)
+                        if mpp > 0 and seg.radius_m > 0:
+                            reach_px = max(reach_px, seg.radius_m / mpp)
+            except Exception:
+                pass
+
+        def _wedge(start_rad: float, sweep_deg: float, color: QColor) -> None:
+            if abs(sweep_deg) < 1e-6:
+                return
+            poly = QPolygonF([QPointF(sx, sy)])
+            steps_n = max(8, int(abs(sweep_deg) / 5) + 1)
+            for i in range(steps_n + 1):
+                a = start_rad + math.radians(sweep_deg) * (i / steps_n)
+                poly.append(
+                    QPointF(sx + math.cos(a) * reach_px, sy + math.sin(a) * reach_px)
+                )
+            item = QGraphicsPolygonItem(poly)
+            item.setPen(QPen(color, 1.5))
+            fill = QColor(color)
+            fill.setAlpha(50)
+            item.setBrush(QBrush(fill))
+            item.setZValue(78)
+            self._scene.addItem(item)
+            self._sweep_overlay_items.append(item)
+
+        free_sweep = sign * free_deg
+        _wedge(a0, free_sweep, QColor(60, 200, 90, 200))
+        if blocked and free_deg < total_deg - 1e-6:
+            blocked_start = a0 + math.radians(free_sweep)
+            _wedge(
+                blocked_start,
+                sign * (total_deg - free_deg),
+                QColor(220, 50, 40, 220),
+            )
+
+    def _refresh_facing_sweep_preview(self) -> None:
+        tid = self._facing_wheel_token
+        steps = self._facing_wheel_preview_steps()
+        if not tid or steps == 0:
+            self.clear_sweep_overlay()
+            return
+        tok = self._scene.token_state.placements.get(tid)
+        rt = self._impulse_combat.token_runtime.get(tid)
+        if tok is None or rt is None:
+            self.clear_sweep_overlay()
+            return
+        weapon = None
+        if callable(self._held_weapon_provider):
+            try:
+                weapon = self._held_weapon_provider(tid)
+            except Exception:
+                weapon = None
+        from phoenix_command.simulations.weapon_sweep import preview_facing_sweep
+
+        rules: dict = {}
+        if callable(self._house_rules_provider):
+            try:
+                rules = dict(self._house_rules_provider() or {})
+            except Exception:
+                rules = {}
+        gate = preview_facing_sweep(
+            tok,
+            rt,
+            weapon,
+            self._scene.map_state,
+            steps,
+            rules=rules,
+            tokens=self._scene.token_state.placements,
+            token_runtimes=self._impulse_combat.token_runtime,
+        )
+        self._draw_facing_sweep_arc(
+            tid,
+            steps,
+            max_free_deg=gate.max_free_turn_deg,
+            blocked=bool(gate.blocked),
+        )
+
+    def show_nack_sweep_arc(self, payload: dict) -> None:
+        """Guest Z19: show red/green facing arc from optional NACK fields."""
+        tid = self._selected_token_id
+        if not tid:
+            return
+        max_free = payload.get("max_free_angle_deg")
+        try:
+            max_free_f = float(max_free) if max_free is not None else 0.0
+        except (TypeError, ValueError):
+            max_free_f = 0.0
+        self._draw_facing_sweep_arc(
+            tid,
+            2,
+            max_free_deg=max_free_f,
+            blocked=True,
+        )
+
     def _refresh_route_overlay(self) -> None:
         from PyQt6.QtWidgets import QGraphicsEllipseItem, QGraphicsLineItem
 
@@ -2046,6 +2212,10 @@ class HexMapView(QWidget):
         """Callable(token_id) -> Weapon | None for change_weapon_ready class menu."""
         self._held_weapon_provider = provider
         self._refresh_combat_ui()
+
+    def set_house_rules_provider(self, provider) -> None:
+        """Callable() -> dict of session house rules for sweep preview."""
+        self._house_rules_provider = provider
 
     def _sync_held_weapon_for_ready(self, token_id: str | None) -> None:
         weapon = None

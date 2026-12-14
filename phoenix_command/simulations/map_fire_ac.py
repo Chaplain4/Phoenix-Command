@@ -212,6 +212,9 @@ def validate_fire_geometry(
     placement: Any = None,
     map_state: Any = None,
     house_rules: dict[str, Any] | None = None,
+    tokens: Any = None,
+    token_runtimes: Any = None,
+    ignore_token_ids: set[str] | frozenset[str] | None = None,
 ) -> FireGeometryGate:
     """Sole pre-AC holstered/muzzle gate for all fire paths (grenades skip muzzle).
 
@@ -259,6 +262,9 @@ def validate_fire_geometry(
         w,
         map_state,
         rules=house_rules,
+        tokens=tokens,
+        token_runtimes=token_runtimes,
+        ignore_token_ids=ignore_token_ids,
     )
     if gate.mode in ("off", "allow"):
         return FireGeometryGate(ok=True)
@@ -290,6 +296,9 @@ def validate_fire_ac(
     map_state: Any = None,
     house_rules: dict[str, Any] | None = None,
     warnings_out: list[str] | None = None,
+    tokens: Any = None,
+    token_runtimes: Any = None,
+    ignore_token_ids: set[str] | frozenset[str] | None = None,
 ) -> tuple[bool, str]:
     """Return (ok, message). Warn-mode geometry warnings append to warnings_out."""
     if rt.knockdown_phase == "falling":
@@ -334,6 +343,9 @@ def validate_fire_ac(
         placement=placement,
         map_state=map_state,
         house_rules=house_rules,
+        tokens=tokens,
+        token_runtimes=token_runtimes,
+        ignore_token_ids=ignore_token_ids,
     )
     if not geom.ok:
         return False, geom.message or (geom.reason_code or "Fire blocked")

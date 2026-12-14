@@ -230,6 +230,9 @@ class MainWindow(QMainWindow):
         self.hex_map_view.status_message.connect(self.statusBar().showMessage)
         self.hex_map_view.set_action_provider(self._token_available_actions)
         self.hex_map_view.set_held_weapon_provider(self._held_weapon_for_token)
+        self.hex_map_view.set_house_rules_provider(
+            lambda: dict(self._game_bridge.state.meta.house_rules)
+        )
         self._shot_preview_dialog = None
         self._center_tabs.addTab(self.combat_zone, "Combat")
         self._center_tabs.addTab(self.hex_map_view, "Map")
@@ -320,8 +323,26 @@ class MainWindow(QMainWindow):
         if self._relay_client:
             self._relay_client.send_message(message)
 
-    def _send_nack(self, player_id: str, intent_id: str, reason: str) -> None:
-        nack = make_intent_nack(intent_id, reason, player_id=player_id)
+    def _send_nack(
+        self,
+        player_id: str,
+        intent_id: str,
+        reason: str,
+        *,
+        reason_code: str | None = None,
+        blocked_by: list | None = None,
+        suggestion: str | None = None,
+        max_free_angle_deg: float | None = None,
+    ) -> None:
+        nack = make_intent_nack(
+            intent_id,
+            reason,
+            player_id=player_id,
+            reason_code=reason_code,
+            blocked_by=list(blocked_by) if blocked_by else None,
+            suggestion=suggestion,
+            max_free_angle_deg=max_free_angle_deg,
+        )
         if self._p2p_host:
             self._p2p_host.send_to_player(player_id, nack)
         else:
@@ -333,12 +354,37 @@ class MainWindow(QMainWindow):
         intent_id: str,
         reason: str,
         player_id: str | None = None,
+        *,
+        reason_code: str | None = None,
+        blocked_by: list | None = None,
+        suggestion: str | None = None,
+        max_free_angle_deg: float | None = None,
     ) -> None:
-        nack = make_intent_nack(intent_id, reason, player_id=player_id)
+        nack = make_intent_nack(
+            intent_id,
+            reason,
+            player_id=player_id,
+            reason_code=reason_code,
+            blocked_by=list(blocked_by) if blocked_by else None,
+            suggestion=suggestion,
+            max_free_angle_deg=max_free_angle_deg,
+        )
         if self._p2p_host:
             self._p2p_host.send_message_to_slot(slot_id, nack)
         else:
             self._broadcast_sync_message(nack)
+
+    def _nack_from_action_result(
+        self, player_id: str, intent_id: str, result
+    ) -> None:
+        self._send_nack(
+            player_id,
+            intent_id,
+            result.message,
+            reason_code=getattr(result, "reason_code", None),
+            blocked_by=getattr(result, "blocked_by", None) or None,
+            max_free_angle_deg=getattr(result, "max_free_angle_deg", None),
+        )
 
     def _on_host_sync_message(self, slot_id: str, message: SyncMessage) -> None:
         if message.type == MessageType.REQUEST_STATE and self._publisher:
@@ -399,9 +445,18 @@ class MainWindow(QMainWindow):
                 if target and target != self._player_id:
                     return
                 reason = message.payload.get("reason", "Action rejected")
+                code = message.payload.get("reason_code")
+                # Old guests ignore optional fields; new guests surface code in status.
+                display = f"[{code}] {reason}" if code else reason
                 if self._shot_preview_dialog is not None:
                     self._shot_preview_dialog.reject_confirm_keep_open(reason)
-                self.statusBar().showMessage(f"Guest: {reason}")
+                self.statusBar().showMessage(f"Guest: {display}")
+                # Z19/Z22: redraw blocked facing arc from optional NACK fields when present.
+                if hasattr(self, "hex_map_view") and (
+                    message.payload.get("blocked_by") is not None
+                    or message.payload.get("max_free_angle_deg") is not None
+                ):
+                    self.hex_map_view.show_nack_sweep_arc(message.payload)
                 return
             new_state = apply_message_to_state(self._game_bridge.state, message)
             self._game_bridge.apply_remote_state(new_state, self)
@@ -934,7 +989,7 @@ class MainWindow(QMainWindow):
         if action == "abandon_pending":
             result = self._apply_combat_action(token_id, action, args, player_id, is_host=False)
             if not result.success:
-                self._send_nack(player_id, intent_id, result.message)
+                self._nack_from_action_result(player_id, intent_id, result)
             else:
                 self.statusBar().showMessage(result.message)
                 self.combat_log.append_system(result.message)
@@ -942,7 +997,7 @@ class MainWindow(QMainWindow):
             return
         result = self._apply_combat_action(token_id, action, args, player_id, is_host=False)
         if not result.success:
-            self._send_nack(player_id, intent_id, result.message)
+            self._nack_from_action_result(player_id, intent_id, result)
         else:
             self.statusBar().showMessage(result.message)
             self.combat_log.append_system(result.message)
@@ -2067,6 +2122,9 @@ class MainWindow(QMainWindow):
         house_rules = dict(self._game_bridge.state.meta.house_rules)
         live_map = self._live_map_state()
         fire_warns: list[str] = []
+        ignore_ids = set(preview.primary_ids())
+        if preview.target_token_id:
+            ignore_ids.add(preview.target_token_id)
         ok, msg = validate_fire_ac(
             plan,
             shooter_rt,
@@ -2076,6 +2134,9 @@ class MainWindow(QMainWindow):
             map_state=live_map,
             house_rules=house_rules,
             warnings_out=fire_warns,
+            tokens=tokens.placements,
+            token_runtimes=ic.token_runtime,
+            ignore_token_ids=ignore_ids or None,
         )
         if not ok:
             return False, msg
@@ -2264,6 +2325,9 @@ class MainWindow(QMainWindow):
 
         house_rules = dict(self._game_bridge.state.meta.house_rules)
         live_map = self._live_map_state()
+        ignore_ids = set(preview.primary_ids())
+        if preview.target_token_id:
+            ignore_ids.add(preview.target_token_id)
         geom = validate_fire_geometry(
             shooter_rt,
             preview.fire_kind or "single",
@@ -2271,6 +2335,9 @@ class MainWindow(QMainWindow):
             placement=shooter_tok,
             map_state=live_map,
             house_rules=house_rules,
+            tokens=tokens.placements,
+            token_runtimes=ic.token_runtime,
+            ignore_token_ids=ignore_ids or None,
         )
         if not geom.ok:
             self.combat_log.append_system(

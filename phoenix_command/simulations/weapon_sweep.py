@@ -73,6 +73,12 @@ def _layer_for(
     return None
 
 
+def token_obstacles_mode(rules: dict[str, Any] | None) -> str:
+    if rules and "hr.token_obstacles" in rules and rules["hr.token_obstacles"] is not None:
+        return str(rules["hr.token_obstacles"]).lower()
+    return str(HOUSE_RULE_DEFAULTS.get("hr.token_obstacles", "all")).lower()
+
+
 def _world_for(
     map_state: MapState | None,
     placement: TokenPlacement,
@@ -82,6 +88,98 @@ def _world_for(
     if layer is None or map_state is None:
         return None
     return GeoWorld.from_layer(layer, map_state.grid, revision=revision)
+
+
+def _with_token_obstacles(
+    world: GeoWorld | None,
+    *,
+    shooter: TokenPlacement,
+    map_state: MapState | None,
+    tokens: dict[str, TokenPlacement] | None,
+    runtimes: dict[str, TokenCombatRuntime] | None,
+    rules: dict[str, Any] | None,
+    ignore_token_ids: set[str] | frozenset[str] | None = None,
+) -> GeoWorld | None:
+    """Copy world and append body footprint segments for other tokens."""
+    if world is None or map_state is None:
+        return world
+    if token_obstacles_mode(rules) == "none":
+        return world
+    if not tokens:
+        return world
+    from phoenix_command.geometry.body import footprint_segments
+    from phoenix_command.geometry.weapon_ready import WeaponReady, parse_weapon_ready
+    from phoenix_command.simulations.firing_stance import current_weapon_ready
+
+    ignore = set(ignore_token_ids or ())
+    ignore.add(shooter.token_id)
+    shooter_layer = shooter.layer_id or map_state.active_layer_id
+    segs = list(world.segments)
+    for tid, tok in tokens.items():
+        if tid in ignore or tok.token_id in ignore:
+            continue
+        tok_layer = tok.layer_id or map_state.active_layer_id
+        if tok_layer != shooter_layer:
+            continue
+        # Same hex (incl. self already ignored)
+        if int(tok.q) == int(shooter.q) and int(tok.r) == int(shooter.r):
+            continue
+        rt = (runtimes or {}).get(tid) or (runtimes or {}).get(tok.token_id)
+        # Holstered tokens do not obstruct others
+        if rt is not None:
+            ready = parse_weapon_ready(getattr(rt, "weapon_ready", None))
+            if ready == WeaponReady.HOLSTERED:
+                continue
+        center = token_center_m(tok, map_state)
+        facing = facing_to_radians(int(tok.facing))
+        stance = str(getattr(rt, "stance", None) or "standing")
+        segs.extend(
+            footprint_segments(tok.token_id, center, facing, stance)
+        )
+    if len(segs) == len(world.segments):
+        return world
+    # Shallow copy with extended segments (do not mutate cached GeoWorld)
+    return GeoWorld(
+        revision=world.revision,
+        grid=world.grid,
+        segments=segs,
+        eps_m=world.eps_m,
+        m_per_px=world.m_per_px,
+    )
+
+
+def _ally_label(
+    shooter: TokenPlacement,
+    other_id: str,
+    tokens: dict[str, TokenPlacement] | None,
+) -> str:
+    if not tokens:
+        return "fighter"
+    other = tokens.get(other_id)
+    if other is None:
+        return "fighter"
+    if shooter.side_id and other.side_id and shooter.side_id == other.side_id:
+        return "ally"
+    if shooter.side_id and other.side_id and shooter.side_id != other.side_id:
+        return "enemy"
+    return "fighter"
+
+
+def _annotate_token_hits(
+    message: str,
+    blocked_by: list[str],
+    shooter: TokenPlacement,
+    tokens: dict[str, TokenPlacement] | None,
+) -> str:
+    if not blocked_by or not tokens:
+        return message
+    labels = []
+    for eid in blocked_by:
+        if eid in (tokens or {}):
+            labels.append(f"{_ally_label(shooter, eid, tokens)} {eid}")
+    if not labels:
+        return message
+    return f"{message} ({', '.join(labels)})"
 
 
 def _gate(
@@ -135,6 +233,9 @@ def check_facing_sweep(
     rules: dict[str, Any] | None = None,
     ctx: LosContext | None = None,
     ignore_height: bool = False,
+    tokens: dict[str, TokenPlacement] | None = None,
+    token_runtimes: dict[str, TokenCombatRuntime] | None = None,
+    ignore_token_ids: set[str] | frozenset[str] | None = None,
 ) -> SweepGateResult:
     """Sweep from current facing through delta_steps (30° each)."""
     if ctx is not None:
@@ -152,6 +253,15 @@ def check_facing_sweep(
 
     layer = _layer_for(map_state, placement)
     world = _world_for(map_state, placement, revision=revision)
+    world = _with_token_obstacles(
+        world,
+        shooter=placement,
+        map_state=map_state,
+        tokens=tokens,
+        runtimes=token_runtimes,
+        rules=rules,
+        ignore_token_ids=ignore_token_ids,
+    )
     center = token_center_m(placement, map_state)
     a0 = facing_to_radians(placement.facing)
     step_rad = math.radians(30 * int(delta_steps))
@@ -168,11 +278,12 @@ def check_facing_sweep(
         ignore_height=ignore_height,
         layer=layer,
     )
+    msg = _annotate_token_hits(raw.message, raw.blocked_by, placement, tokens)
     return _gate(
         mode,
         raw.blocked,
         reason=raw.reason_code,
-        message=raw.message,
+        message=msg,
         blocked_by=raw.blocked_by,
         max_free=raw.max_free_turn_deg,
     )
@@ -187,6 +298,9 @@ def check_ready_change(
     *,
     rules: dict[str, Any] | None = None,
     ctx: LosContext | None = None,
+    tokens: dict[str, TokenPlacement] | None = None,
+    token_runtimes: dict[str, TokenCombatRuntime] | None = None,
+    ignore_token_ids: set[str] | frozenset[str] | None = None,
 ) -> SweepGateResult:
     mode = weapon_sweep_mode(rules if ctx is None else dict(ctx.house_rules or {}))
     if mode in ("off", "allow"):
@@ -197,16 +311,77 @@ def check_ready_change(
         placement,
         revision=int(ctx.revision) if ctx else 0,
     )
+    world = _with_token_obstacles(
+        world,
+        shooter=placement,
+        map_state=map_state,
+        tokens=tokens,
+        runtimes=token_runtimes,
+        rules=rules if ctx is None else dict(ctx.house_rules or {}),
+        ignore_token_ids=ignore_token_ids,
+    )
     center = token_center_m(placement, map_state)
     ang = facing_to_radians(placement.facing)
     raw: MuzzleResult = ready_blocked(
         center, ang, weapon, new_ready, world, rt.stance, layer=layer
     )
+    msg = _annotate_token_hits(raw.message, raw.blocked_by, placement, tokens)
     return _gate(
         mode,
         raw.blocked,
         reason=raw.reason_code or "ready_blocked",
-        message=raw.message,
+        message=msg,
+        blocked_by=raw.blocked_by,
+    )
+
+
+def check_stance_weapon(
+    placement: TokenPlacement,
+    rt: TokenCombatRuntime,
+    weapon: Weapon | None,
+    map_state: MapState | None,
+    new_stance: str,
+    *,
+    rules: dict[str, Any] | None = None,
+    tokens: dict[str, TokenPlacement] | None = None,
+    token_runtimes: dict[str, TokenCombatRuntime] | None = None,
+    ignore_token_ids: set[str] | frozenset[str] | None = None,
+) -> SweepGateResult:
+    """Muzzle check at new stance height (stance_weapon_blocked)."""
+    mode = weapon_sweep_mode(rules)
+    if mode in ("off", "allow") or weapon is None:
+        return _gate(mode, False, reason=None, message="")
+    ready = current_weapon_ready(rt, weapon)
+    if ready == WeaponReady.HOLSTERED:
+        return _gate(mode, False, reason=None, message="")
+    layer = _layer_for(map_state, placement)
+    world = _world_for(map_state, placement, revision=0)
+    world = _with_token_obstacles(
+        world,
+        shooter=placement,
+        map_state=map_state,
+        tokens=tokens,
+        runtimes=token_runtimes,
+        rules=rules,
+        ignore_token_ids=ignore_token_ids,
+    )
+    center = token_center_m(placement, map_state)
+    ang = facing_to_radians(placement.facing)
+    raw = muzzle_blocked(
+        center,
+        ang,
+        weapon,
+        ready,
+        world,
+        new_stance,
+        layer=layer,
+    )
+    msg = _annotate_token_hits(raw.message, raw.blocked_by, placement, tokens)
+    return _gate(
+        mode,
+        raw.blocked,
+        reason=raw.reason_code or "stance_weapon_blocked",
+        message=msg or "Stance change blocked by weapon geometry",
         blocked_by=raw.blocked_by,
     )
 
@@ -220,6 +395,9 @@ def check_muzzle(
     rules: dict[str, Any] | None = None,
     ctx: LosContext | None = None,
     ignore_height: bool = False,
+    tokens: dict[str, TokenPlacement] | None = None,
+    token_runtimes: dict[str, TokenCombatRuntime] | None = None,
+    ignore_token_ids: set[str] | frozenset[str] | None = None,
 ) -> SweepGateResult:
     mode = weapon_sweep_mode(rules if ctx is None else dict(ctx.house_rules or {}))
     if mode in ("off", "allow"):
@@ -229,6 +407,15 @@ def check_muzzle(
         map_state,
         placement,
         revision=int(ctx.revision) if ctx else 0,
+    )
+    world = _with_token_obstacles(
+        world,
+        shooter=placement,
+        map_state=map_state,
+        tokens=tokens,
+        runtimes=token_runtimes,
+        rules=rules if ctx is None else dict(ctx.house_rules or {}),
+        ignore_token_ids=ignore_token_ids,
     )
     center = token_center_m(placement, map_state)
     ang = facing_to_radians(placement.facing)
@@ -243,11 +430,12 @@ def check_muzzle(
         ignore_height=ignore_height,
         layer=layer,
     )
+    msg = _annotate_token_hits(raw.message, raw.blocked_by, placement, tokens)
     return _gate(
         mode,
         raw.blocked,
         reason=raw.reason_code,
-        message=raw.message,
+        message=msg,
         blocked_by=raw.blocked_by,
     )
 
@@ -260,8 +448,19 @@ def preview_facing_sweep(
     delta_steps: int,
     *,
     rules: dict[str, Any] | None = None,
+    tokens: dict[str, TokenPlacement] | None = None,
+    token_runtimes: dict[str, TokenCombatRuntime] | None = None,
+    ignore_token_ids: set[str] | frozenset[str] | None = None,
 ) -> SweepGateResult:
     """Same verdict as confirm path (no AC)."""
     return check_facing_sweep(
-        placement, rt, weapon, map_state, delta_steps, rules=rules
+        placement,
+        rt,
+        weapon,
+        map_state,
+        delta_steps,
+        rules=rules,
+        tokens=tokens,
+        token_runtimes=token_runtimes,
+        ignore_token_ids=ignore_token_ids,
     )
