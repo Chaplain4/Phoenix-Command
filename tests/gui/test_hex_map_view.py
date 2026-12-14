@@ -189,3 +189,117 @@ def test_new_map_prunes_token_runtime_keeps_phase(qapp):
     rt = view._impulse_combat.token_runtime.get("t1")
     assert rt is None or rt.ac_remaining != 2.0
     view.deleteLater()
+
+
+def test_m5_new_map_clears_impulse_selection_without_set_tokens(qapp):
+    """M5: new_map clears impulse.selected_token_id (defence line, not only set_tokens)."""
+    view = HexMapView()
+    view.set_map_state(MapState(layers=[MapLayer(id="L", name="Ground")], active_layer_id="L"))
+    view.set_token_state(
+        TokenState(
+            placements={
+                "t1": TokenPlacement(
+                    token_id="t1", label="T1", side_id="alpha", layer_id="L", q=2, r=2
+                )
+            }
+        )
+    )
+    view._impulse_combat.map_mode = "combat"
+    view._refresh_combat_ui()
+    view._impulse_combat.selected_token_id = "t1"
+    # Spy: new_map must clear selection even if set_tokens path is skipped later.
+    cleared = {"impulse": False}
+
+    orig_refresh = view._refresh_combat_ui
+
+    def _refresh_after_assert():
+        cleared["impulse"] = view._impulse_combat.selected_token_id is None
+        orig_refresh()
+
+    view._refresh_combat_ui = _refresh_after_assert  # type: ignore[method-assign]
+    view.new_map()
+    assert cleared["impulse"] is True
+    assert view._impulse_combat.selected_token_id is None
+    view.deleteLater()
+
+
+def test_m7_refresh_combat_ui_else_clears_bar_selection(qapp):
+    """M7: else branch of _refresh_combat_ui pins bar._selected_token_id to None.
+
+    set_tokens({}) normally clears selection too; monkeypatch it so the else
+    defence-in-depth line is the only clearer (mutation M7).
+    """
+    view = HexMapView()
+    view.set_map_state(MapState(layers=[MapLayer(id="L", name="Ground")], active_layer_id="L"))
+    view._impulse_combat.map_mode = "combat"
+    view._combat_bar._selected_token_id = "ghost"
+
+    def set_tokens_keep_selection(_labels: dict) -> None:
+        # Intentionally leave _selected_token_id alone (stale after wipe).
+        return
+
+    view._combat_bar.set_tokens = set_tokens_keep_selection  # type: ignore[method-assign]
+    view._refresh_combat_ui()  # empty placements → else branch
+    assert view._combat_bar._selected_token_id is None
+    assert view._impulse_combat.selected_token_id is None
+    view.deleteLater()
+
+
+def test_m9b_set_token_state_prunes_dead_keeps_alive_runtime_object(qapp):
+    """M9b: prune drops dead ids; alive keeps same runtime object + ac_remaining."""
+    view = HexMapView()
+    view.set_map_state(MapState(layers=[MapLayer(id="L", name="Ground")], active_layer_id="L"))
+    view.set_token_state(
+        TokenState(
+            placements={
+                "t1": TokenPlacement(
+                    token_id="t1", label="T1", side_id="alpha", layer_id="L", q=1, r=1
+                ),
+                "t2": TokenPlacement(
+                    token_id="t2", label="T2", side_id="alpha", layer_id="L", q=2, r=2
+                ),
+            }
+        )
+    )
+    rt1 = TokenCombatRuntime(ac_remaining=3.5)
+    rt2 = TokenCombatRuntime(ac_remaining=1.0)
+    view._impulse_combat.token_runtime["t1"] = rt1
+    view._impulse_combat.token_runtime["t2"] = rt2
+    view.set_token_state(
+        TokenState(
+            placements={
+                "t1": TokenPlacement(
+                    token_id="t1", label="T1", side_id="alpha", layer_id="L", q=1, r=1
+                )
+            }
+        )
+    )
+    assert "t2" not in view._impulse_combat.token_runtime
+    assert view._impulse_combat.token_runtime["t1"] is rt1
+    assert rt1.ac_remaining == 3.5
+    view.deleteLater()
+
+
+def test_m9c_empty_set_token_state_clears_runtime_keeps_phase(qapp):
+    """M9c: empty set_token_state clears all runtime; phase/impulse/map_mode intact."""
+    view = HexMapView()
+    view.set_map_state(MapState(layers=[MapLayer(id="L", name="Ground")], active_layer_id="L"))
+    view.set_token_state(
+        TokenState(
+            placements={
+                "t1": TokenPlacement(
+                    token_id="t1", label="T1", side_id="alpha", layer_id="L", q=1, r=1
+                )
+            }
+        )
+    )
+    view._impulse_combat.map_mode = "combat"
+    view._impulse_combat.phase = 3
+    view._impulse_combat.impulse = 2
+    view._impulse_combat.token_runtime["t1"] = TokenCombatRuntime(ac_remaining=2.0)
+    view.set_token_state(TokenState())
+    assert view._impulse_combat.token_runtime == {}
+    assert view._impulse_combat.phase == 3
+    assert view._impulse_combat.impulse == 2
+    assert view._impulse_combat.map_mode == "combat"
+    view.deleteLater()

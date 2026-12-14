@@ -493,3 +493,131 @@ def test_legacy_status_glyphs_render(progress_files):
     md = progress.render_markdown(progress.load_progress())
     assert "🔎" in md
     assert "**1/3**" in md
+
+
+def test_update_retest_skips_done_matched_only_via_z_ids(progress_files):
+    """BUG-2026-12-12-01: done chunk #2 must keep closing meta on Z* READY for #11."""
+    data = progress.load_progress()
+    data["chunks"].append(
+        {
+            "id": 11,
+            "slice": "TD",
+            "title": "techdebt",
+            "status": "in_qa",
+            "z_ids": ["TD-W5"],
+            "done_when": "ok",
+            "retest_id": "old-11",
+            "pytest": "prev",
+            "last_summary": "prev-sum",
+        }
+    )
+    # Share Z1 with done chunk 1's neighbor: make chunk 1 done with Z1 like real #2.
+    ch_done = progress.chunk_by_id(data, 1)
+    ch_done["z_ids"] = ["Z1", "Z2"]
+    ch_done["retest_id"] = "A"
+    ch_done["pytest"] = "pytest-A"
+    ch_done["last_summary"] = "summary-A"
+    ch_done["status"] = "done"
+    progress.save_progress(data)
+
+    touched = progress.update_retest_id_for_checklist(
+        ["Z1", "TD-W5"],
+        retest_id="B",
+        scope_chunk=11,
+        status="in_qa",
+        summary="td-w5",
+        pytest="pytest-B",
+    )
+    assert 11 in touched
+    assert 1 not in touched
+    data = progress.load_progress()
+    done = progress.chunk_by_id(data, 1)
+    assert done["retest_id"] == "A"
+    assert done["pytest"] == "pytest-A"
+    assert done["last_summary"] == "summary-A"
+    assert done["status"] == "done"
+    ch11 = progress.chunk_by_id(data, 11)
+    assert ch11["retest_id"] == "B"
+    assert ch11["pytest"] == "pytest-B"
+    assert ch11["last_summary"] == "td-w5"
+
+
+def test_update_retest_explicit_scope_updates_done_chunk(progress_files):
+    """Explicit scope_chunk=<done id> may refresh meta; status stays done."""
+    data = progress.load_progress()
+    ch = progress.chunk_by_id(data, 1)
+    ch["status"] = "done"
+    ch["retest_id"] = "A"
+    ch["pytest"] = "pytest-A"
+    ch["last_summary"] = "summary-A"
+    ch["z_ids"] = ["Z1"]
+    # Avoid unrelated z_id match on chunk 2 (also lists Z1 in fixture).
+    progress.chunk_by_id(data, 2)["z_ids"] = ["C2-chunk2"]
+    progress.save_progress(data)
+
+    touched = progress.update_retest_id_for_checklist(
+        ["Z1"],
+        retest_id="B",
+        scope_chunk=1,
+        status="in_qa",
+        summary="explicit",
+        pytest="pytest-B",
+    )
+    assert touched == [1]
+    ch = progress.chunk_by_id(progress.load_progress(), 1)
+    assert ch["retest_id"] == "B"
+    assert ch["pytest"] == "pytest-B"
+    assert ch["last_summary"] == "explicit"
+    assert ch["status"] == "done"
+
+
+def test_mark_done_after_intersecting_z_ready_leaves_done_neighbor(
+    progress_files, bridge, monkeypatch
+):
+    """in_qa chunk mark-done works; done neighbor sharing Z stays closed on A."""
+    data = progress.load_progress()
+    ch_done = progress.chunk_by_id(data, 1)
+    ch_done["status"] = "done"
+    ch_done["retest_id"] = "A"
+    ch_done["pytest"] = "pytest-A"
+    ch_done["last_summary"] = "summary-A"
+    ch_done["z_ids"] = ["Z1"]
+    ch_open = progress.chunk_by_id(data, 2)
+    ch_open["status"] = "in_qa"
+    ch_open["retest_id"] = "chunk2-ready-1"
+    ch_open["z_ids"] = ["C2-chunk2", "Z1"]
+    progress.save_progress(data)
+
+    # Simulate TECHDEBT READY that intersects Z1 but scopes chunk 2 only via z
+    # after BUG-01 fix: done neighbor must not be rewritten.
+    progress.update_retest_id_for_checklist(
+        ["Z1", "C2-chunk2"],
+        retest_id="chunk2-ready-1",
+        scope_chunk=2,
+        status="in_qa",
+        summary="intersecting",
+        pytest="2 passed",
+    )
+    done = progress.chunk_by_id(progress.load_progress(), 1)
+    assert done["retest_id"] == "A"
+    assert done["status"] == "done"
+
+    path = _write_ready_and_done(
+        bridge, "chunk2-ready-1", ["C2-chunk2", "Z1", "QA-bridge-status"]
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "qa_bridge_notify_chunk.py",
+            "--chunk",
+            "2",
+            "--mark-done",
+            "--qa-done",
+            str(path),
+        ],
+    )
+    assert notify.main() == 0
+    data = progress.load_progress()
+    assert progress.chunk_by_id(data, 2)["status"] == "done"
+    assert progress.chunk_by_id(data, 1)["retest_id"] == "A"
