@@ -72,6 +72,10 @@ def test_bug05_ast_all_calls_pass_house_rules():
     root = Path(__file__).resolve().parents[2] / "phoenix_command"
     funcs_with_hr: set[str] = set()
     for path in root.rglob("*.py"):
+        # W6a: LosContext.build(house_rules=...) must not register bare name "build"
+        # (collides with unrelated .build() calls). W6d replaces this guard entirely.
+        if path.name == "los_context.py":
+            continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):

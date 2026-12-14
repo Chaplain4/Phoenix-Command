@@ -1,0 +1,380 @@
+{
+  "None|0": {
+    "crossings": [
+      [
+        "Geo (part1) PF=4.0",
+        4.0,
+        0.5
+      ]
+    ],
+    "los": [
+      false,
+      true,
+      [
+        "Geo (part1) PF=4.0 [0.0-2.5m, opaque]",
+        "LOS blocked by opaque cover"
+      ],
+      4.0
+    ],
+    "targets": [],
+    "blast": [
+      "IN_THE_OPEN",
+      "BEHIND_SOLID_COVER"
+    ],
+    "preview": [
+      "burst",
+      [],
+      false
+    ],
+    "dispatch": [
+      [
+        "burst",
+        [],
+        false
+      ],
+      [
+        [
+          "Geo (part1) PF=4.0",
+          4.0,
+          0.5
+        ]
+      ],
+      [
+        false,
+        true,
+        [
+          "Geo (part1) PF=4.0 [0.0-2.5m, opaque]",
+          "LOS blocked by opaque cover"
+        ],
+        4.0
+      ]
+    ]
+  },
+  "None|3": {
+    "crossings": [
+      [
+        "Geo (part1) PF=4.0",
+        4.0,
+        0.5
+      ]
+    ],
+    "los": [
+      false,
+      true,
+      [
+        "Geo (part1) PF=4.0 [0.0-2.5m, opaque]",
+        "LOS blocked by opaque cover"
+      ],
+      4.0
+    ],
+    "targets": [],
+    "blast": [
+      "IN_THE_OPEN",
+      "BEHIND_SOLID_COVER"
+    ],
+    "preview": [
+      "burst",
+      [],
+      false
+    ],
+    "dispatch": [
+      [
+        "burst",
+        [],
+        false
+      ],
+      [
+        [
+          "Geo (part1) PF=4.0",
+          4.0,
+          0.5
+        ]
+      ],
+      [
+        false,
+        true,
+        [
+          "Geo (part1) PF=4.0 [0.0-2.5m, opaque]",
+          "LOS blocked by opaque cover"
+        ],
+        4.0
+      ]
+    ]
+  },
+  "empty|0": {
+    "crossings": [
+      [
+        "Geo (part1) PF=4.0",
+        4.0,
+        0.5
+      ]
+    ],
+    "los": [
+      false,
+      true,
+      [
+        "Geo (part1) PF=4.0 [0.0-2.5m, opaque]",
+        "LOS blocked by opaque cover"
+      ],
+      4.0
+    ],
+    "targets": [],
+    "blast": [
+      "IN_THE_OPEN",
+      "BEHIND_SOLID_COVER"
+    ],
+    "preview": [
+      "burst",
+      [],
+      false
+    ],
+    "dispatch": [
+      [
+        "burst",
+        [],
+        false
+      ],
+      [
+        [
+          "Geo (part1) PF=4.0",
+          4.0,
+          0.5
+        ]
+      ],
+      [
+        false,
+        true,
+        [
+          "Geo (part1) PF=4.0 [0.0-2.5m, opaque]",
+          "LOS blocked by opaque cover"
+        ],
+        4.0
+      ]
+    ]
+  },
+  "empty|3": {
+    "crossings": [
+      [
+        "Geo (part1) PF=4.0",
+        4.0,
+        0.5
+      ]
+    ],
+    "los": [
+      false,
+      true,
+      [
+        "Geo (part1) PF=4.0 [0.0-2.5m, opaque]",
+        "LOS blocked by opaque cover"
+      ],
+      4.0
+    ],
+    "targets": [],
+    "blast": [
+      "IN_THE_OPEN",
+      "BEHIND_SOLID_COVER"
+    ],
+    "preview": [
+      "burst",
+      [],
+      false
+    ],
+    "dispatch": [
+      [
+        "burst",
+        [],
+        false
+      ],
+      [
+        [
+          "Geo (part1) PF=4.0",
+          4.0,
+          0.5
+        ]
+      ],
+      [
+        false,
+        true,
+        [
+          "Geo (part1) PF=4.0 [0.0-2.5m, opaque]",
+          "LOS blocked by opaque cover"
+        ],
+        4.0
+      ]
+    ]
+  },
+  "on|0": {
+    "crossings": [
+      [
+        "Geo (part1) PF=4.0",
+        4.0,
+        0.5
+      ]
+    ],
+    "los": [
+      false,
+      true,
+      [
+        "Geo (part1) PF=4.0 [0.0-2.5m, opaque]",
+        "LOS blocked by opaque cover"
+      ],
+      4.0
+    ],
+    "targets": [],
+    "blast": [
+      "IN_THE_OPEN",
+      "BEHIND_SOLID_COVER"
+    ],
+    "preview": [
+      "burst",
+      [],
+      false
+    ],
+    "dispatch": [
+      [
+        "burst",
+        [],
+        false
+      ],
+      [
+        [
+          "Geo (part1) PF=4.0",
+          4.0,
+          0.5
+        ]
+      ],
+      [
+        false,
+        true,
+        [
+          "Geo (part1) PF=4.0 [0.0-2.5m, opaque]",
+          "LOS blocked by opaque cover"
+        ],
+        4.0
+      ]
+    ]
+  },
+  "on|3": {
+    "crossings": [
+      [
+        "Geo (part1) PF=4.0",
+        4.0,
+        0.5
+      ]
+    ],
+    "los": [
+      false,
+      true,
+      [
+        "Geo (part1) PF=4.0 [0.0-2.5m, opaque]",
+        "LOS blocked by opaque cover"
+      ],
+      4.0
+    ],
+    "targets": [],
+    "blast": [
+      "IN_THE_OPEN",
+      "BEHIND_SOLID_COVER"
+    ],
+    "preview": [
+      "burst",
+      [],
+      false
+    ],
+    "dispatch": [
+      [
+        "burst",
+        [],
+        false
+      ],
+      [
+        [
+          "Geo (part1) PF=4.0",
+          4.0,
+          0.5
+        ]
+      ],
+      [
+        false,
+        true,
+        [
+          "Geo (part1) PF=4.0 [0.0-2.5m, opaque]",
+          "LOS blocked by opaque cover"
+        ],
+        4.0
+      ]
+    ]
+  },
+  "off|0": {
+    "crossings": [],
+    "los": [
+      true,
+      false,
+      [
+        "Clear silhouette"
+      ],
+      0.0
+    ],
+    "targets": [],
+    "blast": [
+      "IN_THE_OPEN"
+    ],
+    "preview": [
+      "burst",
+      [],
+      false
+    ],
+    "dispatch": [
+      [
+        "burst",
+        [],
+        false
+      ],
+      [],
+      [
+        true,
+        false,
+        [
+          "Clear silhouette"
+        ],
+        0.0
+      ]
+    ]
+  },
+  "off|3": {
+    "crossings": [],
+    "los": [
+      true,
+      false,
+      [
+        "Clear silhouette"
+      ],
+      0.0
+    ],
+    "targets": [],
+    "blast": [
+      "IN_THE_OPEN"
+    ],
+    "preview": [
+      "burst",
+      [],
+      false
+    ],
+    "dispatch": [
+      [
+        "burst",
+        [],
+        false
+      ],
+      [],
+      [
+        true,
+        false,
+        [
+          "Clear silhouette"
+        ],
+        0.0
+      ]
+    ]
+  }
+}

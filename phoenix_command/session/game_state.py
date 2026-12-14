@@ -16,7 +16,10 @@ SCHEMA_VERSION = 1
 
 
 def los_call_kwargs(state: GameState | None = None) -> dict[str, Any]:
-    """Kwargs for check_los / build_map_shot_context (house_rules + revision)."""
+    """Kwargs for check_los / build_map_shot_context (house_rules + revision).
+
+    Temporary until W6d; prefer ``LosContext`` / ``GameState.los_context()``.
+    """
     if state is None:
         return {"house_rules": house_rules_from_dict(), "revision": 0}
     return {
@@ -39,6 +42,19 @@ class GameState:
 
     def los_call_kwargs(self) -> dict[str, Any]:
         return los_call_kwargs(self)
+
+    def los_context(
+        self,
+        *,
+        map_state: MapState | None = None,
+        layer_id: str | None = None,
+    ):
+        """Fresh LosContext from current state (do not cache across revisions)."""
+        from phoenix_command.simulations.los_context import LosContext
+
+        return LosContext.from_game_state(
+            self, map_state=map_state if map_state is not None else self.map, layer_id=layer_id
+        )
 
     def to_dict(self) -> dict:
         result = {
