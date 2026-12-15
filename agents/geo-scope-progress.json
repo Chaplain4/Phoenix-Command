@@ -1,7 +1,7 @@
 {
   "scope": "free-geometry + aim-drift",
   "plan": ".cursor/plans/geo_slice1_chunks_19ee02f3.plan.md",
-  "updated_at": "2026-12-15T06:22:38Z",
+  "updated_at": "2026-12-15T09:24:17Z",
   "notes": "C1+C2 done. TECHDEBT (id 11) tracks MapInteractionController refactor (W1 overlays/gizmo in_qa; W2 pending). C3 in_progress.",
   "chunks": [
     {
@@ -67,7 +67,7 @@
       "id": 4,
       "slice": 1,
       "title": "token obstacles + NACK + arc + race; gates ×10",
-      "status": "in_progress",
+      "status": "in_qa",
       "z_ids": [
         "Z19",
         "Z22",
@@ -78,9 +78,9 @@
       "done_when": "Z19, Z22–Z24, Z32",
       "days": "3–4",
       "completed_at": null,
-      "retest_id": "chunk4-2026-12-14T17-55-10Z",
-      "pytest": "1523 passed, 7 deselected",
-      "last_summary": "Chunk4 FAIL BUG-11..15 in progress"
+      "retest_id": "chunk4-2026-12-15T09-24-17Z",
+      "pytest": "1551 passed, 7 deselected",
+      "last_summary": "[QA-FULL] Chunk #4 FAIL→green: BUG-11..15 + holstered cancel. Guest NACK arc from delta/token (no guess); prone capsule L=1.8; body-interior muzzle; stance_weapon_blocked+warn dedupe; neighbors always obstruct. Strict mark-done ready_id; GATES qa_mutations (killed=43 survived=0 not_applied=2; QA-N2 NOT_APPLIED drift). K2 killed by z-band test. No --mark-done."
     },
     {
       "id": 5,
