@@ -1,7 +1,7 @@
 {
   "scope": "free-geometry + aim-drift",
   "plan": ".cursor/plans/geo_slice1_chunks_19ee02f3.plan.md",
-  "updated_at": "2026-12-14T17:55:10Z",
+  "updated_at": "2026-12-15T06:22:38Z",
   "notes": "C1+C2 done. TECHDEBT (id 11) tracks MapInteractionController refactor (W1 overlays/gizmo in_qa; W2 pending). C3 in_progress.",
   "chunks": [
     {
@@ -67,7 +67,7 @@
       "id": 4,
       "slice": 1,
       "title": "token obstacles + NACK + arc + race; gates ×10",
-      "status": "in_qa",
+      "status": "in_progress",
       "z_ids": [
         "Z19",
         "Z22",
@@ -80,7 +80,7 @@
       "completed_at": null,
       "retest_id": "chunk4-2026-12-14T17-55-10Z",
       "pytest": "1523 passed, 7 deselected",
-      "last_summary": "[QA-FULL] Chunk #4: token obstacles (body footprints, height×muzzle, exceptions, ready/stance/muzzle/sweep, hr.token_obstacles none bypass) + Z19 NACK optional fields + Z22 facing free/blocked arc + Z32 race 0 AC blocked_by. Pre: BUG-09 tests + BUG-10 queue WARN / map_unavailable human. base_rev=03085e5. GATES-retest-chunk4-2026-12-14T17-55-00Z.json all_green=true. Mutations chunk4 all KILLED (perf-logs/chunk4-2026-12-14T17-55-00Z/mutations.txt); QA chunk3c kill table in same folder. SYNC-chunk4-2026-12-14T17-55-00Z.{bundle,tar.gz,sha256}. Corridor golden unchanged. No --mark-done."
+      "last_summary": "Chunk4 FAIL BUG-11..15 in progress"
     },
     {
       "id": 5,
