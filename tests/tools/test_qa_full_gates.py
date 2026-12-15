@@ -100,6 +100,23 @@ def test_summary_is_bad_formats():
     assert gates._summary_is_bad("RESULT: match") is False
 
 
+def test_count_mutation_outcomes_allows_r5b_survived():
+    body = (
+        "APPLIED KILLED | R7 guest arc sign lost (matches=1)\n"
+        "APPLIED SURVIVED | R5b engine stance reason -> gate code (matches=1)\n"
+        "APPLIED SURVIVED | R10 host does not stamp delta from intent (matches=1)\n"
+        "NOT_APPLIED | QA-N2 map None under warn -> no warning\n"
+    )
+    killed, survived_raw, survived_blocking, not_applied = (
+        gates._count_mutation_outcomes(body)
+    )
+    assert killed == 1
+    assert survived_raw == 2
+    assert survived_blocking == 1  # R10 only; R5b allowed
+    assert not_applied == 1
+
+
+
 def test_discover_probe_scripts_picks_new_add_folder(tmp_path):
     bridge = tmp_path / "qa-bridge"
     add = bridge / "qa-probes-add-newt"

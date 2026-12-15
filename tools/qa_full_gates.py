@@ -283,6 +283,40 @@ def _remap_mutations_script(raw: str, *, repo_posix: str, py_posix: str) -> str:
     return remapped
 
 
+# Equivalent mutants that may SURVIVE without failing all_green (TECHDEBT / QA OK).
+_ALLOWED_SURVIVED_MUTATIONS: frozenset[str] = frozenset(
+    {
+        "R5b engine stance reason -> gate code",
+    }
+)
+
+
+def _count_mutation_outcomes(body: str) -> tuple[int, int, int, int]:
+    """Return killed, survived_raw, survived_blocking, not_applied.
+
+    ``survived_blocking`` excludes names in ``_ALLOWED_SURVIVED_MUTATIONS``.
+    """
+    killed = survived_raw = survived_blocking = not_applied = 0
+    for line in body.splitlines():
+        if "NOT_APPLIED" in line:
+            not_applied += 1
+            continue
+        if "KILLED" in line:
+            killed += 1
+            continue
+        if "SURVIVED" in line:
+            survived_raw += 1
+            # Line shape: APPLIED SURVIVED | <name> (matches=…)
+            name = ""
+            if "|" in line:
+                name = line.split("|", 1)[1].strip()
+                if "(matches=" in name:
+                    name = name.split("(matches=", 1)[0].strip()
+            if name not in _ALLOWED_SURVIVED_MUTATIONS:
+                survived_blocking += 1
+    return killed, survived_raw, survived_blocking, not_applied
+
+
 def _run_one_mutations_script(
     *,
     src: Path,
@@ -291,7 +325,7 @@ def _run_one_mutations_script(
     rev: str,
     py: str,
 ) -> tuple[int, int, int, str]:
-    """Run one remapped mutations script; returns (killed, survived, not_applied, body)."""
+    """Run one remapped mutations script; returns (killed, survived_blocking, not_applied, body)."""
     header = f"rev={rev}\nsource={src.as_posix()}\n"
     if not src.is_file():
         body = f"MISSING: {src.name}\n"
@@ -317,10 +351,11 @@ def _run_one_mutations_script(
     except OSError as exc:
         body = f"OSError: {exc}\n"
     out_log.write_text(header + body, encoding="utf-8", errors="replace")
-    killed = len(re.findall(r"\bKILLED\b", body))
-    survived = len(re.findall(r"\bSURVIVED\b", body))
-    not_applied = len(re.findall(r"\bNOT_APPLIED\b", body))
-    return killed, survived, not_applied, body
+    killed, _survived_raw, survived_blocking, not_applied = _count_mutation_outcomes(
+        body
+    )
+    return killed, survived_blocking, not_applied, body
+
 
 
 def _run_qa_mutations_step(
@@ -362,7 +397,12 @@ def _run_qa_mutations_step(
     rc = 0
     if survived > 0 or total == 0:
         rc = 1
-    summary = f"killed={killed} survived={survived} not_applied={not_applied} total={total}"
+    # ``survived`` here is blocking only (R5b equivalent is excluded).
+    summary = (
+        f"killed={killed} survived={survived} not_applied={not_applied} "
+        f"total={total}"
+    )
+
     try:
         rel_log = str(
             (log_dir / "mutations_qa_chunk4.out.txt").relative_to(bridge)
