@@ -429,8 +429,16 @@ def test_side_band_pf_empty_column_no_center_fallback():
 
 
 def test_combat_utils_uses_column_crossings_for_hit_location():
+    """process_hit must honor column_crossings (kills C11)."""
+    from unittest.mock import patch
+
+    from phoenix_command.models.character import Character
+    from phoenix_command.models.enums import TargetOrientation
+    from phoenix_command.models.gear import AmmoType, BallisticData
+    from phoenix_command.simulations.combat_simulator_utils import CombatSimulatorUtils
+
     wallc = BarrierCrossing(
-        pf=4.0, z_low=0.0, z_high=2.5, label="w", blocks_vision=True, path_t=1.0
+        pf=20.0, z_low=0.0, z_high=2.5, label="w", blocks_vision=True, path_t=1.0
     )
     cols = {"L": [wallc], "C": [wallc], "R": []}
     grid = _grid()
@@ -453,6 +461,7 @@ def test_combat_utils_uses_column_crossings_for_hit_location():
         aim_time_ac=1,
         situation_stance_modifiers=[SituationStanceModifier4B.STANDING],
         visibility_modifiers=[VisibilityModifier4C.GOOD_VISIBILITY],
+        target_orientation=TargetOrientation.FRONT_REAR,
         intervening_barriers=[wallc],
         cover_column_crossings=cols,
         cover_lateral_table4e="fire_around",
@@ -461,24 +470,45 @@ def test_combat_utils_uses_column_crossings_for_hit_location():
         cover_target_r=TR,
         cover_shooter_q=0,
         cover_shooter_r=0,
+        cover_grid=grid,
         shooter_stance="standing",
         target_stance="standing",
     )
-    pf = cover_pf_for_location(
-        params.intervening_barriers,
-        open_loc,
-        "standing",
-        "standing",
-        column_crossings=params.cover_column_crossings,
-        lateral_table4e=params.cover_lateral_table4e,
-        target_facing=params.cover_target_facing,
-        target_q=params.cover_target_q,
-        target_r=params.cover_target_r,
-        shooter_q=params.cover_shooter_q,
-        shooter_r=params.cover_shooter_r,
-        grid=grid,
+    ammo = AmmoType(
+        name="TestPen10",
+        weight=0.1,
+        ballistic_data=[
+            BallisticData(range_hexes=10, penetration=10.0, damage_class=2),
+            BallisticData(range_hexes=100, penetration=10.0, damage_class=2),
+        ],
     )
-    assert pf == 0.0
+    target = Character(
+        name="T",
+        strength=10,
+        intelligence=10,
+        will=10,
+        health=10,
+        agility=10,
+        gun_combat_skill_level=4,
+    )
+    log: list[str] = []
+    with patch(
+        "phoenix_command.simulations.combat_simulator_utils."
+        "Table1AdvancedDamageHitLocation.get_hit_location",
+        return_value=open_loc,
+    ):
+        dmg, *_rest = CombatSimulatorUtils.process_hit(
+            target,
+            ammo,
+            10,
+            TargetExposure.STANDING_EXPOSED,
+            params,
+            True,
+            log,
+        )
+    # Open column PF 0 → round not stopped by center PF=20 (PEN 10).
+    assert not any("Round stopped by intervening cover" in line for line in log)
+    assert not any("Intervening cover PF" in line for line in log)
 
 
 def test_dispatch_params_carry_column_crossings_and_orientation():
