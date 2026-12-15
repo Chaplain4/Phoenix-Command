@@ -71,6 +71,20 @@ def test_bug12_standing_radius() -> None:
     assert across == pytest.approx(STANDING_R_M * 2.0, abs=0.03)
 
 
+def test_k2_footprint_segment_z_matches_stance_height_range() -> None:
+    """K2: body GeoSegment z must be stance_height_range, not 0..9.9."""
+    from phoenix_command.geometry.body import footprint_segments
+    from phoenix_command.simulations.map_cover import stance_height_range
+
+    for stance in ("prone", "kneeling", "standing"):
+        lo, hi = stance_height_range(stance)
+        segs = footprint_segments("tok", Vec2(0.0, 0.0), 0.0, stance)
+        assert segs
+        for s in segs:
+            assert s.z_low == lo
+            assert s.z_high == hi
+
+
 def test_bug13_muzzle_strictly_inside_prone_blocked() -> None:
     """Muzzle deep inside foreign prone capsule → block."""
     engine, shooter, _o, rt_a, _b, gun, _d = _two_token_engine(face_neighbor=True)
