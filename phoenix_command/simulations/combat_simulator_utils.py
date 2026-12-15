@@ -536,7 +536,17 @@ class CombatSimulatorUtils:
                 column_crossings=getattr(
                     shot_params, "cover_column_crossings", None
                 ),
-                orientation=getattr(shot_params, "cover_orientation", None),
+                lateral_table4e=str(
+                    getattr(shot_params, "cover_lateral_table4e", "") or ""
+                ),
+                target_facing=int(
+                    getattr(shot_params, "cover_target_facing", 0) or 0
+                ),
+                target_q=int(getattr(shot_params, "cover_target_q", 0) or 0),
+                target_r=int(getattr(shot_params, "cover_target_r", 0) or 0),
+                shooter_q=int(getattr(shot_params, "cover_shooter_q", 0) or 0),
+                shooter_r=int(getattr(shot_params, "cover_shooter_r", 0) or 0),
+                grid=getattr(shot_params, "cover_grid", None),
             )
         if cover_pf > 0:
             log.append(f"  Intervening cover PF: {cover_pf:.1f}")

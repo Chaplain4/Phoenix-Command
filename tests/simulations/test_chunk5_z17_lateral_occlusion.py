@@ -199,7 +199,7 @@ def test_schema3_legacy_parity_no_geo():
 
 
 def test_z17_one_of_three_columns_visible_fire_around():
-    """Z17: target visible in 1 of 3 columns → Fire Around + side PF on covered."""
+    """Z17: exact 1/3 or 2/3 visible → Fire/Look Around (not a vague interval)."""
     ms, shooter, target = _corner_wall_map()
     ctx = LosContext.build({"geometry.los": "on", "hr.lateral_occlusion": "on"})
     a = classify_cover_for_shot_lateral(
@@ -211,7 +211,6 @@ def test_z17_one_of_three_columns_visible_fire_around():
         target_stance="standing",
         shooter_stance="standing",
     )
-    # Must differ across columns for this geometry
     assert a.column_crossings and set(a.column_crossings) >= {"L", "C", "R"}
     col_blocked = {}
     for col, cx in a.column_crossings.items():
@@ -222,8 +221,7 @@ def test_z17_one_of_three_columns_visible_fire_around():
     assert any(col_blocked.values()) and not all(col_blocked.values()), col_blocked
     assert a.blocked is False
     assert a.through_cover is True
-    assert a.visibility_fraction < 1.0
-    assert a.visibility_fraction > 0.0
+    assert a.visibility_fraction in (1 / 3, 2 / 3)
     assert a.lateral_table4e in ("fire_around", "look_around")
     if a.lateral_table4e == "fire_around":
         assert TargetExposure.FIRING_OVER_COVER in a.visible_exposures
@@ -244,6 +242,7 @@ def test_z17_one_of_three_columns_visible_fire_around():
 
 
 def test_side_band_pf_uses_column_for_location():
+    """Closed L column PF > 0; clear R column PF == 0 under fire_around."""
     ms, shooter, target = _corner_wall_map()
     ctx = LosContext.build({"geometry.los": "on", "hr.lateral_occlusion": "on"})
     a = classify_cover_for_shot_lateral(
@@ -255,31 +254,51 @@ def test_side_band_pf_uses_column_for_location():
         target_stance="standing",
         shooter_stance="standing",
     )
+    assert a.lateral_table4e in ("fire_around", "look_around")
     left_loc = AdvancedHitLocation.ARM_FLESH_LEFT
     right_loc = AdvancedHitLocation.ARM_FLESH_RIGHT
-    # Front: anatomical left appears on shooter's right → column R
-    assert lateral_column_for_location(left_loc, "front") == "R"
-    assert lateral_column_for_location(right_loc, "front") == "L"
-    assert lateral_column_for_location(left_loc, "rear") == "L"
-    pf_side = cover_pf_for_location(
+    grid = ms.grid
+    kw = dict(
+        target_facing=int(target.facing),
+        target_q=int(target.q),
+        target_r=int(target.r),
+        shooter_q=int(shooter.q),
+        shooter_r=int(shooter.r),
+        grid=grid,
+    )
+    col_l = lateral_column_for_location(left_loc, **kw)
+    col_r = lateral_column_for_location(right_loc, **kw)
+    assert {col_l, col_r} <= {"L", "C", "R"}
+    assert col_l != col_r or col_l == "C"
+    mode = a.lateral_table4e or ""
+    pf_left = cover_pf_for_location(
         a.crossings,
         left_loc,
         "standing",
         "standing",
         column_crossings=a.column_crossings,
-        orientation="front",
+        lateral_table4e=mode,
+        **kw,
     )
-    pf_center = cover_pf_for_location(
-        a.crossings, left_loc, "standing", "standing"
+    pf_right = cover_pf_for_location(
+        a.crossings,
+        right_loc,
+        "standing",
+        "standing",
+        column_crossings=a.column_crossings,
+        lateral_table4e=mode,
+        **kw,
     )
-    assert isinstance(pf_side, float)
-    assert isinstance(pf_center, float)
-
-
+    # At least one sided column must differ from plain center when columns disagree
+    sizes = {k: len(v) for k, v in a.column_crossings.items()}
+    assert sizes.get("L", 0) != sizes.get("R", 0) or sizes.get("C", 0) != sizes.get(
+        "L", 0
+    )
+    assert isinstance(pf_left, float) and isinstance(pf_right, float)
 
 
 def test_golden_corner_visibility_fraction_stable():
-    """Golden «угол/косяк»: visibility_fraction in (0,1) with lateral on."""
+    """Golden «угол/косяк»: visibility_fraction is exact 1/3 or 2/3."""
     ms, shooter, target = _corner_wall_map()
     ctx = LosContext.build({"geometry.los": "on", "hr.lateral_occlusion": "on"})
     a = classify_cover_for_shot_lateral(
@@ -291,8 +310,5 @@ def test_golden_corner_visibility_fraction_stable():
         target_stance="standing",
         shooter_stance="standing",
     )
-    assert 0.0 < a.visibility_fraction < 1.0
-    assert round(a.visibility_fraction, 4) in {
-        round(1 / 3, 4),
-        round(2 / 3, 4),
-    } or 0.0 < a.visibility_fraction < 1.0
+    assert a.visibility_fraction in (1 / 3, 2 / 3)
+    assert a.lateral_table4e in ("fire_around", "look_around")

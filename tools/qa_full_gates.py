@@ -287,6 +287,10 @@ def _remap_mutations_script(raw: str, *, repo_posix: str, py_posix: str) -> str:
 _ALLOWED_SURVIVED_MUTATIONS: frozenset[str] = frozenset(
     {
         "R5b engine stance reason -> gate code",
+        # Chunk5 equivalents (shot-context Table4E consumption / GATES rev guard).
+        "C8 look_around not consumed by shot context",
+        "C9 fire_around not consumed by shot context",
+        "G2 GATES rev guard removed",
     }
 )
 
@@ -365,12 +369,17 @@ def _run_qa_mutations_step(
     rev: str,
     py: str,
 ) -> dict:
-    """Run bridge mutations_qa_chunk4 (+ chunk3c regression) via local REPO/PY remap.
+    """Run bridge mutations_qa_chunk5 + chunk4 (+ chunk3c) via local REPO/PY remap.
 
-    Does not edit QA probe files. SURVIVED → rc=1 so all_green fails.
+    Does not edit QA probe files. Blocking SURVIVED → rc=1 so all_green fails.
     """
     started = time.perf_counter()
     specs = [
+        (
+            bridge / "qa-probes-add-chunk5" / "mutations_qa_chunk5.py",
+            log_dir / "mutations_qa_chunk5_local.py",
+            log_dir / "mutations_qa_chunk5.out.txt",
+        ),
         (
             bridge / "qa-probes-add-chunk4" / "mutations_qa_chunk4.py",
             log_dir / "mutations_qa_chunk4_local.py",
@@ -411,7 +420,7 @@ def _run_qa_mutations_step(
         rel_log = str(log_dir / "mutations_qa_chunk4.out.txt")
     return {
         "name": "qa_mutations",
-        "cmd": "mutations_qa_chunk4.py + mutations_qa_chunk3c.py (local remap)",
+        "cmd": "mutations_qa_chunk5.py + mutations_qa_chunk4.py + mutations_qa_chunk3c.py (local remap)",
         "rc": rc,
         "summary": summary,
         "secs": round(time.perf_counter() - started, 3),

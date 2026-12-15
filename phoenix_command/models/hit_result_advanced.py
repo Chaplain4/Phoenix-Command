@@ -35,9 +35,16 @@ class ShotParameters:
     # Intervening cover (§3.8): manual override wins over geometric barriers
     cover_pf: float = 0.0
     intervening_barriers: Optional[list] = None  # list[BarrierCrossing] from map
-    # §5.5 side-band PF: L/C/R crossings + relative_orientation string
+    # §5.5 side-band PF: L/C/R crossings + geometry for column pick
     cover_column_crossings: Optional[dict] = None
     cover_orientation: Optional[str] = None
+    cover_lateral_table4e: str = ""
+    cover_target_facing: int = 0
+    cover_target_q: int = 0
+    cover_target_r: int = 0
+    cover_shooter_q: int = 0
+    cover_shooter_r: int = 0
+    cover_grid: Optional[object] = None  # HexGridConfig for bearing / side map
     shooter_stance: str = "standing"
     target_stance: str = "standing"
 

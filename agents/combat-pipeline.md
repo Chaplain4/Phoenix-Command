@@ -148,7 +148,7 @@ Preview fields: `target_token_ids`, `secondary_by_primary`, `aim_q/r`, `arc_of_f
 | Map fire dispatch | `phoenix_command/simulations/map_fire_dispatch.py` |
 | Map blast scatter / mods | `phoenix_command/simulations/map_blast.py` |
 | Blast modifier review | `phoenix_command/gui/dialogs/map_blast_review_dialog.py` |
-| Intervening cover | `phoenix_command/simulations/map_cover.py` (`classify_cover_for_shot_lateral`, `hr.lateral_occlusion`, side-band PF) |
+| Intervening cover | `phoenix_command/simulations/map_cover.py` (`classify_cover_for_shot_lateral`, `hr.lateral_occlusion`, side-band PF) — see §5.5 notes below |
 | Impulse actions / TOF queue | `phoenix_command/simulations/impulse_combat_engine.py` |
 | Shot preview UI | `phoenix_command/gui/dialogs/map_shot_preview_dialog.py` |
 | Combat API | `phoenix_command/simulations/combat_simulator.py` |
@@ -156,5 +156,12 @@ Preview fields: `target_token_ids`, `secondary_by_primary`, `aim_q/r`, `arc_of_f
 | Odds preview | `phoenix_command/simulations/combat_simulator_probabilities.py` |
 | Shot parameters | `phoenix_command/models/hit_result_advanced.py` |
 | Character state | `phoenix_command/models/character.py` |
+
+### §5.5 Lateral occlusion / intervening cover (chunk 5 FAIL fixes)
+
+- **Mixed blocked + nonblocking** (`n_visible==0`): `blocked=True` only when all three columns are `blocked`. If any column is `nonblocking` (PEN > PF), return nonblocking-style analysis (`through_cover`, full stance exposures, `lateral_table4e=None`). Optical `visibility_fraction` stays `0.0` (no clear band); ballistic shootability follows nonblocking / center-off parity.
+- **Side-band PF**: `cover_pf_for_location` uses L/C/R column lists only when `lateral_table4e` is `fire_around` / `look_around`. Empty column list → PF 0 (key presence, not truthiness). Agreed columns / `hr.lateral_occlusion=off` → center-ray PF.
+- **Hit-location → column**: angle map — anatomical left (facing+90°) dotted with fire-line left normal; `>±0.38` → L/R else C. Passes `target_facing` + shooter/target qr + `grid` (not string orientation alone).
+- **Geo ray origin**: muzzle tip from `weapon_segment` (ready + stance); hex center only when holstered / no segment / grenade `source_height`. Independent of `hr.ready_positions` (Table 4B ALM only).
 
 Rulebook paraphrases and §→code gap: [rules/README.md](rules/README.md), [rules/implementation-status.md](rules/implementation-status.md).

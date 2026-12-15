@@ -143,7 +143,10 @@ def build_map_shot_context(
         pen=pen,
         shooter_stance=shooter_rt.stance,
         ctx=ctx,
+        shooter_rt=shooter_rt,
+        shooter_weapon=weapon,
     )
+
 
     grid = map_state.grid if map_state else None
     rel = relative_orientation(
@@ -194,11 +197,21 @@ def build_map_shot_context(
         aim_ac = max(aim_ac, int(shooter_rt.aim_ac_accumulated) or aim_ac)
 
     barriers = list(los.cover.crossings) if los.cover else []
-    col_x = (
-        dict(los.cover.column_crossings)
-        if los.cover and getattr(los.cover, "column_crossings", None)
-        else None
+    mode = (
+        str(getattr(los.cover, "lateral_table4e", None) or "")
+        if los.cover
+        else ""
     )
+    if (
+        los.cover
+        and getattr(los.cover, "column_crossings", None)
+        and mode in ("fire_around", "look_around")
+    ):
+        col_x = dict(los.cover.column_crossings)
+    elif los.cover and barriers:
+        col_x = {"C": list(barriers)}
+    else:
+        col_x = None
     custom_eal: list[tuple] = []
     if shooter_rt.hit_before_fire_this_impulse:
         from phoenix_command.simulations.shot_timing import HIT_BEFORE_FIRE_ALM
@@ -214,6 +227,13 @@ def build_map_shot_context(
         intervening_barriers=barriers or None,
         cover_column_crossings=col_x,
         cover_orientation=rel,
+        cover_lateral_table4e=mode,
+        cover_target_facing=int(getattr(target, "facing", 0) or 0),
+        cover_target_q=int(target.q),
+        cover_target_r=int(target.r),
+        cover_shooter_q=int(shooter.q),
+        cover_shooter_r=int(shooter.r),
+        cover_grid=map_state.grid if map_state else None,
         shooter_stance=shooter_rt.stance,
         target_stance=target_rt.stance,
         reflexive_duck_shooter=bool(shooter_rt.ducking),

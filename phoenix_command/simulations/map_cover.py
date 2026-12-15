@@ -311,11 +311,16 @@ def gather_barrier_crossings(
     shooter_stance: str | None = None,
     target_stance: str | None = None,
     lateral_offset_m: float = 0.0,
+    shooter_ready: str = "holstered",
+    shooter_weapon: Any | None = None,
+    source_height: float | None = None,
 ) -> list[BarrierCrossing]:
     """Collect material slabs along shooter→target hex line (+ free geo when on).
 
     ``lateral_offset_m`` shifts the free-geo ray at the target end along the
     left-normal to the fire line (legacy hex edges stay identical for all columns).
+    Free-geo ray origin is the muzzle tip when a ready segment exists (§5.5);
+    legacy hex edges are unchanged.
     """
     if not map_state:
         return []
@@ -447,6 +452,9 @@ def gather_barrier_crossings(
                 shooter_stance=shooter_stance or "standing",
                 target_stance=target_stance or "standing",
                 lateral_offset_m=float(lateral_offset_m),
+                shooter_ready=shooter_ready,
+                shooter_weapon=shooter_weapon,
+                source_height=source_height,
             )
         )
 
@@ -468,6 +476,36 @@ def _offset_point_along_left_normal(p0, p1, offset_m: float, *, eps: float):
     return Vec2(float(p1.x) + nx * offset_m, float(p1.y) + ny * offset_m)
 
 
+def _muzzle_origin_m(
+    map_state: MapState,
+    shooter: TokenPlacement,
+    world,
+    *,
+    shooter_stance: str,
+    shooter_ready: str,
+    shooter_weapon: Any | None,
+    source_height: float | None,
+):
+    """Geo-ray origin: muzzle tip + z, else hex center (holstered / no segment / blast)."""
+    from phoenix_command.geometry.weapon import weapon_segment
+    from phoenix_command.simulations.hex_frame import facing_to_radians
+
+    center = _token_center_m(map_state, shooter, world)
+    if source_height is not None:
+        return center, float(source_height)
+    ws = weapon_segment(
+        center,
+        facing_to_radians(int(getattr(shooter, "facing", 0) or 0)),
+        shooter_weapon,
+        shooter_ready,
+        shooter_stance,
+    )
+    if ws.segment is None:
+        return center, float(ws.muzzle_z)
+    # Segment is shoulder→muzzle; tip is .b
+    return ws.segment.b, float(ws.muzzle_z)
+
+
 def _gather_geo_crossings(
     map_state: MapState,
     shooter: TokenPlacement,
@@ -479,13 +517,15 @@ def _gather_geo_crossings(
     shooter_stance: str,
     target_stance: str,
     lateral_offset_m: float = 0.0,
+    shooter_ready: str = "holstered",
+    shooter_weapon: Any | None = None,
+    source_height: float | None = None,
 ) -> list[BarrierCrossing]:
     from phoenix_command.geometry.los import crossings_between
     from phoenix_command.geometry.world import GeoWorld
 
     out: list[BarrierCrossing] = []
     cache: dict = {}
-    z0 = muzzle_height(shooter_stance)
     # Aim at body mid of target stance for slab filter.
     t_lo, t_hi = stance_height_range(target_stance)
     z1 = 0.5 * (t_lo + t_hi)
@@ -496,7 +536,15 @@ def _gather_geo_crossings(
         if not walls and not bodies:
             continue
         world = GeoWorld.from_layer(layer, map_state.grid, revision=revision, cache=cache)
-        p0 = _token_center_m(map_state, shooter, world)
+        p0, z0 = _muzzle_origin_m(
+            map_state,
+            shooter,
+            world,
+            shooter_stance=shooter_stance,
+            shooter_ready=shooter_ready,
+            shooter_weapon=shooter_weapon,
+            source_height=source_height,
+        )
         p1 = _token_center_m(map_state, target, world)
         p1 = _offset_point_along_left_normal(
             p0, p1, lateral_offset_m, eps=world.eps_m
@@ -518,6 +566,7 @@ def _gather_geo_crossings(
 
 
 
+
 def _ray_height_at(
     muzzle: float,
     part_mid: float,
@@ -533,13 +582,22 @@ def _slab_intersects(crossing: BarrierCrossing, z: float) -> bool:
 
 def lateral_column_for_location(
     location: AdvancedHitLocation,
-    orientation: str,
+    *,
+    target_facing: int,
+    target_q: int,
+    target_r: int,
+    shooter_q: int,
+    shooter_r: int,
+    grid: Any | None = None,
 ) -> str:
-    """Map hit location + relative_orientation → L/C/R column for side-band PF.
+    """Map hit location → L/C/R via anatomical side × fire-line left-normal (§5.5).
 
-    Anatomical left/right from ``body_zones``; front view mirrors onto the
-    shooter's left-normal (target's left → column R when facing the shooter).
+    Dot product of target anatomical-left (facing+90°) with the left-normal of
+    shooter→target: >+0.38 → L, <−0.38 → R, else C. HEAD/CHEST (no side) → C.
+    Same-hex → C for sided zones (treated as front / no lateral).
     """
+    import math
+
     try:
         from phoenix_command.gui.widgets.body_zones import LOCATION_TO_ZONE
     except Exception:
@@ -548,12 +606,23 @@ def lateral_column_for_location(
     side = getattr(zone, "side", None) if zone is not None else None
     if side not in ("left", "right"):
         return "C"
-    ori = (orientation or "front").lower()
-    # Front/oblique: target faces shooter → anatomical left appears on shooter's right.
-    if ori in ("front", "oblique", "left_side", "right_side"):
-        return "R" if side == "left" else "L"
-    # Rear: target faces away → anatomical left is on shooter's left.
-    return "L" if side == "left" else "R"
+    if int(target_q) == int(shooter_q) and int(target_r) == int(shooter_r):
+        return "C"
+    from phoenix_command.simulations.hex_frame import bearing, facing_to_radians
+
+    fire = bearing(shooter_q, shooter_r, target_q, target_r, grid)
+    # Left normal to fire line (screen Y-down atan2)
+    nx, ny = -math.sin(fire), math.cos(fire)
+    left_ang = facing_to_radians(int(target_facing)) + math.pi / 2.0
+    lx, ly = math.cos(left_ang), math.sin(left_ang)
+    # Anatomical right is opposite of left
+    ax, ay = (lx, ly) if side == "left" else (-lx, -ly)
+    proj = ax * nx + ay * ny
+    if proj > 0.38:
+        return "L"
+    if proj < -0.38:
+        return "R"
+    return "C"
 
 
 def cover_pf_for_location(
@@ -564,17 +633,34 @@ def cover_pf_for_location(
     *,
     source_height: float | None = None,
     column_crossings: dict[str, list[BarrierCrossing]] | None = None,
-    orientation: str | None = None,
+    lateral_table4e: str = "",
+    target_facing: int = 0,
+    target_q: int = 0,
+    target_r: int = 0,
+    shooter_q: int = 0,
+    shooter_r: int = 0,
+    grid: Any | None = None,
 ) -> float:
     """Sum PF of solid slabs intersected by muzzle→hit-location ray.
 
-    When ``column_crossings`` + ``orientation`` are set, uses the side-band
-    column for this location (§5.5) instead of the center-ray list.
+    Side-band PF only when ``lateral_table4e`` is fire_around/look_around.
+    Empty column list means clear (PF 0) — key presence, not truthiness.
     """
     use = crossings
-    if column_crossings and orientation is not None:
-        col = lateral_column_for_location(location, orientation)
-        use = column_crossings.get(col) or crossings
+    mode = str(lateral_table4e or "")
+    if column_crossings is not None and mode in ("fire_around", "look_around"):
+        col = lateral_column_for_location(
+            location,
+            target_facing=target_facing,
+            target_q=target_q,
+            target_r=target_r,
+            shooter_q=shooter_q,
+            shooter_r=shooter_r,
+            grid=grid,
+        )
+        if col in column_crossings:
+            use = column_crossings[col]
+        # else keep center crossings
     if not use:
         return 0.0
     h_lo, h_hi = location_height_band(location, target_stance)
@@ -590,6 +676,7 @@ def cover_pf_for_location(
         if _slab_intersects(c, z):
             total += c.pf
     return total
+
 
 
 
@@ -768,6 +855,16 @@ def _analysis_signature(a: CoverAnalysis) -> tuple:
     )
 
 
+def _column_verdict(a: CoverAnalysis) -> str:
+    if a.blocked:
+        return "blocked"
+    if a.nonblocking:
+        return "nonblocking"
+    if a.through_cover:
+        return "through"
+    return "clear"
+
+
 def classify_cover_for_shot_lateral(
     map_state: MapState | None,
     shooter: TokenPlacement,
@@ -779,20 +876,29 @@ def classify_cover_for_shot_lateral(
     shooter_stance: str,
     moved: bool = False,
     source_height: float | None = None,
+    shooter_ready: str = "holstered",
+    shooter_weapon: Any | None = None,
 ) -> CoverAnalysis:
     """3 columns × 5 heights → Table 4E Look/Fire Around (§5.5 / Phase 1b).
 
-    ``hr.lateral_occlusion=off`` → center ray only (legacy parity).
+    ``hr.lateral_occlusion=off`` → center ray only (legacy parity); geo origin
+    still uses the muzzle when a ready segment exists.
     """
+    gather_kw = dict(
+        shooter_stance=shooter_stance,
+        target_stance=target_stance,
+        shooter_ready=shooter_ready,
+        shooter_weapon=shooter_weapon,
+        source_height=source_height,
+    )
     if not _lateral_occlusion_enabled(ctx):
         crossings = gather_barrier_crossings(
             map_state,
             shooter,
             target,
             ctx=ctx,
-            shooter_stance=shooter_stance,
-            target_stance=target_stance,
             lateral_offset_m=0.0,
+            **gather_kw,
         )
         analysis = classify_cover_for_shot(
             crossings,
@@ -823,9 +929,8 @@ def classify_cover_for_shot_lateral(
             shooter,
             target,
             ctx=ctx,
-            shooter_stance=shooter_stance,
-            target_stance=target_stance,
             lateral_offset_m=offsets[col],
+            **gather_kw,
         )
         col_crossings[col] = cx
         analysis = classify_cover_for_shot(
@@ -851,6 +956,7 @@ def classify_cover_for_shot_lateral(
     n_visible = sum(1 for s in col_samples.values() if _column_has_any_clear(s))
     n_fire = sum(1 for s in col_samples.values() if _column_has_fire_clear(s))
     visibility = n_visible / float(len(LATERAL_COLUMNS))
+    verdicts = {c: _column_verdict(a) for c, a in col_analyses.items()}
 
     # All columns agree → exposure + PF as center ray (required parity).
     if len(sigs) == 1:
@@ -862,15 +968,57 @@ def classify_cover_for_shot_lateral(
         # Keep center-ray notes unchanged (LOS/PF golden parity).
         return out
 
-
-    # 0 of 3 clear → blocked
+    # No optical clear: blocked only if all 3 blocked; else nonblocking mix.
     if n_visible == 0:
+        if all(v == "blocked" for v in verdicts.values()):
+            out = CoverAnalysis(
+                blocked=True,
+                clear_silhouette=False,
+                crossings=list(col_crossings["C"]),
+                column_crossings={k: list(v) for k, v in col_crossings.items()},
+                estimated_cover_pf=max(
+                    a.estimated_cover_pf for a in col_analyses.values()
+                ),
+                visibility_fraction=0.0,
+                lateral_table4e=None,
+                notes=["LOS blocked on all lateral columns"],
+            )
+            return out
+        nb_cols = [c for c, v in verdicts.items() if v == "nonblocking"]
+        if nb_cols:
+            if center.nonblocking:
+                best_c = "C"
+            else:
+                best_c = max(
+                    nb_cols, key=lambda c: col_analyses[c].estimated_cover_pf
+                )
+            best = col_analyses[best_c]
+            out = CoverAnalysis(
+                blocked=False,
+                clear_silhouette=False,
+                through_cover=True,
+                nonblocking=True,
+                visible_exposures=_stance_exposures(target_stance),
+                crossings=list(col_crossings[best_c]),
+                column_crossings={k: list(v) for k, v in col_crossings.items()},
+                estimated_cover_pf=float(best.estimated_cover_pf),
+                visibility_fraction=0.0,
+                lateral_table4e=None,
+                notes=[
+                    "Nonblocking cover on lateral columns (PEN > PF); "
+                    "no optical clear"
+                ],
+            )
+            return out
+        # Fallback: treat as blocked if somehow no clear and no nonblocking
         out = CoverAnalysis(
             blocked=True,
             clear_silhouette=False,
             crossings=list(col_crossings["C"]),
             column_crossings={k: list(v) for k, v in col_crossings.items()},
-            estimated_cover_pf=max(a.estimated_cover_pf for a in col_analyses.values()),
+            estimated_cover_pf=max(
+                a.estimated_cover_pf for a in col_analyses.values()
+            ),
             visibility_fraction=0.0,
             lateral_table4e=None,
             notes=["LOS blocked on all lateral columns"],
@@ -896,7 +1044,11 @@ def classify_cover_for_shot_lateral(
         note = "Look Around (Table 4E): peek-only clear column(s)"
 
     occluded_pf = max(
-        (a.estimated_cover_pf for a in col_analyses.values() if a.blocked or a.through_cover),
+        (
+            a.estimated_cover_pf
+            for a in col_analyses.values()
+            if a.blocked or a.through_cover
+        ),
         default=center.estimated_cover_pf,
     )
     out = CoverAnalysis(
@@ -913,4 +1065,5 @@ def classify_cover_for_shot_lateral(
         notes=[note, f"visible_columns={n_visible}/3 fire_clear={n_fire}"],
     )
     return out
+
 

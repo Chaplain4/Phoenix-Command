@@ -41,6 +41,8 @@ def check_los(
     pen: float | None = None,
     shooter_stance: str | None = None,
     source_height: float | None = None,
+    shooter_rt: TokenCombatRuntime | None = None,
+    shooter_weapon=None,
 ) -> LosResult:
     """
     Check LOS from shooter to target using intervening barrier geometry.
@@ -48,9 +50,12 @@ def check_los(
     Optical transparency (glass) does not block vision; ballistic Blocking vs
     Nonblocking uses PEN vs cover PF when ``pen`` is provided.
     ``source_height`` overrides shooter muzzle (blast on floor, etc.).
+    ``shooter_rt.weapon_ready`` + ``shooter_weapon`` set the geo-ray muzzle tip.
     """
     target_rt = target_rt or TokenCombatRuntime()
-    shooter_st = shooter_stance or "standing"
+    shooter_st = shooter_stance or (
+        getattr(shooter_rt, "stance", None) if shooter_rt else None
+    ) or "standing"
     notes: list[str] = []
 
     if map_state:
@@ -61,6 +66,9 @@ def check_los(
         if elev_s != elev_t:
             notes.append(f"Cross-layer shot (elev {elev_s} → {elev_t})")
 
+    s_ready = "holstered"
+    if shooter_rt is not None:
+        s_ready = str(getattr(shooter_rt, "weapon_ready", "holstered") or "holstered")
     analysis = classify_cover_for_shot_lateral(
         map_state,
         shooter,
@@ -71,6 +79,8 @@ def check_los(
         shooter_stance=shooter_st,
         moved=bool(target_rt.moved_this_impulse),
         source_height=source_height,
+        shooter_ready=s_ready,
+        shooter_weapon=shooter_weapon,
     )
     notes.extend(analysis.notes)
 

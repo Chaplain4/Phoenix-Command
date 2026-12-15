@@ -537,6 +537,13 @@ def _shot_params_from_preview(
     intervening_barriers: list | None = None,
     cover_column_crossings: dict | None = None,
     cover_orientation: str | None = None,
+    cover_lateral_table4e: str = "",
+    cover_target_facing: int = 0,
+    cover_target_q: int = 0,
+    cover_target_r: int = 0,
+    cover_shooter_q: int = 0,
+    cover_shooter_r: int = 0,
+    cover_grid=None,
     shooter_stance: str = "standing",
     target_stance: str = "standing",
     target_tok: TokenPlacement | None = None,
@@ -600,6 +607,13 @@ def _shot_params_from_preview(
         intervening_barriers=intervening_barriers,
         cover_column_crossings=cover_column_crossings,
         cover_orientation=cover_orientation,
+        cover_lateral_table4e=cover_lateral_table4e,
+        cover_target_facing=cover_target_facing,
+        cover_target_q=cover_target_q,
+        cover_target_r=cover_target_r,
+        cover_shooter_q=cover_shooter_q,
+        cover_shooter_r=cover_shooter_r,
+        cover_grid=cover_grid,
         shooter_stance=shooter_stance,
         target_stance=target_stance,
         reflexive_duck_shooter=duck_shooter,
@@ -615,10 +629,12 @@ def _cover_for_pair(
     ctx: LosContext,
     shooter_stance: str | None = None,
     target_stance: str | None = None,
+    shooter_ready: str = "holstered",
+    shooter_weapon=None,
 ):
-    """Center crossings + optional L/C/R column map for side-band PF."""
+    """Center crossings + L/C/R columns + Table4E mode for side-band PF."""
     if not map_state or not shooter_tok or not target_tok:
-        return None, None, None
+        return None, None, None, "", 0, 0, 0, 0, 0, None
     from phoenix_command.simulations.hex_frame import relative_orientation
     from phoenix_command.simulations.map_cover import classify_cover_for_shot_lateral
 
@@ -632,19 +648,38 @@ def _cover_for_pair(
         pen=None,
         target_stance=t_st,
         shooter_stance=s_st,
+        shooter_ready=shooter_ready,
+        shooter_weapon=shooter_weapon,
     )
     crossings = list(analysis.crossings) or None
-    cols = dict(analysis.column_crossings) if analysis.column_crossings else None
+    mode = str(getattr(analysis, "lateral_table4e", None) or "")
+    # Side-band only for partial visibility; agreed/off keep center PF parity.
+    if mode in ("fire_around", "look_around"):
+        cols = dict(analysis.column_crossings) if analysis.column_crossings else None
+    else:
+        cols = {"C": list(analysis.crossings)} if analysis.crossings else None
     grid = map_state.grid if map_state else None
+    t_facing = int(getattr(target_tok, "facing", 0) or 0)
     ori = relative_orientation(
-        int(getattr(target_tok, "facing", 0) or 0),
+        t_facing,
         int(target_tok.q),
         int(target_tok.r),
         int(shooter_tok.q),
         int(shooter_tok.r),
         grid,
     )
-    return crossings, cols, ori
+    return (
+        crossings,
+        cols,
+        ori,
+        mode,
+        t_facing,
+        int(target_tok.q),
+        int(target_tok.r),
+        int(shooter_tok.q),
+        int(shooter_tok.r),
+        grid,
+    )
 
 
 def _params_for_target(
@@ -664,13 +699,31 @@ def _params_for_target(
     t_rt = runtime.get(t_id) if t_id else None
     s_st = getattr(s_rt, "stance", "standing") if s_rt else "standing"
     t_st = getattr(t_rt, "stance", "standing") if t_rt else "standing"
-    barriers, cols, ori = _cover_for_pair(
+    s_ready = str(getattr(s_rt, "weapon_ready", "holstered") or "holstered")
+    s_weapon = weapon if isinstance(weapon, Weapon) else None
+    if s_weapon is None and s_rt is not None and getattr(s_rt, "held_weapon_name", None):
+        # Weapon object may be absent; ready still drives holstered vs segment.
+        s_weapon = None
+    (
+        barriers,
+        cols,
+        ori,
+        mode,
+        t_facing,
+        tq,
+        tr,
+        sq,
+        sr,
+        grid,
+    ) = _cover_for_pair(
         map_state,
         shooter_tok,
         target_tok,
         ctx=ctx,
         shooter_stance=s_st,
         target_stance=t_st,
+        shooter_ready=s_ready,
+        shooter_weapon=s_weapon,
     )
     return _shot_params_from_preview(
         preview,
@@ -678,6 +731,13 @@ def _params_for_target(
         intervening_barriers=barriers,
         cover_column_crossings=cols,
         cover_orientation=ori,
+        cover_lateral_table4e=mode,
+        cover_target_facing=t_facing,
+        cover_target_q=tq,
+        cover_target_r=tr,
+        cover_shooter_q=sq,
+        cover_shooter_r=sr,
+        cover_grid=grid,
         shooter_stance=s_st,
         target_stance=t_st,
         target_tok=target_tok,
