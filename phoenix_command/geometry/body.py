@@ -42,7 +42,10 @@ def footprint_polygon_m(
         # Cap centers at ±(L/2 − W/2) so ends add radius without overshooting L.
         half_w = PRONE_W_M * 0.5
         axial = max(0.0, PRONE_L_M * 0.5 - half_w)
+        # Even half_n so samples include tip angles a=0 / a=π (bbox length = L).
         half_n = max(4, n // 2)
+        if half_n % 2:
+            half_n += 1
         # Head cap (local +x)
         for i in range(half_n + 1):
             a = -math.pi / 2 + math.pi * i / half_n
