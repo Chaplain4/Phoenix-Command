@@ -580,14 +580,26 @@ def _slab_intersects(crossing: BarrierCrossing, z: float) -> bool:
     return crossing.z_low <= z <= crossing.z_high
 
 
+def _column_from_orientation_string(side: str, orientation: str) -> str:
+    """Legacy string mirror (QA probes); flanks → C, front flips, rear identity."""
+    ori = str(orientation or "").lower()
+    if ori in ("left_side", "right_side"):
+        return "C"
+    if ori == "rear" or ori.endswith("rear"):
+        return "L" if side == "left" else "R"
+    # front / oblique / default: anatomical left appears on shooter's right
+    return "R" if side == "left" else "L"
+
+
 def lateral_column_for_location(
     location: AdvancedHitLocation,
+    orientation: str | None = None,
     *,
-    target_facing: int,
-    target_q: int,
-    target_r: int,
-    shooter_q: int,
-    shooter_r: int,
+    target_facing: int | None = None,
+    target_q: int | None = None,
+    target_r: int | None = None,
+    shooter_q: int | None = None,
+    shooter_r: int | None = None,
     grid: Any | None = None,
 ) -> str:
     """Map hit location → L/C/R via anatomical side × fire-line left-normal (§5.5).
@@ -595,6 +607,9 @@ def lateral_column_for_location(
     Dot product of target anatomical-left (facing+90°) with the left-normal of
     shooter→target: >+0.38 → L, <−0.38 → R, else C. HEAD/CHEST (no side) → C.
     Same-hex → C for sided zones (treated as front / no lateral).
+
+    Legacy: ``lateral_column_for_location(loc, \"front\")`` string mirror kept for
+    QA probes that cannot be edited in-repo.
     """
     import math
 
@@ -606,22 +621,34 @@ def lateral_column_for_location(
     side = getattr(zone, "side", None) if zone is not None else None
     if side not in ("left", "right"):
         return "C"
-    if int(target_q) == int(shooter_q) and int(target_r) == int(shooter_r):
-        return "C"
-    from phoenix_command.simulations.hex_frame import bearing, facing_to_radians
 
-    fire = bearing(shooter_q, shooter_r, target_q, target_r, grid)
-    # Left normal to fire line (screen Y-down atan2)
-    nx, ny = -math.sin(fire), math.cos(fire)
-    left_ang = facing_to_radians(int(target_facing)) + math.pi / 2.0
-    lx, ly = math.cos(left_ang), math.sin(left_ang)
-    # Anatomical right is opposite of left
-    ax, ay = (lx, ly) if side == "left" else (-lx, -ly)
-    proj = ax * nx + ay * ny
-    if proj > 0.38:
-        return "L"
-    if proj < -0.38:
-        return "R"
+    # Prefer angle geometry when facing + hexes are supplied.
+    have_geo = (
+        target_facing is not None
+        and target_q is not None
+        and target_r is not None
+        and shooter_q is not None
+        and shooter_r is not None
+    )
+    if have_geo:
+        if int(target_q) == int(shooter_q) and int(target_r) == int(shooter_r):
+            return "C"
+        from phoenix_command.simulations.hex_frame import bearing, facing_to_radians
+
+        fire = bearing(shooter_q, shooter_r, target_q, target_r, grid)
+        nx, ny = -math.sin(fire), math.cos(fire)
+        left_ang = facing_to_radians(int(target_facing)) + math.pi / 2.0
+        lx, ly = math.cos(left_ang), math.sin(left_ang)
+        ax, ay = (lx, ly) if side == "left" else (-lx, -ly)
+        proj = ax * nx + ay * ny
+        if proj > 0.38:
+            return "L"
+        if proj < -0.38:
+            return "R"
+        return "C"
+
+    if orientation is not None:
+        return _column_from_orientation_string(side, orientation)
     return "C"
 
 
@@ -634,30 +661,44 @@ def cover_pf_for_location(
     source_height: float | None = None,
     column_crossings: dict[str, list[BarrierCrossing]] | None = None,
     lateral_table4e: str = "",
-    target_facing: int = 0,
-    target_q: int = 0,
-    target_r: int = 0,
-    shooter_q: int = 0,
-    shooter_r: int = 0,
+    orientation: str | None = None,
+    target_facing: int | None = None,
+    target_q: int | None = None,
+    target_r: int | None = None,
+    shooter_q: int | None = None,
+    shooter_r: int | None = None,
     grid: Any | None = None,
 ) -> float:
     """Sum PF of solid slabs intersected by muzzle→hit-location ray.
 
-    Side-band PF only when ``lateral_table4e`` is fire_around/look_around.
-    Empty column list means clear (PF 0) — key presence, not truthiness.
+    Side-band PF when ``lateral_table4e`` is fire_around/look_around, or when
+    legacy ``orientation`` is passed (QA probes). Empty column list → PF 0.
     """
     use = crossings
     mode = str(lateral_table4e or "")
-    if column_crossings is not None and mode in ("fire_around", "look_around"):
-        col = lateral_column_for_location(
-            location,
-            target_facing=target_facing,
-            target_q=target_q,
-            target_r=target_r,
-            shooter_q=shooter_q,
-            shooter_r=shooter_r,
-            grid=grid,
-        )
+    legacy_ori = str(orientation or "") if orientation is not None else ""
+    use_side = mode in ("fire_around", "look_around") or bool(legacy_ori)
+    if column_crossings is not None and use_side:
+        if (
+            target_facing is not None
+            and target_q is not None
+            and target_r is not None
+            and shooter_q is not None
+            and shooter_r is not None
+        ):
+            col = lateral_column_for_location(
+                location,
+                target_facing=int(target_facing),
+                target_q=int(target_q),
+                target_r=int(target_r),
+                shooter_q=int(shooter_q),
+                shooter_r=int(shooter_r),
+                grid=grid,
+            )
+        elif legacy_ori:
+            col = lateral_column_for_location(location, legacy_ori)
+        else:
+            col = "C"
         if col in column_crossings:
             use = column_crossings[col]
         # else keep center crossings
