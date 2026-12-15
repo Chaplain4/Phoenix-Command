@@ -194,8 +194,25 @@ class MainWindow(QMainWindow):
                 lambda checked, m=mode: checked and self._on_ready_positions_mode(m)
             )
             self._ready_positions_actions[mode] = act
+
+        lateral_menu = options_menu.addMenu(
+            "Lateral &occlusion (hr.lateral_occlusion)"
+        )
+        self._lateral_occlusion_actions: dict[str, object] = {}
+        lateral_group = QActionGroup(self)
+        lateral_group.setExclusive(True)
+        for mode in ("on", "off"):
+            act = lateral_menu.addAction(mode)
+            act.setCheckable(True)
+            act.setData(mode)
+            lateral_group.addAction(act)
+            act.triggered.connect(
+                lambda checked, m=mode: checked and self._on_lateral_occlusion_mode(m)
+            )
+            self._lateral_occlusion_actions[mode] = act
         self._sync_weapon_sweep_actions()
         self._sync_ready_positions_actions()
+        self._sync_lateral_occlusion_actions()
 
         help_menu = menubar.addMenu("&Help")
         help_menu.addAction("&Documentation")
@@ -311,6 +328,8 @@ class MainWindow(QMainWindow):
         for act in getattr(self, "_weapon_sweep_actions", {}).values():
             act.setEnabled(not guest)
         for act in getattr(self, "_ready_positions_actions", {}).values():
+            act.setEnabled(not guest)
+        for act in getattr(self, "_lateral_occlusion_actions", {}).values():
             act.setEnabled(not guest)
         if getattr(self, "_geo_los_action", None) is not None:
             self._geo_los_action.setEnabled(not guest)
@@ -2511,6 +2530,31 @@ class MainWindow(QMainWindow):
         state.meta.house_rules = rules
         state.bump_revision()
         self._sync_ready_positions_actions()
+        self._notify_game_state_changed(domain="meta", immediate=True)
+
+    def _sync_lateral_occlusion_actions(self) -> None:
+        actions = getattr(self, "_lateral_occlusion_actions", None)
+        if not actions:
+            return
+        from PyQt6.QtCore import QSignalBlocker
+
+        rules = self._game_bridge.state.meta.house_rules
+        mode = str(rules.get("hr.lateral_occlusion", "on")).lower()
+        for key, act in actions.items():
+            with QSignalBlocker(act):
+                act.setChecked(key == mode)
+
+    def _on_lateral_occlusion_mode(self, mode: str) -> None:
+        """Host-only: hr.lateral_occlusion in SessionMeta (not map files)."""
+        if self._session_role == "guest":
+            self._sync_lateral_occlusion_actions()
+            return
+        state = self._game_bridge.state
+        rules = dict(state.meta.house_rules)
+        rules["hr.lateral_occlusion"] = mode
+        state.meta.house_rules = rules
+        state.bump_revision()
+        self._sync_lateral_occlusion_actions()
         self._notify_game_state_changed(domain="meta", immediate=True)
 
     def _dispatch_map_fire_with_blast_review(

@@ -533,6 +533,10 @@ class CombatSimulatorUtils:
                 location,
                 getattr(shot_params, "target_stance", "standing") or "standing",
                 getattr(shot_params, "shooter_stance", "standing") or "standing",
+                column_crossings=getattr(
+                    shot_params, "cover_column_crossings", None
+                ),
+                orientation=getattr(shot_params, "cover_orientation", None),
             )
         if cover_pf > 0:
             log.append(f"  Intervening cover PF: {cover_pf:.1f}")

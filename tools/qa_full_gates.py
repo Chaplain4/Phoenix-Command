@@ -527,7 +527,15 @@ def main() -> int:
         required=True,
         help="Output GATES JSON path (bridge/retest/GATES-<id>.json)",
     )
-    p.add_argument("--retest-id", default="", help="Retest id (default: from --out stem)")
+    p.add_argument(
+        "--retest-id",
+        default="",
+        help=(
+            "READY packet id (e.g. chunk5-2026-12-15T12-00-00Z). "
+            "Output is always GATES-retest-<READY id>.json; must match the READY "
+            "packet, not a SYNC/work stamp. Gates.rev is git HEAD of this run."
+        ),
+    )
     p.add_argument("--base-rev", default="", help="Previous READY git rev")
     p.add_argument(
         "--skip-probes",
@@ -536,23 +544,35 @@ def main() -> int:
     )
     args = p.parse_args()
     out_path = Path(args.out)
-    retest_id = _normalize_retest_id(
-        args.retest_id or out_path.stem.replace("GATES-", "")
-    )
-    # Prefer canonical GATES-retest-*.json name when out stem lacked prefix
-    if out_path.name.startswith("GATES-") and not out_path.name.startswith(
-        "GATES-retest-"
-    ):
-        out_path = out_path.with_name(f"GATES-{retest_id}.json")
+    raw_id = (args.retest_id or out_path.stem.replace("GATES-", "")).strip()
+    # Strip accidental GATES-/retest- prefixes from stem so READY id stays clean.
+    if raw_id.startswith("GATES-"):
+        raw_id = raw_id[len("GATES-") :]
+    if raw_id.startswith("retest-"):
+        ready_stem = raw_id[len("retest-") :]
+    else:
+        ready_stem = raw_id
+    retest_id = _normalize_retest_id(ready_stem)
+    # Canonical name: GATES-retest-<READY id>.json (READY id without retest-).
+    out_path = out_path.with_name(f"GATES-retest-{ready_stem}.json")
     payload = build_gates(
         retest_id=retest_id,
         out_path=out_path,
         base_rev=args.base_rev or None,
         skip_probes=args.skip_probes,
     )
+    # Guard: never label an older tree with a later SHA — rev is always this run's HEAD.
+    head = _git_sha(short=False)
+    if payload.get("rev") != head:
+        print(
+            f"GATES.rev mismatch: payload={payload.get('rev')!r} HEAD={head!r}",
+            file=sys.stderr,
+        )
+        return 1
     print(out_path)
     print(f"all_green={payload['all_green']} rev={payload['rev'][:12]}")
     return 0 if payload["all_green"] else 1
+
 
 
 if __name__ == "__main__":

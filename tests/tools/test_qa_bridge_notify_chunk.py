@@ -508,6 +508,26 @@ def test_mark_done_rejects_missing_type(progress_files, bridge, monkeypatch):
     assert notify.main() == 1
 
 
+def test_mark_done_rejects_ready_id_substring(progress_files, bridge, monkeypatch):
+    """R13: ready_id must equal chunk.retest_id exactly — no substring/in match."""
+    progress.mark_chunk(2, status="in_qa", retest_id="chunk2-ready-1")
+    path = _write_ready_and_done(
+        bridge, "chunk2-ready-1", ["C2-chunk2", "Z1", "QA-bridge-status"]
+    )
+    done = json.loads(path.read_text(encoding="utf-8"))
+    # Substring of chunk id (or vice versa) must not soft-match.
+    done["ready_id"] = "chunk2-ready"
+    done["retest_id"] = "retest-chunk2-ready-1-qa4"
+    path.write_text(json.dumps(done), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", [
+        "qa_bridge_notify_chunk.py",
+        "--chunk", "2",
+        "--mark-done",
+        "--qa-done", str(path),
+    ])
+    assert notify.main() == 1
+
+
 def test_mark_done_rejects_soft_retest_id_suffix(progress_files, bridge, monkeypatch):
     """DONE.retest_id with -qaN alone (no ready_id) must not soft-match chunk id."""
     progress.mark_chunk(2, status="in_qa", retest_id="chunk2-ready-1")

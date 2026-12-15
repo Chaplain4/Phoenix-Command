@@ -10,6 +10,7 @@ HOUSE_RULE_DEFAULTS: dict[str, str] = {
     "hr.weapon_sweep": "block",
     "hr.token_obstacles": "all",
     "hr.ready_positions": "on",
+    "hr.lateral_occlusion": "on",
 }
 
 # Allowed values per known key (unknown → ValueError, same path for sweep/ready).
@@ -18,6 +19,7 @@ HOUSE_RULE_ALLOWED: dict[str, frozenset[str]] = {
     "hr.weapon_sweep": frozenset({"off", "warn", "block", "allow"}),
     "hr.token_obstacles": frozenset({"all", "none"}),
     "hr.ready_positions": frozenset({"on", "off"}),
+    "hr.lateral_occlusion": frozenset({"on", "off"}),
 }
 
 

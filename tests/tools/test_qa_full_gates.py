@@ -269,6 +269,111 @@ def test_all_green_false_on_probe_bad_summary(tmp_path, monkeypatch):
     assert payload["all_green"] is False
 
 
+def test_probe_step_bad_marks_gate_red(tmp_path, monkeypatch):
+    """BUG-02: BAD summary with rc==0 must make all_green false (locks _summary_is_bad)."""
+    bridge = tmp_path / "qa-bridge"
+    (bridge / "retest").mkdir(parents=True)
+    (bridge / "perf-logs").mkdir(parents=True)
+    monkeypatch.setenv("PC_QA_BRIDGE_ROOT", str(bridge))
+
+    def with_probe(name, cmd, *, log_dir, env=None, cwd=None):
+        step = _stub_green_run(name, cmd, log_dir=log_dir, env=env, cwd=cwd)
+        if name == "probe_chunk_bad":
+            step["rc"] = 0
+            step["summary"] = "SUMMARY 28 / 30 BAD: [case_a, case_b]"
+        return step
+
+    monkeypatch.setattr(gates, "_run_step", with_probe)
+    monkeypatch.setattr(gates, "_run_qa_mutations_step", _stub_qa_mutations)
+    monkeypatch.setattr(
+        gates,
+        "_discover_probe_scripts",
+        lambda _b: [("probe_chunk_bad", Path("probe_chunk_bad.py"))],
+    )
+    real_git = gates._git
+
+    def fake_git(*args, check=False):
+        if args[:1] == ("status",) or args[:2] == ("status", "--short"):
+            return CompletedProcess(["git", *args], 0, "", "")
+        return real_git(*args, check=check)
+
+    monkeypatch.setattr(gates, "_git", fake_git)
+
+    out = bridge / "retest" / "GATES-retest-probe-bad.json"
+    payload = gates.build_gates(
+        retest_id="probe-bad", out_path=out, skip_probes=False
+    )
+    assert payload["all_green"] is False
+    assert any(
+        gates._summary_is_bad(str(s.get("summary") or "")) for s in payload["steps"]
+    )
+
+
+def test_main_rewrites_gates_name_to_retest_ready_id(tmp_path, monkeypatch):
+    """BUG-02: out GATES-<stamp>.json → GATES-retest-<READY id>.json."""
+    bridge = tmp_path / "qa-bridge"
+    (bridge / "retest").mkdir(parents=True)
+    written: dict = {}
+    head = "a" * 40
+
+    def fake_build(**kw):
+        written["out"] = kw["out_path"]
+        written["retest_id"] = kw["retest_id"]
+        return {
+            "all_green": True,
+            "rev": head,
+            "retest_id": gates._normalize_retest_id(kw["retest_id"]),
+        }
+
+    monkeypatch.setattr(gates, "build_gates", fake_build)
+    monkeypatch.setattr(gates, "_git_sha", lambda short=False: head)
+    ready_id = "chunk5-2026-12-15T12-00-00Z"
+    out = bridge / "retest" / f"GATES-{ready_id}.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "qa_full_gates.py",
+            "--out",
+            str(out),
+            "--retest-id",
+            ready_id,
+            "--skip-probes",
+        ],
+    )
+    assert gates.main() == 0
+    assert written["out"].name == f"GATES-retest-{ready_id}.json"
+    assert written["retest_id"] == f"retest-{ready_id}"
+
+
+
+
+def test_build_gates_rev_equals_git_head(tmp_path, monkeypatch):
+    """BUG-02: GATES.rev must be the gate-run HEAD (not a later label)."""
+    bridge = tmp_path / "qa-bridge"
+    (bridge / "retest").mkdir(parents=True)
+    (bridge / "perf-logs").mkdir(parents=True)
+    monkeypatch.setenv("PC_QA_BRIDGE_ROOT", str(bridge))
+    monkeypatch.setattr(gates, "_run_step", _stub_green_run)
+    monkeypatch.setattr(gates, "_run_qa_mutations_step", _stub_qa_mutations)
+    head = "cafebabe" + "0" * 32
+    monkeypatch.setattr(gates, "_git_sha", lambda short=False: head)
+    real_git = gates._git
+
+    def fake_git(*args, check=False):
+        if args[:1] == ("status",) or args[:2] == ("status", "--short"):
+            return CompletedProcess(["git", *args], 0, "", "")
+        return real_git(*args, check=check)
+
+    monkeypatch.setattr(gates, "_git", fake_git)
+    out = bridge / "retest" / "GATES-retest-head.json"
+    payload = gates.build_gates(
+        retest_id="chunk5-ready-id", out_path=out, skip_probes=True
+    )
+    assert payload["rev"] == head
+    assert payload["retest_id"] == "retest-chunk5-ready-id"
+
+
 def test_all_green_false_on_dirty_git(tmp_path, monkeypatch):
     bridge = tmp_path / "qa-bridge"
     (bridge / "retest").mkdir(parents=True)
@@ -319,18 +424,21 @@ def test_main_returns_1_when_not_all_green(tmp_path, monkeypatch):
     bridge = tmp_path / "qa-bridge"
     (bridge / "retest").mkdir(parents=True)
     out = bridge / "retest" / "GATES-retest-main.json"
+    head = "a" * 40
     monkeypatch.setattr(
         gates,
         "build_gates",
         lambda **kw: {
             "all_green": False,
-            "rev": "a" * 40,
+            "rev": head,
             "retest_id": "retest-main",
         },
     )
+    monkeypatch.setattr(gates, "_git_sha", lambda short=False: head)
     monkeypatch.setattr(
         sys,
         "argv",
         ["qa_full_gates.py", "--out", str(out), "--skip-probes"],
     )
     assert gates.main() == 1
+

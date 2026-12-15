@@ -11,8 +11,7 @@ from phoenix_command.session.domains.map_state import MapState
 from phoenix_command.session.domains.token_state import TokenPlacement
 from phoenix_command.simulations.map_cover import (
     CoverAnalysis,
-    classify_cover_for_shot,
-    gather_barrier_crossings,
+    classify_cover_for_shot_lateral,
     stance_height_range,
 )
 
@@ -62,16 +61,11 @@ def check_los(
         if elev_s != elev_t:
             notes.append(f"Cross-layer shot (elev {elev_s} → {elev_t})")
 
-    crossings = gather_barrier_crossings(
+    analysis = classify_cover_for_shot_lateral(
         map_state,
         shooter,
         target,
         ctx=ctx,
-        shooter_stance=shooter_st,
-        target_stance=target_rt.stance,
-    )
-    analysis = classify_cover_for_shot(
-        crossings,
         pen=pen,
         target_stance=target_rt.stance,
         shooter_stance=shooter_st,

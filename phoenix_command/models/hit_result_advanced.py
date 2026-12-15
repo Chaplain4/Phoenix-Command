@@ -35,6 +35,9 @@ class ShotParameters:
     # Intervening cover (§3.8): manual override wins over geometric barriers
     cover_pf: float = 0.0
     intervening_barriers: Optional[list] = None  # list[BarrierCrossing] from map
+    # §5.5 side-band PF: L/C/R crossings + relative_orientation string
+    cover_column_crossings: Optional[dict] = None
+    cover_orientation: Optional[str] = None
     shooter_stance: str = "standing"
     target_stance: str = "standing"
 

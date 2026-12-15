@@ -159,6 +159,16 @@ def build_map_shot_context(
         # Prefer full stance exposure for nonblocking cover
         if los.cover and los.cover.nonblocking:
             exposure = STANCE_TO_EXPOSURE.get(target_rt.stance, TargetExposure.STANDING_EXPOSED)
+        elif los.cover and getattr(los.cover, "lateral_table4e", None) == "look_around":
+            exposure = TargetExposure.LOOKING_OVER_COVER
+        elif los.cover and getattr(los.cover, "lateral_table4e", None) == "fire_around":
+            exposure = TargetExposure.FIRING_OVER_COVER
+        elif (
+            los.cover
+            and TargetExposure.LOOKING_OVER_COVER in (los.visible_exposures or [])
+            and TargetExposure.FIRING_OVER_COVER not in (los.visible_exposures or [])
+        ):
+            exposure = TargetExposure.LOOKING_OVER_COVER
         else:
             exposure = TargetExposure.FIRING_OVER_COVER
         visible = list(los.visible_exposures)
@@ -184,6 +194,11 @@ def build_map_shot_context(
         aim_ac = max(aim_ac, int(shooter_rt.aim_ac_accumulated) or aim_ac)
 
     barriers = list(los.cover.crossings) if los.cover else []
+    col_x = (
+        dict(los.cover.column_crossings)
+        if los.cover and getattr(los.cover, "column_crossings", None)
+        else None
+    )
     custom_eal: list[tuple] = []
     if shooter_rt.hit_before_fire_this_impulse:
         from phoenix_command.simulations.shot_timing import HIT_BEFORE_FIRE_ALM
@@ -197,6 +212,8 @@ def build_map_shot_context(
         shooter_speed_hex_per_impulse=shooter_speed,
         target_speed_hex_per_impulse=target_speed,
         intervening_barriers=barriers or None,
+        cover_column_crossings=col_x,
+        cover_orientation=rel,
         shooter_stance=shooter_rt.stance,
         target_stance=target_rt.stance,
         reflexive_duck_shooter=bool(shooter_rt.ducking),

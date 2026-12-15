@@ -89,8 +89,9 @@ _REQUIRED_CTX_FUNCS = frozenset(
         "filter_ids_by_los",
         "resolve_pending_grenade_explosion",
         "apply_pending_blast_damage",
-        "_barriers_for_pair",
+        "_cover_for_pair",
         "_params_for_target",
+
         "_build_target_group",
         "_build_blast_package",
         "_dispatch_explosive",

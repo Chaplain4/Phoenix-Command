@@ -535,6 +535,8 @@ def _shot_params_from_preview(
     per: dict | None = None,
     *,
     intervening_barriers: list | None = None,
+    cover_column_crossings: dict | None = None,
+    cover_orientation: str | None = None,
     shooter_stance: str = "standing",
     target_stance: str = "standing",
     target_tok: TokenPlacement | None = None,
@@ -596,6 +598,8 @@ def _shot_params_from_preview(
         custom_eal_modifiers=customs,
         cover_pf=cover_pf,
         intervening_barriers=intervening_barriers,
+        cover_column_crossings=cover_column_crossings,
+        cover_orientation=cover_orientation,
         shooter_stance=shooter_stance,
         target_stance=target_stance,
         reflexive_duck_shooter=duck_shooter,
@@ -603,7 +607,7 @@ def _shot_params_from_preview(
     )
 
 
-def _barriers_for_pair(
+def _cover_for_pair(
     map_state,
     shooter_tok,
     target_tok,
@@ -612,15 +616,35 @@ def _barriers_for_pair(
     shooter_stance: str | None = None,
     target_stance: str | None = None,
 ):
+    """Center crossings + optional L/C/R column map for side-band PF."""
     if not map_state or not shooter_tok or not target_tok:
-        return None
-    from phoenix_command.simulations.map_cover import gather_barrier_crossings
-    crossings = gather_barrier_crossings(map_state,
+        return None, None, None
+    from phoenix_command.simulations.hex_frame import relative_orientation
+    from phoenix_command.simulations.map_cover import classify_cover_for_shot_lateral
+
+    s_st = shooter_stance or "standing"
+    t_st = target_stance or "standing"
+    analysis = classify_cover_for_shot_lateral(
+        map_state,
         shooter_tok,
         target_tok,
-        shooter_stance=shooter_stance,
-        target_stance=target_stance, ctx=ctx)
-    return crossings or None
+        ctx=ctx,
+        pen=None,
+        target_stance=t_st,
+        shooter_stance=s_st,
+    )
+    crossings = list(analysis.crossings) or None
+    cols = dict(analysis.column_crossings) if analysis.column_crossings else None
+    grid = map_state.grid if map_state else None
+    ori = relative_orientation(
+        int(getattr(target_tok, "facing", 0) or 0),
+        int(target_tok.q),
+        int(target_tok.r),
+        int(shooter_tok.q),
+        int(shooter_tok.r),
+        grid,
+    )
+    return crossings, cols, ori
 
 
 def _params_for_target(
@@ -638,23 +662,29 @@ def _params_for_target(
     s_rt = runtime.get(preview.shooter_token_id)
     t_id = (target_tok.token_id if target_tok else None) or preview.target_token_id
     t_rt = runtime.get(t_id) if t_id else None
+    s_st = getattr(s_rt, "stance", "standing") if s_rt else "standing"
+    t_st = getattr(t_rt, "stance", "standing") if t_rt else "standing"
+    barriers, cols, ori = _cover_for_pair(
+        map_state,
+        shooter_tok,
+        target_tok,
+        ctx=ctx,
+        shooter_stance=s_st,
+        target_stance=t_st,
+    )
     return _shot_params_from_preview(
         preview,
         per,
-        intervening_barriers=_barriers_for_pair(
-            map_state,
-            shooter_tok,
-            target_tok,
-            ctx=ctx,
-            shooter_stance=getattr(s_rt, "stance", "standing") if s_rt else "standing",
-            target_stance=getattr(t_rt, "stance", "standing") if t_rt else "standing",
-        ),
-        shooter_stance=getattr(s_rt, "stance", "standing") if s_rt else "standing",
-        target_stance=getattr(t_rt, "stance", "standing") if t_rt else "standing",
+        intervening_barriers=barriers,
+        cover_column_crossings=cols,
+        cover_orientation=ori,
+        shooter_stance=s_st,
+        target_stance=t_st,
         target_tok=target_tok,
         token_runtime=runtime,
         weapon=weapon,
     )
+
 
 
 def _exposure_from(per: dict, preview: PendingShotPreview) -> TargetExposure:
