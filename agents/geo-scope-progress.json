@@ -1,7 +1,7 @@
 {
   "scope": "free-geometry + aim-drift",
   "plan": ".cursor/plans/geo_slice1_chunks_19ee02f3.plan.md",
-  "updated_at": "2026-12-15T10:51:41Z",
+  "updated_at": "2026-12-15T12:43:19Z",
   "notes": "C1+C2 done. TECHDEBT (id 11) tracks MapInteractionController refactor (W1 overlays/gizmo in_qa; W2 pending). C3 in_progress.",
   "chunks": [
     {
@@ -86,16 +86,16 @@
       "id": 5,
       "slice": 2,
       "title": "Look/Fire Around + side PF",
-      "status": "in_progress",
+      "status": "in_qa",
       "z_ids": [
         "Z17"
       ],
       "done_when": "Z17",
       "days": "2–3",
       "completed_at": null,
-      "retest_id": null,
-      "pytest": null,
-      "last_summary": "Chunk 5 Pre TECHDEBT + Z17 in progress"
+      "retest_id": "chunk5-2026-12-15T12-43-19Z",
+      "pytest": "1572 passed, 7 deselected",
+      "last_summary": "[QA-FULL] Chunk #5 Pre TECHDEBT (BUG-01/02) + Z17 lateral occlusion. R7/R9/R10/R11/R13/K2 killed; R5b SURVIVED OK (allowlisted). GATES-retest-chunk5-2026-12-15T11-10-27Z rev=HEAD all_green; hr.lateral_occlusion 3x5 Table 4E Look/Fire Around + side PF. Deferred BUG-01/02 addressed in Pre (QA closes on retest). No --mark-done."
     },
     {
       "id": 6,
