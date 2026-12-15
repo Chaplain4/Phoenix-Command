@@ -266,6 +266,122 @@ def _find_base_rev(explicit: str | None) -> str:
     return ""
 
 
+def _remap_mutations_script(raw: str, *, repo_posix: str, py_posix: str) -> str:
+    """Remap QA mutation script REPO/PY hardcodes for local Windows host."""
+    remapped = (
+        raw.replace("/workspace/PhoenixCommand", repo_posix)
+        .replace(".venv/bin/python", ".venv/Scripts/python.exe")
+    )
+    remapped = remapped.replace(
+        f'REPO="{repo_posix}"; PY=REPO+"/.venv/Scripts/python.exe"',
+        f'REPO="{repo_posix}"; PY="{py_posix}"',
+    )
+    remapped = remapped.replace(
+        f'REPO="{repo_posix}"; PY=REPO+"/.venv/bin/python"',
+        f'REPO="{repo_posix}"; PY="{py_posix}"',
+    )
+    return remapped
+
+
+def _run_one_mutations_script(
+    *,
+    src: Path,
+    wrapper: Path,
+    out_log: Path,
+    rev: str,
+    py: str,
+) -> tuple[int, int, int, str]:
+    """Run one remapped mutations script; returns (killed, survived, not_applied, body)."""
+    header = f"rev={rev}\nsource={src.as_posix()}\n"
+    if not src.is_file():
+        body = f"MISSING: {src.name}\n"
+        out_log.write_text(header + body, encoding="utf-8")
+        return 0, 0, 0, body
+    remapped = _remap_mutations_script(
+        src.read_text(encoding="utf-8"),
+        repo_posix=_REPO.as_posix(),
+        py_posix=Path(py).as_posix(),
+    )
+    wrapper.write_text(remapped, encoding="utf-8", newline="\n")
+    env = dict(os.environ)
+    env["QT_QPA_PLATFORM"] = "offscreen"
+    try:
+        proc = subprocess.run(
+            [py, str(wrapper)],
+            cwd=str(_REPO),
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        body = (proc.stdout or "") + (proc.stderr or "")
+    except OSError as exc:
+        body = f"OSError: {exc}\n"
+    out_log.write_text(header + body, encoding="utf-8", errors="replace")
+    killed = len(re.findall(r"\bKILLED\b", body))
+    survived = len(re.findall(r"\bSURVIVED\b", body))
+    not_applied = len(re.findall(r"\bNOT_APPLIED\b", body))
+    return killed, survived, not_applied, body
+
+
+def _run_qa_mutations_step(
+    *,
+    bridge: Path,
+    log_dir: Path,
+    rev: str,
+    py: str,
+) -> dict:
+    """Run bridge mutations_qa_chunk4 (+ chunk3c regression) via local REPO/PY remap.
+
+    Does not edit QA probe files. SURVIVED → rc=1 so all_green fails.
+    """
+    started = time.perf_counter()
+    specs = [
+        (
+            bridge / "qa-probes-add-chunk4" / "mutations_qa_chunk4.py",
+            log_dir / "mutations_qa_chunk4_local.py",
+            log_dir / "mutations_qa_chunk4.out.txt",
+        ),
+        (
+            bridge / "qa-probes-add-chunk3c" / "mutations_qa_chunk3c.py",
+            log_dir / "mutations_qa_chunk3c_local.py",
+            log_dir / "mutations_qa_chunk3c.out.txt",
+        ),
+    ]
+    killed = survived = not_applied = 0
+    bodies: list[str] = []
+    for src, wrapper, out_log in specs:
+        k, s, n, body = _run_one_mutations_script(
+            src=src, wrapper=wrapper, out_log=out_log, rev=rev, py=py
+        )
+        killed += k
+        survived += s
+        not_applied += n
+        bodies.append(f"=== {src.name} ===\n{body}")
+
+    total = killed + survived + not_applied
+    rc = 0
+    if survived > 0 or total == 0:
+        rc = 1
+    summary = f"killed={killed} survived={survived} not_applied={not_applied} total={total}"
+    try:
+        rel_log = str(
+            (log_dir / "mutations_qa_chunk4.out.txt").relative_to(bridge)
+        ).replace("\\", "/")
+    except ValueError:
+        rel_log = str(log_dir / "mutations_qa_chunk4.out.txt")
+    return {
+        "name": "qa_mutations",
+        "cmd": "mutations_qa_chunk4.py + mutations_qa_chunk3c.py (local remap)",
+        "rc": rc,
+        "summary": summary,
+        "secs": round(time.perf_counter() - started, 3),
+        "log": rel_log,
+        "killed": killed,
+        "survived": survived,
+        "total": total,
+    }
+
+
 def build_gates(
     *,
     retest_id: str,
@@ -346,6 +462,9 @@ def build_gates(
                     cwd=_REPO,
                 )
             )
+
+    # QA mutations from bridge (throwaway copies; do not edit QA scripts)
+    steps.append(_run_qa_mutations_step(bridge=bridge, log_dir=log_dir, rev=rev, py=py))
 
     # git status / commits since base
     status = _git("status", "--short")

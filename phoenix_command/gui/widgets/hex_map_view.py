@@ -2001,10 +2001,31 @@ class HexMapView(QWidget):
             blocked=bool(gate.blocked),
         )
 
-    def show_nack_sweep_arc(self, payload: dict) -> None:
-        """Guest Z19: show red/green facing arc from optional NACK fields."""
-        tid = self._selected_token_id
-        if not tid:
+    def show_nack_sweep_arc(
+        self,
+        payload: dict,
+        *,
+        pending_facing: tuple[str, int] | None = None,
+    ) -> None:
+        """Guest Z19: facing arc from NACK fields, else pending intent cache.
+
+        Never guesses delta or uses selection. Missing delta → no arc.
+        """
+        tid = payload.get("token_id")
+        delta = payload.get("delta_steps")
+        if tid is None or delta is None:
+            if pending_facing is not None:
+                tid, delta = pending_facing
+        if tid is None or delta is None:
+            self.clear_sweep_overlay()
+            return
+        try:
+            delta_i = int(delta)
+        except (TypeError, ValueError):
+            self.clear_sweep_overlay()
+            return
+        if delta_i == 0:
+            self.clear_sweep_overlay()
             return
         max_free = payload.get("max_free_angle_deg")
         try:
@@ -2012,8 +2033,8 @@ class HexMapView(QWidget):
         except (TypeError, ValueError):
             max_free_f = 0.0
         self._draw_facing_sweep_arc(
-            tid,
-            2,
+            str(tid),
+            delta_i,
             max_free_deg=max_free_f,
             blocked=True,
         )

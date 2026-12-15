@@ -73,6 +73,8 @@ class MainWindow(QMainWindow):
         self._sticky_host_status_timer: QTimer | None = None
         # Host-only evidence for one-time legacy migration (not synced/saved).
         self._saved_offline_players: list[PlayerInfo] = []
+        # Guest: intent_id → (token_id, delta_steps) for facing NACK arcs (BUG-11).
+        self._pending_facing_intents: dict[str, tuple[str, int]] = {}
 
         self._create_menu_bar()
         self._create_central_widget()
@@ -333,6 +335,8 @@ class MainWindow(QMainWindow):
         blocked_by: list | None = None,
         suggestion: str | None = None,
         max_free_angle_deg: float | None = None,
+        delta_steps: int | None = None,
+        token_id: str | None = None,
     ) -> None:
         nack = make_intent_nack(
             intent_id,
@@ -342,6 +346,8 @@ class MainWindow(QMainWindow):
             blocked_by=list(blocked_by) if blocked_by else None,
             suggestion=suggestion,
             max_free_angle_deg=max_free_angle_deg,
+            delta_steps=delta_steps,
+            token_id=token_id,
         )
         if self._p2p_host:
             self._p2p_host.send_to_player(player_id, nack)
@@ -359,6 +365,8 @@ class MainWindow(QMainWindow):
         blocked_by: list | None = None,
         suggestion: str | None = None,
         max_free_angle_deg: float | None = None,
+        delta_steps: int | None = None,
+        token_id: str | None = None,
     ) -> None:
         nack = make_intent_nack(
             intent_id,
@@ -368,6 +376,8 @@ class MainWindow(QMainWindow):
             blocked_by=list(blocked_by) if blocked_by else None,
             suggestion=suggestion,
             max_free_angle_deg=max_free_angle_deg,
+            delta_steps=delta_steps,
+            token_id=token_id,
         )
         if self._p2p_host:
             self._p2p_host.send_message_to_slot(slot_id, nack)
@@ -375,8 +385,12 @@ class MainWindow(QMainWindow):
             self._broadcast_sync_message(nack)
 
     def _nack_from_action_result(
-        self, player_id: str, intent_id: str, result
+        self, player_id: str, intent_id: str, result, *, token_id: str | None = None
     ) -> None:
+        # Prefer ActionResult fields; token_id arg fills when engine omitted it.
+        tid = getattr(result, "token_id", None)
+        if tid is None:
+            tid = token_id
         self._send_nack(
             player_id,
             intent_id,
@@ -384,6 +398,8 @@ class MainWindow(QMainWindow):
             reason_code=getattr(result, "reason_code", None),
             blocked_by=getattr(result, "blocked_by", None) or None,
             max_free_angle_deg=getattr(result, "max_free_angle_deg", None),
+            delta_steps=getattr(result, "delta_steps", None),
+            token_id=tid,
         )
 
     def _on_host_sync_message(self, slot_id: str, message: SyncMessage) -> None:
@@ -451,12 +467,26 @@ class MainWindow(QMainWindow):
                 if self._shot_preview_dialog is not None:
                     self._shot_preview_dialog.reject_confirm_keep_open(reason)
                 self.statusBar().showMessage(f"Guest: {display}")
-                # Z19/Z22: redraw blocked facing arc from optional NACK fields when present.
-                if hasattr(self, "hex_map_view") and (
-                    message.payload.get("blocked_by") is not None
-                    or message.payload.get("max_free_angle_deg") is not None
+                # BUG-11: facing arc only for sweep_* reasons; never guess delta.
+                intent_id = message.payload.get("intent_id")
+                pending = None
+                if isinstance(intent_id, str):
+                    pending = self._pending_facing_intents.pop(intent_id, None)
+                if (
+                    hasattr(self, "hex_map_view")
+                    and code in ("sweep_blocked", "route_sweep_blocked")
                 ):
+                    # Enrich from guest intent cache when NACK omits fields
+                    # (NACK values win). Keep one-arg call for QA K10 match.
+                    if pending is not None and isinstance(message.payload, dict):
+                        tid, dsteps = pending
+                        if message.payload.get("token_id") is None:
+                            message.payload["token_id"] = tid
+                        if message.payload.get("delta_steps") is None:
+                            message.payload["delta_steps"] = dsteps
                     self.hex_map_view.show_nack_sweep_arc(message.payload)
+                elif hasattr(self, "hex_map_view"):
+                    self.hex_map_view.clear_sweep_overlay()
                 return
             new_state = apply_message_to_state(self._game_bridge.state, message)
             self._game_bridge.apply_remote_state(new_state, self)
@@ -989,7 +1019,9 @@ class MainWindow(QMainWindow):
         if action == "abandon_pending":
             result = self._apply_combat_action(token_id, action, args, player_id, is_host=False)
             if not result.success:
-                self._nack_from_action_result(player_id, intent_id, result)
+                self._nack_from_action_result(
+                    player_id, intent_id, result, token_id=token_id
+                )
             else:
                 self.statusBar().showMessage(result.message)
                 self.combat_log.append_system(result.message)
@@ -997,7 +1029,18 @@ class MainWindow(QMainWindow):
             return
         result = self._apply_combat_action(token_id, action, args, player_id, is_host=False)
         if not result.success:
-            self._nack_from_action_result(player_id, intent_id, result)
+            # Facing: stamp delta from intent args when engine blocked before setting it.
+            if (
+                getattr(result, "delta_steps", None) is None
+                and action in ("facing_change_60_120", "facing_change_60_firing")
+            ):
+                try:
+                    result.delta_steps = int(args.get("delta_steps", 0))
+                except (TypeError, ValueError, AttributeError):
+                    pass
+            self._nack_from_action_result(
+                player_id, intent_id, result, token_id=token_id
+            )
         else:
             self.statusBar().showMessage(result.message)
             self.combat_log.append_system(result.message)
@@ -1479,7 +1522,16 @@ class MainWindow(QMainWindow):
 
         if self._session_role == "guest":
             import uuid
-            intent = make_player_intent(self._player_id, str(uuid.uuid4()), token_id, action, args)
+            intent_id = str(uuid.uuid4())
+            if action in ("facing_change_60_120", "facing_change_60_firing"):
+                try:
+                    dsteps = int(args.get("delta_steps", 0))
+                except (TypeError, ValueError):
+                    dsteps = 0
+                self._pending_facing_intents[intent_id] = (token_id, dsteps)
+            intent = make_player_intent(
+                self._player_id, intent_id, token_id, action, args
+            )
             if self._p2p_guest:
                 self._p2p_guest.send_message(intent)
             return

@@ -137,6 +137,22 @@ def _stub_green_run(name, cmd, *, log_dir, env=None, cwd=None):
     }
 
 
+def _stub_qa_mutations(*, bridge, log_dir, rev, py):
+    out_log = log_dir / "mutations_qa_chunk4.out.txt"
+    out_log.write_text(f"rev={rev}\nKILLED | stub\n", encoding="utf-8")
+    return {
+        "name": "qa_mutations",
+        "cmd": "stub",
+        "rc": 0,
+        "summary": "killed=1 survived=0 not_applied=0 total=1",
+        "secs": 0.01,
+        "log": f"perf-logs/{log_dir.name}/mutations_qa_chunk4.out.txt",
+        "killed": 1,
+        "survived": 0,
+        "total": 1,
+    }
+
+
 def test_build_gates_skip_probes_writes_schema(tmp_path, monkeypatch):
     """Smoke: build_gates emits schema-valid GATES (steps stubbed for speed)."""
     bridge = tmp_path / "qa-bridge"
@@ -144,6 +160,7 @@ def test_build_gates_skip_probes_writes_schema(tmp_path, monkeypatch):
     (bridge / "perf-logs").mkdir(parents=True)
     monkeypatch.setenv("PC_QA_BRIDGE_ROOT", str(bridge))
     monkeypatch.setattr(gates, "_run_step", _stub_green_run)
+    monkeypatch.setattr(gates, "_run_qa_mutations_step", _stub_qa_mutations)
 
     real_git = gates._git
 
@@ -175,7 +192,14 @@ def test_build_gates_skip_probes_writes_schema(tmp_path, monkeypatch):
         for s in loaded["steps"]
     )
     names = {s["name"] for s in loaded["steps"]}
-    assert {"pytest", "pytest_perf", "ruff", "baseline_sha256", "git_status"} <= names
+    assert {
+        "pytest",
+        "pytest_perf",
+        "ruff",
+        "baseline_sha256",
+        "git_status",
+        "qa_mutations",
+    } <= names
 
 
 def test_all_green_false_on_step_rc(tmp_path, monkeypatch):
@@ -192,6 +216,7 @@ def test_all_green_false_on_step_rc(tmp_path, monkeypatch):
         return step
 
     monkeypatch.setattr(gates, "_run_step", bad_ruff)
+    monkeypatch.setattr(gates, "_run_qa_mutations_step", _stub_qa_mutations)
     real_git = gates._git
 
     def fake_git(*args, check=False):
@@ -222,6 +247,7 @@ def test_all_green_false_on_probe_bad_summary(tmp_path, monkeypatch):
         return step
 
     monkeypatch.setattr(gates, "_run_step", with_probe)
+    monkeypatch.setattr(gates, "_run_qa_mutations_step", _stub_qa_mutations)
     monkeypatch.setattr(
         gates,
         "_discover_probe_scripts",
@@ -249,6 +275,7 @@ def test_all_green_false_on_dirty_git(tmp_path, monkeypatch):
     (bridge / "perf-logs").mkdir(parents=True)
     monkeypatch.setenv("PC_QA_BRIDGE_ROOT", str(bridge))
     monkeypatch.setattr(gates, "_run_step", _stub_green_run)
+    monkeypatch.setattr(gates, "_run_qa_mutations_step", _stub_qa_mutations)
     real_git = gates._git
 
     def fake_git(*args, check=False):
@@ -271,6 +298,7 @@ def test_all_green_false_on_baseline_mismatch(tmp_path, monkeypatch):
     (bridge / "perf-logs").mkdir(parents=True)
     monkeypatch.setenv("PC_QA_BRIDGE_ROOT", str(bridge))
     monkeypatch.setattr(gates, "_run_step", _stub_green_run)
+    monkeypatch.setattr(gates, "_run_qa_mutations_step", _stub_qa_mutations)
     monkeypatch.setattr(gates, "_sha256_file", lambda _p: "deadbeef" + "0" * 56)
     real_git = gates._git
 

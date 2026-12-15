@@ -182,17 +182,12 @@ def mark_done_from_qa(chunk_id: int, done_path: Path) -> int:
         return 1
 
     done_type = done.get("type")
-    verdict = str(done.get("verdict") or "").strip().lower()
     if done_type != "retest_done":
-        # QA packets sometimes omit type but carry verdict PASS (Arthur-approved close).
-        if done_type is None and verdict.startswith("pass"):
-            done_type = "retest_done"
-        else:
-            print(
-                f"mark-done: expected type=retest_done, got {done.get('type')!r}",
-                file=sys.stderr,
-            )
-            return 1
+        print(
+            f"mark-done: expected type=retest_done, got {done.get('type')!r}",
+            file=sys.stderr,
+        )
+        return 1
 
     data = load_progress()
     ch = chunk_by_id(data, chunk_id)
@@ -204,21 +199,19 @@ def mark_done_from_qa(chunk_id: int, done_path: Path) -> int:
         return 1
 
     def _retest_matches(done_rid: object, ready: object, chunk_rid: str) -> bool:
-        """Match READY id, DONE.retest_id, or QA suffix like …-qa3c / retest- prefix."""
+        """Exact match: ready_id == chunk.retest_id, else DONE.retest_id == chunk.retest_id.
+
+        QA may set DONE.retest_id to ``retest-<ready_id>-qaN``; matching uses ready_id
+        when present. Soft endswith/in/removeprefix rules are intentionally removed.
+        """
         cr = str(chunk_rid or "").strip()
-        candidates = [str(x).strip() for x in (done_rid, ready) if x]
-        for c in candidates:
-            if c == cr:
-                return True
-            if c.endswith(cr) or cr.endswith(c):
-                return True
-            # retest-<id> vs <id>
-            if c.removeprefix("retest-") == cr.removeprefix("retest-"):
-                return True
-            # …T14-44-13Z-qa3c contains chunk3-…T14-44-13Z
-            if cr and cr in c:
-                return True
-        return False
+        if not cr:
+            return False
+        if ready is not None and str(ready).strip() != "":
+            return str(ready).strip() == cr
+        if done_rid is None or str(done_rid).strip() == "":
+            return False
+        return str(done_rid).strip() == cr
 
     if not _retest_matches(retest_id, ready_id, str(last_ready)):
         print(

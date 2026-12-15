@@ -7,7 +7,15 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import TYPE_CHECKING, Iterable
 
-from phoenix_command.geometry.primitives import GEO_EPS_MIN_M, Segment, Vec2, segment_intersection
+from phoenix_command.geometry.primitives import (
+    GEO_EPS_MIN_M,
+    Polygon,
+    Segment,
+    Vec2,
+    point_in_polygon,
+    segment_intersection,
+    segment_point_distance,
+)
 from phoenix_command.geometry.weapon_ready import (
     SHOULDER_OFFSET_M,
     WeaponReady,
@@ -167,6 +175,45 @@ def _muzzle_in_gaps(
     return False
 
 
+def _point_strictly_inside_poly(
+    p: Vec2, pts: list[Vec2], *, eps: float
+) -> bool:
+    """True if inside polygon and not on boundary within eps (bodies only)."""
+    if len(pts) < 3:
+        return False
+    n = len(pts)
+    for i in range(n):
+        if (
+            segment_point_distance(Segment(pts[i], pts[(i + 1) % n]), p, eps=eps)
+            <= eps
+        ):
+            return False
+    return point_in_polygon(p, Polygon(tuple(pts)), eps=eps)
+
+
+def _body_interior_penetrations(
+    muzzle_pt: Vec2,
+    *,
+    world: GeoWorld,
+    muzzle_z: float,
+    eps: float,
+    ignore_height: bool = False,
+) -> dict[str, float]:
+    """Hits when muzzle is strictly inside a token body polygon (not wall edges)."""
+    out: dict[str, float] = {}
+    polys = getattr(world, "body_polygons", None) or {}
+    for eid, payload in polys.items():
+        pts, z_low, z_high = payload
+        if not ignore_height:
+            if muzzle_z < float(z_low) - eps or muzzle_z > float(z_high) + eps:
+                continue
+        if not _point_strictly_inside_poly(muzzle_pt, list(pts), eps=eps):
+            continue
+        # Deep interior: treat as solid hit past tip-slide threshold.
+        out[str(eid)] = max(out.get(str(eid), 0.0), max(eps * 2.0, 0.02))
+    return out
+
+
 def _segment_hit_penetrations(
     seg: Segment,
     walls: Iterable[GeoSegment],
@@ -175,6 +222,7 @@ def _segment_hit_penetrations(
     eps: float,
     ignore_height: bool = False,
     layer: "MapLayer | None" = None,
+    world: GeoWorld | None = None,
 ) -> dict[str, float]:
     """Map element_id → penetration depth past first hit (m toward muzzle)."""
     from phoenix_command.geometry.los import opening_gaps
@@ -206,6 +254,16 @@ def _segment_hit_penetrations(
         prev = out.get(g.element_id, 0.0)
         if penetration > prev:
             out[g.element_id] = penetration
+    if world is not None:
+        for eid, pen in _body_interior_penetrations(
+            seg.b,
+            world=world,
+            muzzle_z=muzzle_z,
+            eps=eps,
+            ignore_height=ignore_height,
+        ).items():
+            if pen > out.get(eid, 0.0):
+                out[eid] = pen
     return out
 
 
@@ -217,6 +275,7 @@ def _segment_hits_walls(
     eps: float,
     ignore_height: bool = False,
     layer: "MapLayer | None" = None,
+    world: GeoWorld | None = None,
 ) -> list[str]:
     return list(
         _segment_hit_penetrations(
@@ -226,6 +285,7 @@ def _segment_hits_walls(
             eps=eps,
             ignore_height=ignore_height,
             layer=layer,
+            world=world,
         ).keys()
     )
 
@@ -311,6 +371,7 @@ def sweep_weapon(
         eps=world.eps_m,
         ignore_height=ignore_height,
         layer=layer,
+        world=world,
     )
     baseline = _sweep_filter_tip_slide(raw_baseline, tip_eps=tip_eps)
     angles = _sample_angles(angle0, angle1)
@@ -331,6 +392,7 @@ def sweep_weapon(
             eps=world.eps_m,
             ignore_height=ignore_height,
             layer=layer,
+            world=world,
         )
         sample_pens.append(_sweep_filter_tip_slide(raw, tip_eps=tip_eps))
 
@@ -419,6 +481,7 @@ def muzzle_blocked(
         eps=max(world.eps_m, GEO_EPS_MIN_M),
         ignore_height=ignore_height,
         layer=layer,
+        world=world,
     )
     if not hits:
         return MuzzleResult(blocked=False)

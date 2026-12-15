@@ -149,6 +149,8 @@ class ActionResult:
     reason_code: str | None = None
     blocked_by: list[str] = field(default_factory=list)
     max_free_angle_deg: float | None = None
+    delta_steps: int | None = None
+    token_id: str | None = None
 
 
 class ImpulseCombatEngine:
@@ -852,8 +854,9 @@ class ImpulseCombatEngine:
                 False,
                 f"[BLOCK] {gate.message or 'Stance change blocked'}",
                 0.0,
-                reason_code=gate.reason_code or "stance_weapon_blocked",
+                reason_code="stance_weapon_blocked",
                 blocked_by=list(gate.blocked_by),
+                token_id=placement.token_id,
             )
 
         def _complete(rt: TokenCombatRuntime) -> None:
@@ -865,7 +868,7 @@ class ImpulseCombatEngine:
                 rt.knockdown_phase = "none"
                 rt.hands_free = True
 
-        return self._partial_spend(
+        result = self._partial_spend(
             placement,
             action_id,
             cost,
@@ -874,6 +877,11 @@ class ImpulseCombatEngine:
             label=BUILTIN_ACTIONS[action_id].name,
             interrupt_aim=True,
         )
+        if gate.warnings:
+            result.warnings = list(result.warnings) + list(gate.warnings)
+            if result.message and "[WARN]" not in result.message:
+                result.message = f"{result.message} [WARN] {gate.warnings[0]}"
+        return result
 
     def _apply_aim(
         self,
@@ -1479,6 +1487,8 @@ class ImpulseCombatEngine:
                 reason_code=gate.reason_code or "sweep_blocked",
                 blocked_by=list(gate.blocked_by),
                 max_free_angle_deg=gate.max_free_turn_deg,
+                delta_steps=delta,
+                token_id=placement.token_id,
             )
         warnings = list(gate.warnings)
 

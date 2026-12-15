@@ -339,9 +339,71 @@ def test_exception_different_layer_ignored() -> None:
     assert gate.allowed is True
 
 
-def test_exception_holstered_does_not_obstruct() -> None:
+def test_neighbor_holstered_still_obstructs() -> None:
+    """Arthur 14.12: neighbor holstered is still a body obstacle."""
     engine, shooter, _o, rt_a, _b, gun, delta = _two_token_engine(
         other_ready=WeaponReady.HOLSTERED.value
+    )
+    gate = check_facing_sweep(
+        shooter,
+        rt_a,
+        gun,
+        engine.map_state,
+        delta,
+        rules=engine._house_rules(),
+        **engine._token_sweep_kwargs(),
+    )
+    assert gate.blocked is True
+    assert "tB" in gate.blocked_by
+
+
+def test_neighbor_unarmed_still_obstructs() -> None:
+    engine, shooter, _o, rt_a, rt_b, gun, delta = _two_token_engine()
+    rt_b.held_weapon_name = None
+    rt_b.weapon_ready = WeaponReady.HOLSTERED.value
+    gate = check_facing_sweep(
+        shooter,
+        rt_a,
+        gun,
+        engine.map_state,
+        delta,
+        rules=engine._house_rules(),
+        **engine._token_sweep_kwargs(),
+    )
+    assert gate.blocked is True
+
+
+def test_neighbor_holstered_prone_height_clears_shouldered_and_low_ready() -> None:
+    engine, shooter, _o, rt_a, _b, gun, delta = _two_token_engine(
+        ready=WeaponReady.SHOULDERED.value,
+        other_stance="prone",
+        other_ready=WeaponReady.HOLSTERED.value,
+        meters_per_hex=0.75,
+    )
+    assert check_facing_sweep(
+        shooter,
+        rt_a,
+        gun,
+        engine.map_state,
+        delta,
+        rules=engine._house_rules(),
+        **engine._token_sweep_kwargs(),
+    ).allowed
+    rt_a.weapon_ready = WeaponReady.LOW_READY.value
+    assert check_facing_sweep(
+        shooter,
+        rt_a,
+        gun,
+        engine.map_state,
+        delta,
+        rules=engine._house_rules(),
+        **engine._token_sweep_kwargs(),
+    ).allowed
+
+
+def test_shooter_holstered_turn_allowed() -> None:
+    engine, shooter, _o, rt_a, _b, gun, delta = _two_token_engine(
+        ready=WeaponReady.HOLSTERED.value
     )
     gate = check_facing_sweep(
         shooter,

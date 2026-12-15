@@ -107,13 +107,16 @@ def _with_token_obstacles(
         return world
     if not tokens:
         return world
-    from phoenix_command.geometry.body import footprint_segments
-    from phoenix_command.geometry.weapon_ready import WeaponReady, parse_weapon_ready
+    from phoenix_command.geometry.body import footprint_polygon_m, footprint_segments
+    from phoenix_command.simulations.map_cover import stance_height_range
 
     ignore = set(ignore_token_ids or ())
     ignore.add(shooter.token_id)
     shooter_layer = shooter.layer_id or map_state.active_layer_id
     segs = list(world.segments)
+    body_polys: dict[str, tuple[list, float, float]] = dict(
+        getattr(world, "body_polygons", None) or {}
+    )
     for tid, tok in tokens.items():
         if tid in ignore or tok.token_id in ignore:
             continue
@@ -124,18 +127,17 @@ def _with_token_obstacles(
         if int(tok.q) == int(shooter.q) and int(tok.r) == int(shooter.r):
             continue
         rt = (runtimes or {}).get(tid) or (runtimes or {}).get(tok.token_id)
-        # Holstered tokens do not obstruct others
-        if rt is not None:
-            ready = parse_weapon_ready(getattr(rt, "weapon_ready", None))
-            if ready == WeaponReady.HOLSTERED:
-                continue
+        # Neighbor holstered / unarmed still obstructs via stance footprint (Arthur 14.12).
         center = token_center_m(tok, map_state)
         facing = facing_to_radians(int(tok.facing))
         stance = str(getattr(rt, "stance", None) or "standing")
+        poly = footprint_polygon_m(center, facing, stance)
+        z_low, z_high = stance_height_range(stance)
+        body_polys[str(tok.token_id)] = (list(poly), float(z_low), float(z_high))
         segs.extend(
             footprint_segments(tok.token_id, center, facing, stance)
         )
-    if len(segs) == len(world.segments):
+    if len(segs) == len(world.segments) and not body_polys:
         return world
     # Shallow copy with extended segments (do not mutate cached GeoWorld)
     return GeoWorld(
@@ -144,6 +146,7 @@ def _with_token_obstacles(
         segments=segs,
         eps_m=world.eps_m,
         m_per_px=world.m_per_px,
+        body_polygons=body_polys,
     )
 
 
@@ -379,7 +382,7 @@ def check_stance_weapon(
     return _gate(
         mode,
         raw.blocked,
-        reason=raw.reason_code or "stance_weapon_blocked",
+        reason="stance_weapon_blocked" if raw.blocked else None,
         message=msg or "Stance change blocked by weapon geometry",
         blocked_by=raw.blocked_by,
     )

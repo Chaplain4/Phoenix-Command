@@ -38,20 +38,21 @@ def footprint_polygon_m(
     st = (stance or "standing").lower()
     pts: list[Vec2] = []
     if st == "prone":
-        # Capsule / stadium: head along +facing, feet opposite.
-        half_l = PRONE_L_M * 0.5
+        # Capsule / stadium: total length PRONE_L_M, width PRONE_W_M.
+        # Cap centers at ±(L/2 − W/2) so ends add radius without overshooting L.
         half_w = PRONE_W_M * 0.5
+        axial = max(0.0, PRONE_L_M * 0.5 - half_w)
         half_n = max(4, n // 2)
         # Head cap (local +x)
         for i in range(half_n + 1):
             a = -math.pi / 2 + math.pi * i / half_n
-            lx = half_l + half_w * math.cos(a)
+            lx = axial + half_w * math.cos(a)
             ly = half_w * math.sin(a)
             pts.append(center + _rot(lx, ly, facing_rad))
         # Feet cap (local -x)
         for i in range(half_n + 1):
             a = math.pi / 2 + math.pi * i / half_n
-            lx = -half_l + half_w * math.cos(a)
+            lx = -axial + half_w * math.cos(a)
             ly = half_w * math.sin(a)
             pts.append(center + _rot(lx, ly, facing_rad))
         return pts

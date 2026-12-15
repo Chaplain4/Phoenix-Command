@@ -490,6 +490,81 @@ def test_mark_done_rejects_stale_retest_id(progress_files, bridge, monkeypatch):
     assert notify.main() == 1
 
 
+def test_mark_done_rejects_missing_type(progress_files, bridge, monkeypatch):
+    progress.mark_chunk(2, status="in_qa", retest_id="chunk2-ready-1")
+    path = _write_ready_and_done(
+        bridge, "chunk2-ready-1", ["C2-chunk2", "Z1", "QA-bridge-status"]
+    )
+    done = json.loads(path.read_text(encoding="utf-8"))
+    del done["type"]
+    done["verdict"] = "PASS"
+    path.write_text(json.dumps(done), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", [
+        "qa_bridge_notify_chunk.py",
+        "--chunk", "2",
+        "--mark-done",
+        "--qa-done", str(path),
+    ])
+    assert notify.main() == 1
+
+
+def test_mark_done_rejects_soft_retest_id_suffix(progress_files, bridge, monkeypatch):
+    """DONE.retest_id with -qaN alone (no ready_id) must not soft-match chunk id."""
+    progress.mark_chunk(2, status="in_qa", retest_id="chunk2-ready-1")
+    path = _write_ready_and_done(
+        bridge, "chunk2-ready-1", ["C2-chunk2", "Z1", "QA-bridge-status"]
+    )
+    done = json.loads(path.read_text(encoding="utf-8"))
+    done["retest_id"] = "retest-chunk2-ready-1-qa4"
+    # no ready_id → exact retest_id required
+    path.write_text(json.dumps(done), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", [
+        "qa_bridge_notify_chunk.py",
+        "--chunk", "2",
+        "--mark-done",
+        "--qa-done", str(path),
+    ])
+    assert notify.main() == 1
+
+
+def test_mark_done_accepts_ready_id_exact_with_qa_suffix_retest(
+    progress_files, bridge, monkeypatch
+):
+    progress.mark_chunk(2, status="in_qa", retest_id="chunk2-ready-1")
+    path = _write_ready_and_done(
+        bridge, "chunk2-ready-1", ["C2-chunk2", "Z1", "QA-bridge-status"]
+    )
+    done = json.loads(path.read_text(encoding="utf-8"))
+    done["ready_id"] = "chunk2-ready-1"
+    done["retest_id"] = "retest-chunk2-ready-1-qa4"
+    path.write_text(json.dumps(done), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", [
+        "qa_bridge_notify_chunk.py",
+        "--chunk", "2",
+        "--mark-done",
+        "--qa-done", str(path),
+    ])
+    assert notify.main() == 0
+    assert progress.chunk_by_id(progress.load_progress(), 2)["status"] == "done"
+
+
+def test_mark_done_accepts_exact_retest_id_without_ready_id(
+    progress_files, bridge, monkeypatch
+):
+    progress.mark_chunk(2, status="in_qa", retest_id="chunk2-ready-1")
+    path = _write_ready_and_done(
+        bridge, "chunk2-ready-1", ["C2-chunk2", "Z1", "QA-bridge-status"]
+    )
+    # helper already writes exact retest_id and no ready_id
+    monkeypatch.setattr(sys, "argv", [
+        "qa_bridge_notify_chunk.py",
+        "--chunk", "2",
+        "--mark-done",
+        "--qa-done", str(path),
+    ])
+    assert notify.main() == 0
+
+
 def test_mark_done_pass_promotes_and_advances(progress_files, bridge, monkeypatch):
     progress.mark_chunk(2, status="in_qa", retest_id="chunk2-ready-1")
     path = _write_ready_and_done(

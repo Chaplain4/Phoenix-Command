@@ -52,6 +52,10 @@ class GeoWorld:
     index: SpatialIndex = field(default_factory=SpatialIndex)
     eps_m: float = GEO_EPS_MIN_M
     m_per_px: float = 1.0
+    # Token body footprints: element_id → (polygon verts m, z_low, z_high).
+    body_polygons: dict[str, tuple[list[Vec2], float, float]] = field(
+        default_factory=dict
+    )
 
     _cache: dict[tuple, "GeoWorld"] = field(default_factory=dict, repr=False)
 
