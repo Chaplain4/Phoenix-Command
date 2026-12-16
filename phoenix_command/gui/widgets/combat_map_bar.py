@@ -98,6 +98,10 @@ class CombatMapBar(QWidget):
         )
         self._action_combo.setMinimumContentsLength(10)
         self._action_combo.currentIndexChanged.connect(self._on_action_changed)
+        self._action_combo.setToolTip(
+            "Combat hotkeys (map focus): A Aim 1 AC; 1-4 ready poses; H holster. "
+            "Ready menu stays available."
+        )
         row2.addWidget(QLabel("Action:"))
         row2.addWidget(self._action_combo)
 

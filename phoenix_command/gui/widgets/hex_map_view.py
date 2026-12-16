@@ -301,6 +301,8 @@ class HexMapView(QWidget):
         self._toolbar.add_widget(self._zoom_label)
 
         self._view.viewport().installEventFilter(self)
+        self._view.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._view.viewport().setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     # --- Zoom ---
 
@@ -344,6 +346,10 @@ class HexMapView(QWidget):
             return super().eventFilter(obj, event)
 
         et = event.type()
+
+        if et == event.Type.KeyPress:
+            if self._try_combat_hotkey(event):
+                return True
 
         if et == event.Type.Wheel:
             if self._try_rotate_selected_token(event):
@@ -1801,7 +1807,96 @@ class HexMapView(QWidget):
                 self.status_message.emit("")
                 event.accept()
                 return
+        if self._try_combat_hotkey(event):
+            event.accept()
+            return
         super().keyPressEvent(event)
+
+    def _combat_hotkeys_blocked_by_input(self) -> bool:
+        from PyQt6.QtWidgets import (
+            QAbstractSpinBox,
+            QApplication,
+            QComboBox,
+            QLineEdit,
+            QPlainTextEdit,
+            QTextEdit,
+        )
+
+        fw = QApplication.focusWidget()
+        if fw is None:
+            return False
+        return isinstance(
+            fw, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QComboBox)
+        )
+
+    def _try_combat_hotkey(self, event) -> bool:
+        """Combat ready/Aim hotkeys: A, 1-4, H. Editor Ctrl+Z/Y stay untouched."""
+        mods = event.modifiers()
+        if mods & (
+            Qt.KeyboardModifier.ControlModifier
+            | Qt.KeyboardModifier.AltModifier
+            | Qt.KeyboardModifier.MetaModifier
+        ):
+            return False
+        if self._impulse_combat.map_mode != "combat":
+            return False
+        if self._combat_hotkeys_blocked_by_input():
+            return False
+        tid = self.get_selected_token_id()
+        if not tid:
+            return False
+        tok = self._scene.token_state.placements.get(tid)
+        if tok is None:
+            return False
+        if self._session_role == "guest" and tok.controlled_by != self._player_id:
+            return False
+        key = event.key()
+        if key == Qt.Key.Key_A:
+            self.combat_action_requested.emit(tid, "aim", {"ac": 1})
+            self.combat_status_hint.emit("Aim 1 AC (A); ready 1-4, holster H")
+            return True
+        weapon = None
+        if callable(self._held_weapon_provider):
+            try:
+                weapon = self._held_weapon_provider(tid)
+            except Exception:
+                weapon = None
+        from phoenix_command.geometry.weapon_ready import (
+            WeaponReady,
+            allowed_ready_for_weapon,
+        )
+
+        poses = [
+            p for p in allowed_ready_for_weapon(weapon) if p != WeaponReady.HOLSTERED
+        ]
+        digit_keys = (
+            Qt.Key.Key_1,
+            Qt.Key.Key_2,
+            Qt.Key.Key_3,
+            Qt.Key.Key_4,
+        )
+        if key in digit_keys:
+            idx = digit_keys.index(key)
+            if idx >= len(poses):
+                return False
+            ready = poses[idx]
+            self.combat_action_requested.emit(
+                tid, "change_weapon_ready", {"weapon_ready": ready.value}
+            )
+            self.combat_status_hint.emit(f"Ready → {ready.value}")
+            return True
+        if key == Qt.Key.Key_H:
+            allowed = allowed_ready_for_weapon(weapon)
+            if WeaponReady.HOLSTERED not in allowed:
+                return False
+            self.combat_action_requested.emit(
+                tid,
+                "change_weapon_ready",
+                {"weapon_ready": WeaponReady.HOLSTERED.value},
+            )
+            self.combat_status_hint.emit("Ready → holstered")
+            return True
+        return False
 
     def mouseDoubleClickEvent(self, event) -> None:
         if self._mode == EditMode.GEO_WALL and self._geo_wall_draft is not None:
