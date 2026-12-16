@@ -273,6 +273,27 @@ def test_z25_aiming_ready_confirm_uses_bank(weapon_name: str, ready: WeaponReady
     assert plan.requested_aim_time == 3
 
 
+def test_z25_high_ready_bank_clears_on_enter_shouldered() -> None:
+    """Old bank on high_ready must not survive change into shouldered."""
+    weapon = _find("M4A1")
+    engine, rt = _engine(
+        weapon, ready=WeaponReady.HIGH_READY.value, ac=6.0, aim=3.0
+    )
+    assert rt.aim_ac_accumulated == 3.0
+    res = engine.apply_action(
+        "t1", "change_weapon_ready", {"weapon_ready": WeaponReady.SHOULDERED.value}
+    )
+    assert res.success is True
+    assert rt.weapon_ready == WeaponReady.SHOULDERED.value
+    assert rt.aim_ac_accumulated == 0.0
+    preview = _preview(3)
+    plan = plan_fire_ac(preview, rt, "single", weapon)
+    assert plan.effective_aim_time == 1
+    assert plan.requested_aim_time == 3
+    sync_preview_from_plan(preview, plan, rt)
+    assert preview.aim_time_ac == 1
+
+
 def test_z25_guest_aim_same_reason_code() -> None:
     engine, rt = _engine(
         _find("M4A1"),
