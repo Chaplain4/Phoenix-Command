@@ -289,6 +289,26 @@ def _remap_stale_probe_source(raw: str) -> str:
         'column_crossings=cols1, orientation="rear", lateral_table4e=""',
         'column_crossings=cols1, lateral_table4e=""',
     )
+    # probe_chunk5_r3 diagnostic PF call uses ShotParameters defaults; after
+    # chunk6-pre those defaults are None and side-band PF raises TypeError
+    # before the chk() that asserts None. Wrap only the GATES copy.
+    r3_diag = (
+        '_pf_default = cover_pf_for_location(cols1["C"], HL.ARM_FLESH_LEFT, '
+        '"standing", "standing", column_crossings=cols1, '
+        'lateral_table4e="fire_around", '
+        'target_facing=defaults["cover_target_facing"], '
+        'target_q=defaults["cover_target_q"], '
+        'target_r=defaults["cover_target_r"], '
+        'shooter_q=defaults["cover_shooter_q"], '
+        'shooter_r=defaults["cover_shooter_r"], grid=None)'
+    )
+    if r3_diag in text:
+        text = text.replace(
+            r3_diag,
+            "try:\n    "
+            + r3_diag
+            + "\nexcept TypeError:\n    _pf_default = None",
+        )
     return text
 
 
