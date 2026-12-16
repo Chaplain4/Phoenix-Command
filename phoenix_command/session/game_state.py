@@ -10,6 +10,8 @@ from phoenix_command.session.domains.session_meta import SessionMeta
 from phoenix_command.session.domains.token_state import TokenState
 
 SCHEMA_VERSION = 1
+# from_dict clears the previous session force itself; __post_init__ must not hide a missing reset.
+_LOADING_FROM_DICT = False
 
 
 @dataclass
@@ -28,6 +30,9 @@ class GameState:
         from phoenix_command.simulations.aim_drift import clear_session_drift_force
 
         # A fresh session never inherits the previous session's drift force-off.
+        # Loads go through from_dict, which clears first so a keyless document can lift the force.
+        if _LOADING_FROM_DICT:
+            return
         if not self.meta.drift_forced_off:
             clear_session_drift_force()
 
@@ -83,15 +88,20 @@ class GameState:
 
         # Always drop the previous session force before applying this document.
         clear_session_drift_force()
-        state = cls(
-            schema_version=schema,
-            revision=data.get("revision", 0),
-            meta=SessionMeta.from_dict(data.get("meta", {})),
-            combat=CombatState.from_dict(data.get("combat", {})),
-            map=MapState.from_dict(map_data) if map_data is not None else None,
-            tokens=TokenState.from_dict(tokens_data) if tokens_data is not None else None,
-            impulse_combat=ImpulseCombatState.from_dict(data.get("impulse_combat")),
-        )
+        global _LOADING_FROM_DICT
+        _LOADING_FROM_DICT = True
+        try:
+            state = cls(
+                schema_version=schema,
+                revision=data.get("revision", 0),
+                meta=SessionMeta.from_dict(data.get("meta", {})),
+                combat=CombatState.from_dict(data.get("combat", {})),
+                map=MapState.from_dict(map_data) if map_data is not None else None,
+                tokens=TokenState.from_dict(tokens_data) if tokens_data is not None else None,
+                impulse_combat=ImpulseCombatState.from_dict(data.get("impulse_combat")),
+            )
+        finally:
+            _LOADING_FROM_DICT = False
         if saved_schema is not None or saved_model:
             from phoenix_command.simulations.aim_drift import (
                 EXPECTED_MODEL,

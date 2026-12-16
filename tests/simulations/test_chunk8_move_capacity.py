@@ -226,11 +226,12 @@ def test_pathfind_invalidated_when_neighbor_enters() -> None:
     assert planned.success
     before = list(engine.get_runtime("t1").route_steps)
     assert before
-    mover = TokenPlacement(token_id="t2", character_name="B", q=4, r=1, layer_id="ground")
+    mover = TokenPlacement(token_id="t2", character_name="B", q=3, r=1, layer_id="ground")
     engine.tokens.placements["t2"] = mover
     engine.characters["B"] = _fighter("B")
     engine.impulse_combat.token_runtime["t2"] = TokenCombatRuntime(ac_remaining=4.0, stance="standing")
-    engine.apply_action("t2", "move", {"target_q": 4, "target_r": 2})
+    moved = engine.apply_action("t2", "move", {"target_q": 3, "target_r": 2})
+    assert moved.success
     engine.get_runtime("t1").route_steps = []
     again = engine.apply_action("t1", "plan_route_pathfind", {"target_q": 4, "target_r": 2})
     after = list(engine.get_runtime("t1").route_steps)

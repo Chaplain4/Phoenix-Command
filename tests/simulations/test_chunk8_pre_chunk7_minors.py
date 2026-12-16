@@ -107,8 +107,7 @@ def _mismatch_doc() -> dict:
 
 def test_bug03_mismatch_then_keyless_session_allows_drift() -> None:
     reset_tables_cache()
-    GameState.from_dict(_mismatch_doc())
-    assert tables_status()[0] is False
+    # Build the keyless document before mismatch so GameState() cannot clear the force.
     old = GameState().to_dict()
     old.pop("drift_schema", None)
     old.pop("drift_model", None)
@@ -117,6 +116,8 @@ def test_bug03_mismatch_then_keyless_session_allows_drift() -> None:
     rules["hr.aim_drift"] = "tables"
     meta["house_rules"] = rules
     old["meta"] = meta
+    GameState.from_dict(_mismatch_doc())
+    assert tables_status()[0] is False
     GameState.from_dict(old)
     ok, _warn = tables_status()
     assert ok is True
