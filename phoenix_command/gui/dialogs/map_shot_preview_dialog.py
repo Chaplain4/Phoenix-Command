@@ -64,6 +64,7 @@ class MapShotPreviewDialog(QDialog):
         aim_accumulated: int = 0,
         is_hip_fire: bool = False,
         ammo_options: list[str] | None = None,
+        aim_point_enabled: bool = False,
         parent=None,
     ):
         super().__init__(parent)
@@ -80,6 +81,7 @@ class MapShotPreviewDialog(QDialog):
         self._aim_accumulated = aim_accumulated
         self._is_hip_fire = is_hip_fire
         self._ammo_options = ammo_options or []
+        self._aim_point_enabled = bool(aim_point_enabled)
         self._cancel_emitted = False
         self._setup_ui()
         self._load_preview()
@@ -121,6 +123,23 @@ class MapShotPreviewDialog(QDialog):
 
         self.exposure_combo = QComboBox()
         form.addRow("Target Exposure:", self.exposure_combo)
+
+        self.aim_region_combo = QComboBox()
+        for region in (
+            "CENTER_MASS",
+            "HEAD",
+            "CHEST",
+            "ABDOMEN",
+            "ARM_L",
+            "ARM_R",
+            "LEGS",
+        ):
+            self.aim_region_combo.addItem(region, region)
+        self.aim_region_combo.currentIndexChanged.connect(self._on_aim_region_changed)
+        form.addRow("Aim point:", self.aim_region_combo)
+        self.called_label = QLabel("")
+        self.called_label.setWordWrap(True)
+        form.addRow("Called / drift:", self.called_label)
 
         self.orient_combo = QComboBox()
         for o in TargetOrientation:
@@ -186,6 +205,7 @@ class MapShotPreviewDialog(QDialog):
             self.cont_burst_spin,
             self.ammo_combo,
             self.manual_cover_pf,
+            self.aim_region_combo,
         ):
             w.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             w.installEventFilter(self._wheel_guard)
@@ -355,6 +375,63 @@ class MapShotPreviewDialog(QDialog):
         if oidx >= 0:
             self.orient_combo.setCurrentIndex(oidx)
 
+        self.aim_region_combo.blockSignals(True)
+        ridx = self.aim_region_combo.findData(p.aim_region or "CENTER_MASS")
+        if ridx >= 0:
+            self.aim_region_combo.setCurrentIndex(ridx)
+        self.aim_region_combo.blockSignals(False)
+        show_called = bool(self._aim_point_enabled)
+        self.aim_region_combo.setVisible(show_called)
+        self.called_label.setVisible(show_called)
+        self.aim_region_combo.setEnabled(self._editable and show_called)
+        called = dict(p.called or {})
+        regions = dict(called.get("regions") or {})
+        model = self.aim_region_combo.model()
+        for i in range(self.aim_region_combo.count()):
+            key = str(self.aim_region_combo.itemData(i) or "")
+            item = model.item(i) if hasattr(model, "item") else None
+            if item is None:
+                continue
+            flags = item.flags()
+            if key in ("", "CENTER_MASS") or not regions:
+                item.setFlags(flags | Qt.ItemFlag.ItemIsEnabled)
+                continue
+            info = dict(regions.get(key) or {})
+            avail = bool(info.get("available", True))
+            reason = str(info.get("reason") or "")
+            if avail:
+                item.setFlags(flags | Qt.ItemFlag.ItemIsEnabled)
+            else:
+                item.setFlags(flags & ~Qt.ItemFlag.ItemIsEnabled)
+            self.aim_region_combo.setItemData(
+                i, reason, Qt.ItemDataRole.ToolTipRole
+            )
+        if show_called and called:
+            bits = [
+                f"sil={called.get('silhouette_id', '—')}",
+                f"θ={called.get('azimuth_deg', '—')}",
+                f"T_part={called.get('t_part', '—')}",
+                f"T_body={called.get('t_body', '—')}",
+                f"σ={called.get('sigma_cls', '—')}",
+            ]
+            if called.get("aim_available") is False:
+                bits.append(str(called.get("unavailable_reason") or "unavailable"))
+            if called.get("warning"):
+                bits.append(str(called.get("warning")))
+            bands = called.get("bands") or {}
+            if bands:
+                bits.append(
+                    "bands "
+                    + ", ".join(f"{k}:{bands.get(k)}" for k in ("near", "mid", "far"))
+                )
+            self.called_label.setText(" | ".join(bits))
+            reason = str(called.get("unavailable_reason") or "")
+            self.aim_region_combo.setToolTip(reason)
+        elif show_called:
+            self.called_label.setText("CENTER_MASS / RAW" if (p.aim_region or "CENTER_MASS") == "CENTER_MASS" else "")
+        else:
+            self.called_label.setText("")
+
         # fire_mode / target selection emit → _collect before custom_table is filled
         # would wipe custom_eal_modifiers (Y6 Hit-before-fire −10).
         self.fire_mode_combo.blockSignals(True)
@@ -430,6 +507,7 @@ class MapShotPreviewDialog(QDialog):
             self.custom_table,
             self.custom_label,
             self.custom_alm,
+            self.aim_region_combo,
             self.apply_btn,
             self.confirm_btn,
         ):
@@ -517,7 +595,15 @@ class MapShotPreviewDialog(QDialog):
         p.custom_eal_modifiers = customs
         mcp = float(self.manual_cover_pf.value())
         p.manual_cover_pf = mcp if mcp > 0 else None
+        if self._aim_point_enabled:
+            p.aim_region = self.aim_region_combo.currentData() or "CENTER_MASS"
+        else:
+            p.aim_region = "CENTER_MASS"
         return p
+
+    def _on_aim_region_changed(self) -> None:
+        if self._editable:
+            self._emit_overlay()
 
     def _emit_overlay(self) -> None:
         self.overlay_refresh_requested.emit(self._collect() if self._editable else self._preview)

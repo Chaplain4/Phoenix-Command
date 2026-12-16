@@ -24,7 +24,6 @@ from phoenix_command.simulations.aim_drift import (
     silhouette_id,
     tables_status,
 )
-from phoenix_command.simulations.called_shot import thresholds_for_called_shot
 from phoenix_command.simulations.hex_frame import relative_azimuth_deg
 
 _ROOT = Path(__file__).resolve().parents[2]

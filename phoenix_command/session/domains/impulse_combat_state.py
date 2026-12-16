@@ -403,6 +403,10 @@ class PendingShotPreview:
     manual_cover_pf: float | None = None
     estimated_cover_pf: float = 0.0
     free_action: bool = False  # §9.1 free snap / toss
+    aim_region: str = "CENTER_MASS"
+    called: dict = field(default_factory=dict)
+    drift_schema: int | None = None
+    drift_model: str = ""
 
     def primary_ids(self) -> list[str]:
         if self.target_token_ids:
@@ -450,6 +454,10 @@ class PendingShotPreview:
             "manual_cover_pf": self.manual_cover_pf,
             "estimated_cover_pf": self.estimated_cover_pf,
             "free_action": self.free_action,
+            "aim_region": self.aim_region,
+            "called": dict(self.called or {}),
+            "drift_schema": self.drift_schema,
+            "drift_model": self.drift_model,
         }
 
     @classmethod
@@ -500,6 +508,14 @@ class PendingShotPreview:
             manual_cover_pf=float(mcp) if mcp is not None else None,
             estimated_cover_pf=float(data.get("estimated_cover_pf", 0.0)),
             free_action=bool(data.get("free_action", False)),
+            aim_region=str(data.get("aim_region", "CENTER_MASS") or "CENTER_MASS"),
+            called=dict(data.get("called") or {}),
+            drift_schema=(
+                int(data["drift_schema"])
+                if data.get("drift_schema") is not None
+                else None
+            ),
+            drift_model=str(data.get("drift_model", "") or ""),
         )
 
 

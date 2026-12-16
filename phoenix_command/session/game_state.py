@@ -49,6 +49,16 @@ class GameState:
             result["map"] = self.map.to_dict()
         if self.tokens is not None:
             result["tokens"] = self.tokens.to_dict()
+        try:
+            from phoenix_command.simulations.aim_drift import (
+                EXPECTED_MODEL,
+                EXPECTED_SCHEMA,
+            )
+
+            result["drift_schema"] = EXPECTED_SCHEMA
+            result["drift_model"] = EXPECTED_MODEL
+        except Exception:
+            pass
         return result
 
     @classmethod
@@ -60,7 +70,9 @@ class GameState:
             )
         map_data = data.get("map")
         tokens_data = data.get("tokens")
-        return cls(
+        saved_schema = data.get("drift_schema")
+        saved_model = data.get("drift_model")
+        state = cls(
             schema_version=schema,
             revision=data.get("revision", 0),
             meta=SessionMeta.from_dict(data.get("meta", {})),
@@ -69,6 +81,29 @@ class GameState:
             tokens=TokenState.from_dict(tokens_data) if tokens_data is not None else None,
             impulse_combat=ImpulseCombatState.from_dict(data.get("impulse_combat")),
         )
+        if saved_schema is not None or saved_model:
+            from phoenix_command.simulations.aim_drift import (
+                EXPECTED_MODEL,
+                EXPECTED_SCHEMA,
+                force_session_drift_off,
+            )
+
+            if saved_schema != EXPECTED_SCHEMA or (
+                saved_model and saved_model != EXPECTED_MODEL
+            ):
+                force_session_drift_off(
+                    "session drift tables schema/model mismatch"
+                )
+                rules = dict(state.meta.house_rules)
+                rules["hr.aim_drift"] = "off"
+                state.meta.house_rules = rules
+            else:
+                from phoenix_command.simulations.aim_drift import (
+                    clear_session_drift_force,
+                )
+
+                clear_session_drift_force()
+        return state
 
     def bump_revision(self) -> int:
         """Increment revision and return new value."""

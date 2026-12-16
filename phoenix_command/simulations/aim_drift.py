@@ -71,6 +71,12 @@ def force_session_drift_off(reason: str) -> None:
     _SESSION_WARNING = reason
 
 
+def clear_session_drift_force() -> None:
+    global _SESSION_DRIFT_FORCED_OFF, _SESSION_WARNING
+    _SESSION_DRIFT_FORCED_OFF = False
+    _SESSION_WARNING = ""
+
+
 def session_drift_warning() -> str:
     return _SESSION_WARNING
 

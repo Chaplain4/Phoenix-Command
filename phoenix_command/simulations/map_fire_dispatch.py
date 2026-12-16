@@ -288,6 +288,132 @@ def _agl_table5a_note(
     return f"AGL auto: {rof} landings — 0 on-target at arc {arc:.1f}; all off-target{suffix}"
 
 
+def attach_called_preview(
+    preview: PendingShotPreview,
+    shooter: TokenPlacement,
+    tokens: TokenState,
+    map_state: MapState | None,
+    token_runtime: dict,
+    weapon: Weapon | Grenade | None,
+    characters: dict[str, Character] | None,
+    *,
+    ctx: LosContext,
+) -> PendingShotPreview:
+    """Host fills called-shot preview numbers. Does not roll RNG."""
+    from phoenix_command.models.enums import TargetExposure
+    from phoenix_command.simulations.aim_drift import (
+        EXPECTED_MODEL,
+        EXPECTED_SCHEMA,
+        part_available,
+        pick_silhouette,
+        preview_called_block,
+        tables_status,
+    )
+    from phoenix_command.simulations.aim_regions import AIM_REGIONS
+    from phoenix_command.simulations.called_shot import (
+        CENTER_MASS,
+        rule_value,
+        stamp_house_rules,
+        thresholds_for_called_shot,
+    )
+
+    rules = dict(ctx.house_rules) if ctx.house_rules is not None else None
+    aim_on = rule_value(rules, "hr.aim_point") == "on"
+    preview.drift_schema = EXPECTED_SCHEMA
+    preview.drift_model = EXPECTED_MODEL
+    ok, warn = tables_status()
+    if not aim_on:
+        preview.aim_region = CENTER_MASS
+        preview.called = {}
+        return preview
+    region = str(preview.aim_region or CENTER_MASS)
+    tid = preview.target_token_id
+    ttok = tokens.placements.get(tid) if tid else None
+    if ttok is None or shooter is None:
+        preview.called = {"aim_available": False, "unavailable_reason": "no target"}
+        return preview
+    t_rt = (token_runtime or {}).get(tid)
+    stance = str(getattr(t_rt, "stance", "standing") or "standing")
+    ready = str(getattr(t_rt, "weapon_ready", "") or "")
+    held = bool(getattr(t_rt, "firing_stance_held", False))
+    grid = map_state.grid if map_state else None
+    bins = rule_value(rules, "hr.aim_drift_bins")
+    sil, theta, arms = pick_silhouette(
+        stance=stance,
+        weapon_ready=ready,
+        firing_stance_held=held,
+        target_facing=int(getattr(ttok, "facing", 0) or 0),
+        target_q=int(ttok.q),
+        target_r=int(ttok.r),
+        shooter_q=int(shooter.q),
+        shooter_r=int(shooter.r),
+        grid=grid,
+        bins=bins,
+    )
+    t_part = t_body = None
+    chars = characters or {}
+    s_char = chars.get(shooter.character_name or "")
+    t_char = chars.get(ttok.character_name or "")
+    if (
+        region not in ("", CENTER_MASS)
+        and s_char is not None
+        and t_char is not None
+        and isinstance(weapon, Weapon)
+    ):
+        params = _params_for_target(
+            preview,
+            preview.per_target.get(tid, {}),
+            map_state=map_state,
+            shooter_tok=shooter,
+            target_tok=ttok,
+            token_runtime=token_runtime,
+            weapon=weapon,
+            ctx=ctx,
+        )
+        stamp_house_rules(params, rules)
+        exposure_name = preview.selected_exposure or preview.exposure
+        try:
+            exposure = TargetExposure[exposure_name]
+        except KeyError:
+            exposure = TargetExposure.STANDING_EXPOSED
+        t_part, t_body, _ep, _eb = thresholds_for_called_shot(
+            s_char,
+            t_char,
+            weapon,
+            int(preview.range_hexes or 1),
+            exposure,
+            params,
+            region,
+        )
+    block = preview_called_block(
+        sil_id=sil,
+        aim=region if region not in ("", CENTER_MASS) else "HEAD",
+        t_part=t_part,
+        t_body=t_body,
+        sigma_rule=rule_value(rules, "hr.aim_drift_sigma"),
+        theta=theta,
+    )
+    block["silhouette_id"] = sil
+    block["arms"] = arms
+    block["azimuth_deg"] = round(float(theta), 4)
+    block["aim_region"] = region
+    block["hr_aim_drift"] = rule_value(rules, "hr.aim_drift")
+    regions: dict[str, dict] = {}
+    for part in AIM_REGIONS:
+        avail, reason = part_available(sil, part) if ok else (False, warn)
+        regions[part] = {"available": bool(avail), "reason": reason}
+    block["regions"] = regions
+    if not ok:
+        block["warning"] = warn
+        block["hr_aim_drift"] = "off"
+    if region in ("", CENTER_MASS):
+        block["aim_available"] = True
+        block["unavailable_reason"] = ""
+    preview.called = block
+    preview.aim_region = region
+    return preview
+
+
 def enrich_preview_targets(
     preview: PendingShotPreview,
     shooter: TokenPlacement,
@@ -519,7 +645,16 @@ def enrich_preview_targets(
             "los_clear": True,
             "notes": list(preview.notes),
         }
-    return preview
+    return attach_called_preview(
+        preview,
+        shooter,
+        tokens,
+        map_state,
+        runtime,
+        weapon,
+        characters,
+        ctx=ctx,
+    )
 
 
 def _enum_or(enum_cls, name: str, default):
@@ -619,6 +754,7 @@ def _shot_params_from_preview(
         target_stance=target_stance,
         reflexive_duck_shooter=duck_shooter,
         reflexive_duck_target=duck_target,
+        aim_region=str(getattr(preview, "aim_region", "CENTER_MASS") or "CENTER_MASS"),
     )
 
 
@@ -730,7 +866,7 @@ def _params_for_target(
         shooter_ready=s_ready,
         shooter_weapon=s_weapon,
     )
-    return _shot_params_from_preview(
+    params = _shot_params_from_preview(
         preview,
         per,
         intervening_barriers=barriers,
@@ -750,6 +886,44 @@ def _params_for_target(
         token_runtime=runtime,
         weapon=weapon,
     )
+    from phoenix_command.simulations.called_shot import stamp_house_rules
+    from phoenix_command.simulations.aim_drift import pick_silhouette, tables_status
+
+    rules = dict(ctx.house_rules) if ctx.house_rules is not None else None
+    stamp_house_rules(params, rules)
+    params.aim_region = str(getattr(preview, "aim_region", "CENTER_MASS") or "CENTER_MASS")
+    if params.hr_aim_point != "on":
+        params.aim_region = "CENTER_MASS"
+    ok, warn = tables_status()
+    if (not ok) or str(getattr(preview, "drift_model", "") or "") not in (
+        "",
+        "aim-drift-v1",
+    ):
+        if params.hr_aim_drift == "tables":
+            params.hr_aim_drift = "off"
+            if warn:
+                preview.notes = list(preview.notes) + [f"drift tables: {warn}"]
+    t_tok = target_tok
+    s_tok = shooter_tok
+    t_rt = runtime.get(t_id) if t_id else None
+    if t_tok is not None and s_tok is not None:
+        t_ready = str(getattr(t_rt, "weapon_ready", "") or "") if t_rt else ""
+        held = bool(getattr(t_rt, "firing_stance_held", False)) if t_rt else False
+        sil, theta, _arms = pick_silhouette(
+            stance=t_st,
+            weapon_ready=t_ready,
+            firing_stance_held=held,
+            target_facing=int(getattr(t_tok, "facing", 0) or 0),
+            target_q=int(t_tok.q),
+            target_r=int(t_tok.r),
+            shooter_q=int(s_tok.q),
+            shooter_r=int(s_tok.r),
+            grid=grid,
+            bins=params.hr_aim_drift_bins,
+        )
+        params.silhouette_id = sil
+        params.azimuth_deg = theta
+    return params
 
 
 
@@ -788,6 +962,8 @@ def build_snapshot(preview: PendingShotPreview, shooter_name: str, target_names:
             "target_speed": preview.target_speed,
             "custom_eal": list(preview.custom_eal_modifiers),
             "manual_cover_pf": preview.manual_cover_pf,
+            "aim_region": preview.aim_region,
+            "called": dict(preview.called or {}),
         },
         "shooter_name": shooter_name,
         "target_name": target_names.get(preview.target_token_id, ""),
@@ -828,6 +1004,12 @@ def preview_from_snapshot(snap: dict, shooter_token_id: str, target_token_id: st
         continuous_burst_impulses=int(snap.get("continuous_burst_impulses", 0)),
         per_target=dict(snap.get("per_target", {})),
         fire_kind=snap.get("fire_kind") or snap.get("kind", "single"),
+        aim_region=str(
+            snap.get("shot_params", {}).get("aim_region")
+            or snap.get("aim_region")
+            or "CENTER_MASS"
+        ),
+        called=dict(snap.get("shot_params", {}).get("called") or snap.get("called") or {}),
         manual_cover_pf=(
             float(mcp)
             if (mcp := snap.get("shot_params", {}).get("manual_cover_pf")) is not None
@@ -1193,6 +1375,32 @@ def dispatch_map_fire(
                 weapon=weapon,
                 ctx=ctx,
             )
+    called_block = dict(getattr(preview, "called", None) or {})
+    region = str(getattr(params, "aim_region", "CENTER_MASS") or "CENTER_MASS")
+    if (
+        str(getattr(params, "hr_aim_point", "off")) == "on"
+        and region not in ("", "CENTER_MASS")
+    ):
+        unavailable = False
+        reason = "aim_unavailable"
+        if called_block:
+            if called_block.get("aim_available") is False:
+                unavailable = True
+                reason = str(
+                    called_block.get("unavailable_reason") or "aim_unavailable"
+                )
+        else:
+            from phoenix_command.simulations.aim_drift import part_available
+
+            sil = str(getattr(params, "silhouette_id", "") or "")
+            ok_part, why = part_available(sil, region)
+            if not ok_part:
+                unavailable = True
+                reason = why or "aim_unavailable"
+        if unavailable:
+            outcome.miss_reasons.append(reason)
+            outcome.messages.append("aim_unavailable")
+            return _done(outcome)
     result = CombatSimulator.single_shot(
         shooter,
         chars[0],

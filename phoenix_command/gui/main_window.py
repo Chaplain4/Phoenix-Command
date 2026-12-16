@@ -210,9 +210,53 @@ class MainWindow(QMainWindow):
                 lambda checked, m=mode: checked and self._on_lateral_occlusion_mode(m)
             )
             self._lateral_occlusion_actions[mode] = act
+
+        aim_point_menu = options_menu.addMenu("Aim &point (hr.aim_point)")
+        self._aim_point_actions: dict[str, object] = {}
+        aim_point_group = QActionGroup(self)
+        aim_point_group.setExclusive(True)
+        for mode in ("off", "on"):
+            act = aim_point_menu.addAction(mode)
+            act.setCheckable(True)
+            act.setData(mode)
+            aim_point_group.addAction(act)
+            act.triggered.connect(
+                lambda checked, m=mode: checked and self._on_house_rule_mode("hr.aim_point", m)
+            )
+            self._aim_point_actions[mode] = act
+
+        aim_drift_menu = options_menu.addMenu("Aim &drift (hr.aim_drift)")
+        self._aim_drift_actions: dict[str, object] = {}
+        aim_drift_group = QActionGroup(self)
+        aim_drift_group.setExclusive(True)
+        for mode in ("off", "tables"):
+            act = aim_drift_menu.addAction(mode)
+            act.setCheckable(True)
+            act.setData(mode)
+            aim_drift_group.addAction(act)
+            act.triggered.connect(
+                lambda checked, m=mode: checked and self._on_house_rule_mode("hr.aim_drift", m)
+            )
+            self._aim_drift_actions[mode] = act
+
+        stray_menu = options_menu.addMenu("Stray &rounds (hr.stray_rounds)")
+        self._stray_rounds_actions: dict[str, object] = {}
+        stray_group = QActionGroup(self)
+        stray_group.setExclusive(True)
+        for mode in ("off", "simple"):
+            act = stray_menu.addAction(mode)
+            act.setCheckable(True)
+            act.setData(mode)
+            stray_group.addAction(act)
+            act.triggered.connect(
+                lambda checked, m=mode: checked and self._on_house_rule_mode("hr.stray_rounds", m)
+            )
+            self._stray_rounds_actions[mode] = act
+
         self._sync_weapon_sweep_actions()
         self._sync_ready_positions_actions()
         self._sync_lateral_occlusion_actions()
+        self._sync_aim_house_rule_actions()
 
         help_menu = menubar.addMenu("&Help")
         help_menu.addAction("&Documentation")
@@ -330,6 +374,12 @@ class MainWindow(QMainWindow):
         for act in getattr(self, "_ready_positions_actions", {}).values():
             act.setEnabled(not guest)
         for act in getattr(self, "_lateral_occlusion_actions", {}).values():
+            act.setEnabled(not guest)
+        for act in getattr(self, "_aim_point_actions", {}).values():
+            act.setEnabled(not guest)
+        for act in getattr(self, "_aim_drift_actions", {}).values():
+            act.setEnabled(not guest)
+        for act in getattr(self, "_stray_rounds_actions", {}).values():
             act.setEnabled(not guest)
         if getattr(self, "_geo_los_action", None) is not None:
             self._geo_los_action.setEnabled(not guest)
@@ -2102,6 +2152,8 @@ class MainWindow(QMainWindow):
         preview = self._game_bridge.state.impulse_combat.shot_preview
         if not preview or preview.status != "open":
             return False, "No open preview"
+        preview = self._re_enrich_shot_preview(preview)
+        self._game_bridge.state.impulse_combat.shot_preview = preview
         # Guest confirm must not open MapBlastReviewDialog on the host machine.
         return self._execute_confirmed_preview(preview, interactive=False)
 
@@ -2191,6 +2243,14 @@ class MainWindow(QMainWindow):
             house_rules=dict(self._game_bridge.state.meta.house_rules),
         )
         house_rules = dict(self._game_bridge.state.meta.house_rules)
+        if (
+            str(house_rules.get("hr.aim_point", "off")) == "on"
+            and str(getattr(preview, "aim_region", "CENTER_MASS") or "CENTER_MASS")
+            not in ("", "CENTER_MASS")
+        ):
+            called = dict(getattr(preview, "called", None) or {})
+            if called.get("aim_available") is False:
+                return False, called.get("unavailable_reason") or "aim_unavailable"
         live_map = self._live_map_state()
         fire_warns: list[str] = []
         ignore_ids = set(preview.primary_ids())
@@ -2557,6 +2617,37 @@ class MainWindow(QMainWindow):
         self._sync_lateral_occlusion_actions()
         self._notify_game_state_changed(domain="meta", immediate=True)
 
+    def _sync_aim_house_rule_actions(self) -> None:
+        from PyQt6.QtCore import QSignalBlocker
+
+        rules = self._game_bridge.state.meta.house_rules
+        mapping = (
+            ("_aim_point_actions", "hr.aim_point", "off"),
+            ("_aim_drift_actions", "hr.aim_drift", "off"),
+            ("_stray_rounds_actions", "hr.stray_rounds", "off"),
+        )
+        for attr, key, default in mapping:
+            actions = getattr(self, attr, None)
+            if not actions:
+                continue
+            mode = str(rules.get(key, default)).lower()
+            for name, act in actions.items():
+                with QSignalBlocker(act):
+                    act.setChecked(name == mode)
+
+    def _on_house_rule_mode(self, key: str, mode: str) -> None:
+        """Host-only house-rule write; guests stay read-only."""
+        if self._session_role == "guest":
+            self._sync_aim_house_rule_actions()
+            return
+        state = self._game_bridge.state
+        rules = dict(state.meta.house_rules)
+        rules[key] = mode
+        state.meta.house_rules = rules
+        state.bump_revision()
+        self._sync_aim_house_rule_actions()
+        self._notify_game_state_changed(domain="meta", immediate=True)
+
     def _dispatch_map_fire_with_blast_review(
         self,
         preview,
@@ -2874,6 +2965,14 @@ class MainWindow(QMainWindow):
                 aim_accumulated=aim_accumulated,
                 is_hip_fire=is_hip,
                 ammo_options=ammo_options,
+                aim_point_enabled=(
+                    str(
+                        self._game_bridge.state.meta.house_rules.get(
+                            "hr.aim_point", "off"
+                        )
+                    )
+                    == "on"
+                ),
                 parent=self,
             )
             self._shot_preview_dialog.preview_updated.connect(self._on_preview_edited)
