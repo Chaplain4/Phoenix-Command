@@ -11,6 +11,12 @@ HOUSE_RULE_DEFAULTS: dict[str, str] = {
     "hr.token_obstacles": "all",
     "hr.ready_positions": "on",
     "hr.lateral_occlusion": "on",
+    # Slice 2 defaults stay off until QA of chunk 7 and a later Arthur decision.
+    "hr.aim_point": "off",
+    "hr.aim_drift": "off",
+    "hr.aim_drift_sigma": "rho",
+    "hr.aim_drift_bins": "geometric",
+    "hr.stray_rounds": "off",
 }
 
 # Allowed values per known key (unknown → ValueError, same path for sweep/ready).
@@ -20,10 +26,34 @@ HOUSE_RULE_ALLOWED: dict[str, frozenset[str]] = {
     "hr.token_obstacles": frozenset({"all", "none"}),
     "hr.ready_positions": frozenset({"on", "off"}),
     "hr.lateral_occlusion": frozenset({"on", "off"}),
+    "hr.aim_point": frozenset({"on", "off"}),
+    "hr.aim_drift": frozenset({"off", "tables"}),
+    "hr.aim_drift_sigma": frozenset({"rho"}),
+    "hr.aim_drift_bins": frozenset({"geometric", "table1"}),
+    "hr.stray_rounds": frozenset({"off", "simple"}),
 }
 
 
 def _validate_value(key: str, value: str) -> str:
+    if key == "hr.aim_drift_sigma":
+        if value == "rho":
+            return value
+        if value.startswith("fixed:"):
+            try:
+                sigma = float(value.split(":", 1)[1])
+            except ValueError as exc:
+                raise ValueError(
+                    f"Invalid house_rules[{key!r}]={value!r}; "
+                    "expected rho or fixed:<sigma>"
+                ) from exc
+            if sigma <= 0:
+                raise ValueError(
+                    f"Invalid house_rules[{key!r}]={value!r}; sigma must be > 0"
+                )
+            return value
+        raise ValueError(
+            f"Invalid house_rules[{key!r}]={value!r}; expected rho or fixed:<sigma>"
+        )
     allowed = HOUSE_RULE_ALLOWED.get(key)
     if allowed is not None and value not in allowed:
         raise ValueError(

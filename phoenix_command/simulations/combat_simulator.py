@@ -41,13 +41,57 @@ class CombatSimulator:
         log.append(f"Weapon: {weapon.name}, Ammo: {ammo.name}")
         log.append(f"Range: {range_hexes} hexes, Exposure: {target_exposure.name}")
         
-        eal = CombatSimulatorUtils.calculate_eal(
-            shooter, target, weapon, range_hexes, target_exposure, shot_params, log=log
+        from phoenix_command.simulations.called_shot import (
+            called_shot_active,
+            thresholds_for_called_shot,
         )
-        
-        threshold = Table4AdvancedOddsOfHitting.get_hit_roll_threshold_4g(eal, ShotType.SINGLE)
-        odds = Table4AdvancedOddsOfHitting.get_hit_probability_percent_4g(eal, ShotType.SINGLE)
+
+        called = called_shot_active(shot_params)
+        region = str(getattr(shot_params, "aim_region", "CENTER_MASS") or "CENTER_MASS")
+        t_part = t_body = None
+        eal_part = None
+        if called:
+            t_part, t_body, eal_part, eal = thresholds_for_called_shot(
+                shooter, target, weapon, range_hexes, target_exposure, shot_params, region
+            )
+            threshold = t_body
+            odds = (
+                Table4AdvancedOddsOfHitting.get_hit_probability_percent_4g(
+                    eal, ShotType.SINGLE
+                )
+            )
+        else:
+            eal = CombatSimulatorUtils.calculate_eal(
+                shooter, target, weapon, range_hexes, target_exposure, shot_params, log=log
+            )
+            threshold = Table4AdvancedOddsOfHitting.get_hit_roll_threshold_4g(
+                eal, ShotType.SINGLE
+            )
+            odds = Table4AdvancedOddsOfHitting.get_hit_probability_percent_4g(
+                eal, ShotType.SINGLE
+            )
         roll = random.randint(0, 99)
+
+        if called:
+            return CombatSimulator._resolve_called_single_shot(
+                shooter,
+                target,
+                weapon,
+                ammo,
+                range_hexes,
+                target_exposure,
+                shot_params,
+                is_front_shot,
+                log,
+                region=region,
+                roll=roll,
+                eal=eal,
+                eal_part=eal_part if eal_part is not None else eal,
+                odds=odds,
+                t_part=t_part,
+                t_body=t_body,
+            )
+
         hit = threshold is not None and roll <= threshold
 
         thr_txt = f"{threshold:02d}" if threshold is not None else "—"
@@ -62,6 +106,115 @@ class CombatSimulator:
             weapon_knock_down=int(getattr(weapon, "knock_down", 0) or 0),
         )
         
+        return ShotResult(
+            hit=True,
+            eal=eal,
+            odds=odds,
+            roll=roll,
+            target=target,
+            damage_result=damage_result,
+            incapacitation_effect=incap_effect,
+            recovery=recovery,
+            incapacitation_time_phases=incap_time,
+            log="\n".join(log),
+            knock_down=knock_down,
+        )
+
+    @staticmethod
+    def _resolve_called_single_shot(
+        shooter: Character,
+        target: Character,
+        weapon: Weapon,
+        ammo: AmmoType,
+        range_hexes: int,
+        target_exposure: TargetExposure,
+        shot_params: ShotParameters,
+        is_front_shot: bool,
+        log: list,
+        *,
+        region: str,
+        roll: int,
+        eal: int,
+        eal_part: int,
+        odds: int,
+        t_part: int | None,
+        t_body: int | None,
+    ) -> ShotResult:
+        """Called shot: one d100 vs T_part / T_body; drift only if tables on."""
+        from phoenix_command.simulations.aim_drift import resolve_called_drift
+
+        t_part_eff = -1 if t_part is None else int(t_part)
+        drift_mode = str(getattr(shot_params, "hr_aim_drift", "off") or "off")
+        stray_mode = str(getattr(shot_params, "hr_stray_rounds", "off") or "off")
+        sil = str(getattr(shot_params, "silhouette_id", "") or "")
+        log.append(
+            f"[Called] aim={region} sil={sil or '—'} "
+            f"EAL_part={eal_part} EAL_body={eal} "
+            f"T_part={t_part if t_part is not None else '—'} "
+            f"T_body={t_body if t_body is not None else '—'} roll={roll}"
+        )
+
+        def _miss(*, stray_candidate: bool = False, near_band: bool = False, extra: str = "") -> ShotResult:
+            if extra:
+                log.append(extra)
+            if stray_candidate:
+                if stray_mode == "simple":
+                    log.append(
+                        "  Miss silhouette → stray candidate "
+                        "(height from aim point; one channel)"
+                    )
+                else:
+                    log.append("  Miss silhouette (stray_rounds=off; no second resolve)")
+            elif near_band:
+                log.append("  Miss (near-band stray not applied in this slice unless Z50)")
+            log.append("  Result: MISS")
+            return ShotResult(
+                hit=False, eal=eal, odds=odds, roll=roll, target=target, log="\n".join(log)
+            )
+
+        if t_body is None or roll > t_body:
+            # A12: T_body None → miss, no near-band stray.
+            return _miss(near_band=t_body is not None)
+
+        hit_region = region
+        if roll <= t_part_eff:
+            log.append(f"  roll {roll} ≤ T_part {t_part_eff} → hit {region}")
+        elif drift_mode != "tables":
+            # Z51: called without drift, the mid belt is a miss.
+            log.append(
+                f"  T_part {t_part_eff} < roll {roll} ≤ T_body {t_body} "
+                f"and hr.aim_drift={drift_mode} → miss"
+            )
+            return _miss()
+        else:
+            outcome = resolve_called_drift(
+                shot_params,
+                region=region,
+                t_part=t_part,
+                t_body=t_body,
+                roll=roll,
+            )
+            log.append(outcome.log_line)
+            if outcome.kind == "miss":
+                return _miss()
+            if outcome.kind == "silhouette_miss":
+                return _miss(stray_candidate=True)
+            hit_region = outcome.region or region
+
+        shot_params.force_hit_region = hit_region
+        damage_result, incap_effect, recovery, incap_time, knock_down = (
+            CombatSimulatorUtils.process_hit(
+                target,
+                ammo,
+                range_hexes,
+                target_exposure,
+                shot_params,
+                is_front_shot,
+                log,
+                weapon_knock_down=int(getattr(weapon, "knock_down", 0) or 0),
+            )
+        )
+        log.append("  Result: HIT!")
         return ShotResult(
             hit=True,
             eal=eal,

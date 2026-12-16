@@ -9,9 +9,33 @@ class Table1AdvancedDamageHitLocation:
     def get_hit_location(
         cls,
         exposure: TargetExposure,
-        orientation: TargetOrientation
+        orientation: TargetOrientation,
+        region: str | None = None,
     ) -> AdvancedHitLocation:
-        """Get hit location based on target exposure and orientation."""
+        """Get hit location based on target exposure and orientation.
+
+        ``region`` (called shot) restricts Table 1 to that aim region. ``None``
+        / CENTER_MASS keeps the RAW unrestricted roll.
+        """
+        location = cls._get_hit_location_unrestricted(exposure, orientation)
+        if not region or region in ("", "CENTER_MASS"):
+            return location
+        from phoenix_command.simulations.aim_regions import location_in_region
+
+        if location_in_region(location, region):
+            return location
+        for _ in range(256):
+            location = cls._get_hit_location_unrestricted(exposure, orientation)
+            if location_in_region(location, region):
+                return location
+        return cls._fallback_for_region(region)
+
+    @classmethod
+    def _get_hit_location_unrestricted(
+        cls,
+        exposure: TargetExposure,
+        orientation: TargetOrientation,
+    ) -> AdvancedHitLocation:
         if orientation == TargetOrientation.FRONT_REAR:
             return cls.get_hit_location_front_rear(exposure)
         elif orientation == TargetOrientation.OBLIQUE:
@@ -22,6 +46,19 @@ class Table1AdvancedDamageHitLocation:
             return cls.get_hit_location_left_side(exposure)
         else:
             return cls.get_hit_location_front_rear(exposure)
+
+    @classmethod
+    def _fallback_for_region(cls, region: str) -> AdvancedHitLocation:
+        return {
+            "HEAD": AdvancedHitLocation.FOREHEAD,
+            "CHEST": AdvancedHitLocation.LUNG,
+            "ABDOMEN": AdvancedHitLocation.STOMACH,
+            "ARM": AdvancedHitLocation.ARM_FLESH_RIGHT,
+            "ARM_L": AdvancedHitLocation.ARM_FLESH_LEFT,
+            "ARM_R": AdvancedHitLocation.ARM_FLESH_RIGHT,
+            "LEGS": AdvancedHitLocation.THIGH_FLESH_RIGHT,
+            "WEAPON": AdvancedHitLocation.WEAPON_CRITICAL,
+        }.get(region, AdvancedHitLocation.LUNG)
 
     @classmethod
     def get_hit_location_front_rear(cls, exposure: TargetExposure) -> AdvancedHitLocation:

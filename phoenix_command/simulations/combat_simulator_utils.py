@@ -514,8 +514,9 @@ class CombatSimulatorUtils:
         """Process a successful hit and calculate damage."""
         log.append(f"[Process Hit] Target: {target.name}, Ammo: {ammo.name}, Range: {range_hexes}")
 
+        region = getattr(shot_params, "force_hit_region", None)
         location = Table1AdvancedDamageHitLocation.get_hit_location(
-            target_exposure, shot_params.target_orientation
+            target_exposure, shot_params.target_orientation, region=region
         )
         log.append(f"  Hit location: {location.name}")
 

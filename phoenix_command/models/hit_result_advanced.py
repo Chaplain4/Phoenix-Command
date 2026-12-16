@@ -48,6 +48,16 @@ class ShotParameters:
     cover_muzzle_z: Optional[float] = None
     shooter_stance: str = "standing"
     target_stance: str = "standing"
+    # Called shot / drift (defaults keep RAW CENTER_MASS / Table 1).
+    aim_region: str = "CENTER_MASS"
+    force_hit_region: Optional[str] = None
+    silhouette_id: str = ""
+    azimuth_deg: Optional[float] = None
+    hr_aim_point: str = "off"
+    hr_aim_drift: str = "off"
+    hr_aim_drift_sigma: str = "rho"
+    hr_aim_drift_bins: str = "geometric"
+    hr_stray_rounds: str = "off"
 
 
 @dataclass
