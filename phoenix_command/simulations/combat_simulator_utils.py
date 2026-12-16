@@ -547,6 +547,7 @@ class CombatSimulatorUtils:
                 shooter_q=int(getattr(shot_params, "cover_shooter_q", 0) or 0),
                 shooter_r=int(getattr(shot_params, "cover_shooter_r", 0) or 0),
                 grid=getattr(shot_params, "cover_grid", None),
+                muzzle_z=getattr(shot_params, "cover_muzzle_z", None),
             )
         if cover_pf > 0:
             log.append(f"  Intervening cover PF: {cover_pf:.1f}")

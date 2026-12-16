@@ -46,6 +46,45 @@ def muzzle_height(stance: str) -> float:
     return 1.5
 
 
+def resolve_cover_muzzle_z(
+    *,
+    shooter_stance: str,
+    shooter_ready: str = "holstered",
+    shooter_weapon: Any | None = None,
+    source_height: float | None = None,
+) -> float:
+    """Actual muzzle Z for cover rays: ``source_height`` wins; else stance + ready dz.
+
+    Holstered / no pose → stance height (dz 0). Never below the floor.
+    """
+    if source_height is not None:
+        return max(0.0, float(source_height))
+    from phoenix_command.geometry.primitives import Vec2
+    from phoenix_command.geometry.weapon import weapon_segment
+
+    ws = weapon_segment(
+        Vec2(0.0, 0.0),
+        0.0,
+        shooter_weapon,
+        shooter_ready,
+        shooter_stance,
+    )
+    return max(0.0, float(ws.muzzle_z))
+
+
+def _effective_cover_muzzle(
+    *,
+    shooter_stance: str,
+    source_height: float | None,
+    muzzle_z: float | None,
+) -> float:
+    if source_height is not None:
+        return max(0.0, float(source_height))
+    if muzzle_z is not None:
+        return max(0.0, float(muzzle_z))
+    return muzzle_height(shooter_stance)
+
+
 def _normalized_y_for_location(location: AdvancedHitLocation) -> tuple[float, float]:
     """Normalized body Y (0=head top, 1=feet) from body zone polygons."""
     try:
@@ -136,6 +175,8 @@ class CoverAnalysis:
     column_crossings: dict[str, list[BarrierCrossing]] = field(default_factory=dict)
     # "fire_around" | "look_around" | None (center-ray / agreed / off)
     lateral_table4e: str | None = None
+    # Stance + ready dz (or grenade source_height); used by PF / process_hit.
+    muzzle_z: float | None = None
 
 
 
@@ -659,6 +700,7 @@ def cover_pf_for_location(
     shooter_stance: str,
     *,
     source_height: float | None = None,
+    muzzle_z: float | None = None,
     column_crossings: dict[str, list[BarrierCrossing]] | None = None,
     lateral_table4e: str = "",
     orientation: str | None = None,
@@ -706,10 +748,10 @@ def cover_pf_for_location(
         return 0.0
     h_lo, h_hi = location_height_band(location, target_stance)
     part_mid = (h_lo + h_hi) / 2.0
-    muzzle = (
-        float(source_height)
-        if source_height is not None
-        else muzzle_height(shooter_stance)
+    muzzle = _effective_cover_muzzle(
+        shooter_stance=shooter_stance,
+        source_height=source_height,
+        muzzle_z=muzzle_z,
     )
     total = 0.0
     for c in use:
@@ -758,6 +800,7 @@ def classify_cover_for_shot(
     shooter_stance: str,
     moved: bool = False,
     source_height: float | None = None,
+    muzzle_z: float | None = None,
 ) -> CoverAnalysis:
     """
     Classify LOF vs body height samples.
@@ -765,6 +808,7 @@ def classify_cover_for_shot(
     Without pen: optical rules only (opaque slabs block vision unless cleared over).
     With pen: opaque + PF>=PEN is ballistic block; PF<PEN is nonblocking.
     ``source_height`` overrides muzzle height (e.g. grenade on floor ≈ 0.2 m).
+    ``muzzle_z`` is stance + ready dz when ``source_height`` is unset.
     """
     notes: list[str] = []
     for c in crossings:
@@ -772,10 +816,10 @@ def classify_cover_for_shot(
         notes.append(f"{c.label} [{c.z_low:.1f}-{c.z_high:.1f}m, {vision}]")
 
     body_low, body_high = stance_height_range(target_stance)
-    muzzle = (
-        float(source_height)
-        if source_height is not None
-        else muzzle_height(shooter_stance)
+    muzzle = _effective_cover_muzzle(
+        shooter_stance=shooter_stance,
+        source_height=source_height,
+        muzzle_z=muzzle_z,
     )
     sample_clear, any_penetrable, any_opaque_block, max_pf_on_body = (
         _sample_column_optics(
@@ -795,6 +839,7 @@ def classify_cover_for_shot(
         visibility_fraction=1.0 if any_clear and not (any_opaque_block or any_penetrable) else (
             0.0 if not any_clear else sum(1 for x in sample_clear if x) / len(sample_clear)
         ),
+        muzzle_z=muzzle,
     )
 
     if any_clear:
@@ -932,6 +977,12 @@ def classify_cover_for_shot_lateral(
         shooter_weapon=shooter_weapon,
         source_height=source_height,
     )
+    muzzle_z = resolve_cover_muzzle_z(
+        shooter_stance=shooter_stance,
+        shooter_ready=shooter_ready,
+        shooter_weapon=shooter_weapon,
+        source_height=source_height,
+    )
     if not _lateral_occlusion_enabled(ctx):
         crossings = gather_barrier_crossings(
             map_state,
@@ -948,9 +999,11 @@ def classify_cover_for_shot_lateral(
             shooter_stance=shooter_stance,
             moved=moved,
             source_height=source_height,
+            muzzle_z=muzzle_z,
         )
         analysis.column_crossings = {"C": list(crossings)}
         analysis.lateral_table4e = None
+        analysis.muzzle_z = muzzle_z
         return analysis
 
     offsets = lateral_column_offsets_m(target_stance)
@@ -958,11 +1011,7 @@ def classify_cover_for_shot_lateral(
     col_analyses: dict[str, CoverAnalysis] = {}
     col_samples: dict[str, list[bool]] = {}
     body_low, body_high = stance_height_range(target_stance)
-    muzzle = (
-        float(source_height)
-        if source_height is not None
-        else muzzle_height(shooter_stance)
-    )
+    muzzle = muzzle_z
 
     for col in LATERAL_COLUMNS:
         cx = gather_barrier_crossings(
@@ -981,6 +1030,7 @@ def classify_cover_for_shot_lateral(
             shooter_stance=shooter_stance,
             moved=moved,
             source_height=source_height,
+            muzzle_z=muzzle_z,
         )
         col_analyses[col] = analysis
         sample_clear, _, _, _ = _sample_column_optics(
@@ -1006,6 +1056,7 @@ def classify_cover_for_shot_lateral(
         out.crossings = list(col_crossings["C"])
         out.visibility_fraction = visibility if not out.blocked else 0.0
         out.lateral_table4e = None
+        out.muzzle_z = muzzle_z
         # Keep center-ray notes unchanged (LOS/PF golden parity).
         return out
 
@@ -1022,6 +1073,7 @@ def classify_cover_for_shot_lateral(
                 ),
                 visibility_fraction=0.0,
                 lateral_table4e=None,
+                muzzle_z=muzzle_z,
                 notes=["LOS blocked on all lateral columns"],
             )
             return out
@@ -1045,6 +1097,7 @@ def classify_cover_for_shot_lateral(
                 estimated_cover_pf=float(best.estimated_cover_pf),
                 visibility_fraction=0.0,
                 lateral_table4e=None,
+                muzzle_z=muzzle_z,
                 notes=[
                     "Nonblocking cover on lateral columns (PEN > PF); "
                     "no optical clear"
@@ -1062,6 +1115,7 @@ def classify_cover_for_shot_lateral(
             ),
             visibility_fraction=0.0,
             lateral_table4e=None,
+            muzzle_z=muzzle_z,
             notes=["LOS blocked on all lateral columns"],
         )
         return out
@@ -1103,6 +1157,7 @@ def classify_cover_for_shot_lateral(
         estimated_cover_pf=float(occluded_pf),
         visibility_fraction=visibility,
         lateral_table4e=mode,
+        muzzle_z=muzzle_z,
         notes=[note, f"visible_columns={n_visible}/3 fire_clear={n_fire}"],
     )
     return out

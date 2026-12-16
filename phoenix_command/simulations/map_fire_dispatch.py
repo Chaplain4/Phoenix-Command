@@ -543,6 +543,7 @@ def _shot_params_from_preview(
     cover_shooter_q: int = 0,
     cover_shooter_r: int = 0,
     cover_grid=None,
+    cover_muzzle_z: float | None = None,
     shooter_stance: str = "standing",
     target_stance: str = "standing",
     target_tok: TokenPlacement | None = None,
@@ -613,6 +614,7 @@ def _shot_params_from_preview(
         cover_shooter_q=cover_shooter_q,
         cover_shooter_r=cover_shooter_r,
         cover_grid=cover_grid,
+        cover_muzzle_z=cover_muzzle_z,
         shooter_stance=shooter_stance,
         target_stance=target_stance,
         reflexive_duck_shooter=duck_shooter,
@@ -633,7 +635,7 @@ def _cover_for_pair(
 ):
     """Center crossings + L/C/R columns + Table4E mode for side-band PF."""
     if not map_state or not shooter_tok or not target_tok:
-        return None, None, None, "", 0, 0, 0, 0, 0, None
+        return None, None, None, "", 0, 0, 0, 0, 0, None, None
     from phoenix_command.simulations.hex_frame import relative_orientation
     from phoenix_command.simulations.map_cover import classify_cover_for_shot_lateral
 
@@ -667,6 +669,7 @@ def _cover_for_pair(
         int(shooter_tok.r),
         grid,
     )
+    muzzle_z = getattr(analysis, "muzzle_z", None)
     return (
         crossings,
         cols,
@@ -678,6 +681,7 @@ def _cover_for_pair(
         int(shooter_tok.q),
         int(shooter_tok.r),
         grid,
+        muzzle_z,
     )
 
 
@@ -714,6 +718,7 @@ def _params_for_target(
         sq,
         sr,
         grid,
+        muzzle_z,
     ) = _cover_for_pair(
         map_state,
         shooter_tok,
@@ -737,6 +742,7 @@ def _params_for_target(
         cover_shooter_q=sq,
         cover_shooter_r=sr,
         cover_grid=grid,
+        cover_muzzle_z=muzzle_z,
         shooter_stance=s_st,
         target_stance=t_st,
         target_tok=target_tok,

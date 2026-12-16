@@ -233,6 +233,9 @@ def build_map_shot_context(
         cover_shooter_q=int(shooter.q),
         cover_shooter_r=int(shooter.r),
         cover_grid=map_state.grid if map_state else None,
+        cover_muzzle_z=(
+            getattr(los.cover, "muzzle_z", None) if los.cover is not None else None
+        ),
         shooter_stance=shooter_rt.stance,
         target_stance=target_rt.stance,
         reflexive_duck_shooter=bool(shooter_rt.ducking),

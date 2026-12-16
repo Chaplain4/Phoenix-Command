@@ -45,6 +45,7 @@ class ShotParameters:
     cover_shooter_q: int = 0
     cover_shooter_r: int = 0
     cover_grid: Optional[object] = None  # HexGridConfig for bearing / side map
+    cover_muzzle_z: Optional[float] = None
     shooter_stance: str = "standing"
     target_stance: str = "standing"
 

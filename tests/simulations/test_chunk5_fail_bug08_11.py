@@ -1,4 +1,4 @@
-"""Chunk #5 FAIL→green: BUG-2026-12-15-08 (dispatch LOS = preview muzzle)."""
+"""Chunk #5 FAIL→green: BUG-2026-12-15-08..09 (muzzle LOS + muzzle Z)."""
 
 from __future__ import annotations
 
@@ -547,3 +547,210 @@ def test_shot_context_shouldered_jamb_clear_holstered_blocked() -> None:
     assert sh.los is not None and sh.los.blocked is False
     assert ho.los is not None and ho.los.blocked is True
     del pistol
+
+
+def test_muzzle_z_low_ready_vs_high_ready_low_wall() -> None:
+    from phoenix_command.simulations.map_cover import classify_cover_for_shot_lateral
+
+    sc = _Scene("flat", 0, 4)
+    ms, s, t, _t2 = sc.mk([sc.wall_abs("low", 1.2, -3.0, 3.0, zh=1.3)])
+    pistol = _find("M1911A1")
+    ctx = _ctx(**{"hr.lateral_occlusion": "off"})
+    low = classify_cover_for_shot_lateral(
+        ms, s, t, ctx=ctx, pen=None, target_stance="standing",
+        shooter_stance="standing",
+        shooter_ready=WeaponReady.PISTOL_LOW_READY.value,
+        shooter_weapon=pistol,
+    )
+    high = classify_cover_for_shot_lateral(
+        ms, s, t, ctx=ctx, pen=None, target_stance="standing",
+        shooter_stance="standing",
+        shooter_ready=WeaponReady.PISTOL_HIGH_READY.value,
+        shooter_weapon=pistol,
+    )
+    ext = classify_cover_for_shot_lateral(
+        ms, s, t, ctx=ctx, pen=None, target_stance="standing",
+        shooter_stance="standing",
+        shooter_ready=WeaponReady.PISTOL_EXTENDED.value,
+        shooter_weapon=pistol,
+    )
+    assert low.blocked is True
+    assert high.blocked is False
+    assert high.clear_silhouette is True
+    assert ext.blocked is False
+    assert high.blocked <= ext.blocked
+    assert abs(float(low.muzzle_z) - 1.05) < 1e-9
+    assert abs(float(high.muzzle_z) - 1.75) < 1e-9
+
+
+def test_muzzle_z_parity_dz0_shouldered_extended() -> None:
+    """Shouldered / pistol_extended (dz 0) keep pre-BUG-09 LOS/PF."""
+    from phoenix_command.simulations.map_cover import classify_cover_for_shot_lateral
+
+    ms, s, t, _t2, pistol, _sc = _b06_map()
+    rifle = _find("M4A1")
+    ctx = _ctx()
+    sh = classify_cover_for_shot_lateral(
+        ms, s, t, ctx=ctx, pen=1.0, target_stance="standing",
+        shooter_stance="standing", shooter_ready="shouldered",
+        shooter_weapon=rifle,
+    )
+    ext = classify_cover_for_shot_lateral(
+        ms, s, t, ctx=ctx, pen=1.0, target_stance="standing",
+        shooter_stance="standing", shooter_ready="pistol_extended",
+        shooter_weapon=pistol,
+    )
+    assert sh.blocked is False
+    assert sh.through_cover is True
+    assert sh.estimated_cover_pf == 4.0
+    assert sh.lateral_table4e == "fire_around"
+    assert abs(sh.visibility_fraction - 2 / 3) < 1e-9
+    assert ext.blocked is False
+    assert ext.clear_silhouette is True
+    assert ext.estimated_cover_pf == 0.0
+    assert ext.lateral_table4e is None
+    assert abs(float(sh.muzzle_z) - 1.5) < 1e-9
+    assert abs(float(ext.muzzle_z) - 1.5) < 1e-9
+
+
+def test_process_hit_pf_uses_muzzle_z() -> None:
+    from unittest.mock import patch
+
+    from phoenix_command.models.enums import (
+        AdvancedHitLocation,
+        SituationStanceModifier4B,
+        TargetExposure,
+        TargetOrientation,
+        VisibilityModifier4C,
+    )
+    from phoenix_command.models.hit_result_advanced import ShotParameters
+    from phoenix_command.simulations.combat_simulator_utils import CombatSimulatorUtils
+    from phoenix_command.simulations.map_cover import (
+        BarrierCrossing,
+        cover_pf_for_location,
+    )
+
+    wall = BarrierCrossing(
+        pf=4.0, z_low=0.0, z_high=1.3, label="low", blocks_vision=True, path_t=0.0
+    )
+    pf_low = cover_pf_for_location(
+        [wall], AdvancedHitLocation.FOREHEAD, "standing", "standing", muzzle_z=1.05
+    )
+    pf_high = cover_pf_for_location(
+        [wall], AdvancedHitLocation.FOREHEAD, "standing", "standing", muzzle_z=1.75
+    )
+    assert pf_low == 4.0
+    assert pf_high == 0.0
+
+    ammo = _pen_ammo(2.0)
+    target = _char("T")
+    params = ShotParameters(
+        aim_time_ac=1,
+        situation_stance_modifiers=[SituationStanceModifier4B.STANDING],
+        visibility_modifiers=[VisibilityModifier4C.GOOD_VISIBILITY],
+        target_orientation=TargetOrientation.FRONT_REAR,
+        intervening_barriers=[wall],
+        shooter_stance="standing",
+        target_stance="standing",
+        cover_muzzle_z=1.05,
+    )
+    log: list[str] = []
+    with patch(
+        "phoenix_command.simulations.combat_simulator_utils."
+        "Table1AdvancedDamageHitLocation.get_hit_location",
+        return_value=AdvancedHitLocation.FOREHEAD,
+    ):
+        dmg, *_rest = CombatSimulatorUtils.process_hit(
+            target, ammo, 4, TargetExposure.STANDING_EXPOSED, params, True, log
+        )
+    assert any("Intervening cover PF: 4.0" in line for line in log)
+    assert dmg.damage == 0
+
+    params.cover_muzzle_z = 1.75
+    log2: list[str] = []
+    with patch(
+        "phoenix_command.simulations.combat_simulator_utils."
+        "Table1AdvancedDamageHitLocation.get_hit_location",
+        return_value=AdvancedHitLocation.FOREHEAD,
+    ):
+        CombatSimulatorUtils.process_hit(
+            target, ammo, 4, TargetExposure.STANDING_EXPOSED, params, True, log2
+        )
+    assert not any("Intervening cover PF" in line for line in log2)
+
+
+def test_muzzle_z_edges_floor_long_compressed_lateral() -> None:
+    from phoenix_command.simulations.map_cover import (
+        classify_cover_for_shot_lateral,
+        resolve_cover_muzzle_z,
+    )
+
+    pistol = _find("M1911A1")
+    rifle = _find("M4A1")
+    assert resolve_cover_muzzle_z(
+        shooter_stance="prone",
+        shooter_ready=WeaponReady.PISTOL_LOW_READY.value,
+        shooter_weapon=pistol,
+    ) == 0.0
+    assert resolve_cover_muzzle_z(
+        shooter_stance="standing",
+        shooter_ready="holstered",
+        shooter_weapon=pistol,
+    ) == 1.5
+    assert abs(
+        resolve_cover_muzzle_z(
+            shooter_stance="standing",
+            shooter_ready=WeaponReady.LOW_READY.value,
+            shooter_weapon=rifle,
+        )
+        - 1.05
+    ) < 1e-9
+    assert abs(
+        resolve_cover_muzzle_z(
+            shooter_stance="standing",
+            shooter_ready=WeaponReady.HIGH_READY.value,
+            shooter_weapon=rifle,
+        )
+        - 1.65
+    ) < 1e-9
+    assert resolve_cover_muzzle_z(
+        shooter_stance="standing",
+        shooter_ready=WeaponReady.COMPRESSED.value,
+        shooter_weapon=rifle,
+    ) == 1.5
+    assert resolve_cover_muzzle_z(
+        shooter_stance="standing",
+        shooter_ready=WeaponReady.PISTOL_COMPRESSED.value,
+        shooter_weapon=pistol,
+    ) == 1.5
+    assert resolve_cover_muzzle_z(
+        shooter_stance="standing",
+        shooter_ready="shouldered",
+        shooter_weapon=rifle,
+        source_height=0.2,
+    ) == 0.2
+
+    sc = _Scene("flat", 0, 4)
+    ms, s, t, _t2 = sc.mk([sc.wall_abs("low", 1.2, -3.0, 3.0, zh=1.3)])
+    ctx = _ctx()
+    a = classify_cover_for_shot_lateral(
+        ms, s, t, ctx=ctx, pen=None, target_stance="standing",
+        shooter_stance="standing",
+        shooter_ready=WeaponReady.PISTOL_LOW_READY.value,
+        shooter_weapon=pistol,
+    )
+    assert abs(float(a.muzzle_z) - 1.05) < 1e-9
+    assert set(a.column_crossings) == {"L", "C", "R"}
+    built = build_map_shot_context(
+        s,
+        TokenCombatRuntime(
+            stance="standing", weapon_ready=WeaponReady.PISTOL_LOW_READY.value
+        ),
+        t,
+        TokenCombatRuntime(stance="standing"),
+        ms,
+        ctx=_ctx(**{"hr.lateral_occlusion": "off"}),
+        pen=1.0,
+        weapon=pistol,
+    )
+    assert built.shot_params.cover_muzzle_z == pytest.approx(1.05)

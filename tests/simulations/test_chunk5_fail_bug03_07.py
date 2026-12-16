@@ -888,7 +888,7 @@ def test_ast_muzzle_and_side_pf_kwargs_present():
     for fn, need in (
         (gather, ("shooter_ready", "shooter_weapon", "source_height")),
         (lat, ("shooter_ready", "shooter_weapon")),
-        (pf, ("lateral_table4e", "target_facing", "grid")),
+        (pf, ("lateral_table4e", "target_facing", "grid", "muzzle_z")),
         (col, ("target_facing", "target_q", "shooter_q", "grid")),
     ):
         have = set(_names(fn))
