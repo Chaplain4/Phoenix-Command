@@ -1,7 +1,7 @@
 {
   "scope": "free-geometry + aim-drift",
   "plan": ".cursor/plans/geo_slice1_chunks_19ee02f3.plan.md",
-  "updated_at": "2026-12-15T20:13:56Z",
+  "updated_at": "2026-12-16T06:52:10Z",
   "notes": "C1+C2 done. TECHDEBT (id 11) tracks MapInteractionController refactor (W1 overlays/gizmo in_qa; W2 pending). C3 in_progress.",
   "chunks": [
     {
@@ -86,7 +86,7 @@
       "id": 5,
       "slice": 2,
       "title": "Look/Fire Around + side PF",
-      "status": "in_qa",
+      "status": "in_progress",
       "z_ids": [
         "Z17"
       ],
@@ -95,7 +95,7 @@
       "completed_at": null,
       "retest_id": "chunk5-fail-2026-12-15T19-05-23Z",
       "pytest": "1592 passed, 7 deselected; GATES all_green=true rev=3521ff15ee06",
-      "last_summary": "[QA-FULL] FAIL→green BUG-03..07 (mixed nonblocking, side PF empty-col, angle L/C/R, muzzle origin, Z17 1/3 2/3 Look Around). No --mark-done. SURVIVED allowlisted: C8,C9,G2,R5b. NOT_APPLIED: QA-N2. SYNC base_rev=7867976. GATES all_green."
+      "last_summary": "FAIL fix BUG-08..11 (LOS muzzle filter, muzzle_z, drop shim, F-mut tests)"
     },
     {
       "id": 6,
