@@ -18,7 +18,10 @@ from phoenix_command.session.domains.impulse_combat_state import (
     PendingShotPreview,
     TokenCombatRuntime,
 )
-from phoenix_command.simulations.firing_stance import current_weapon_ready
+from phoenix_command.simulations.firing_stance import (
+    can_accumulate_aim,
+    current_weapon_ready,
+)
 from phoenix_command.simulations.map_knockdown import BURST_FIRE_KINDS
 from phoenix_command.simulations.shot_timing import (
     after_fire_mpc,
@@ -134,6 +137,14 @@ def plan_fire_ac(
         else:
             effective = requested
         fire_cost = GRENADE_THROW_AC
+    elif not can_accumulate_aim(
+        shooter_rt, weapon if isinstance(weapon, Weapon) else None
+    ):
+        # Z25: outside shouldered / pistol_extended, Confirm Aim time is always 1
+        # even if a leftover bank or a raised preview spin survived an old session.
+        effective = 1
+        requested = 1
+        fire_cost = FIRE_COST_AC
     elif accumulated > 0:
         effective = max(1, min(requested, accumulated))
         fire_cost = FIRE_COST_AC

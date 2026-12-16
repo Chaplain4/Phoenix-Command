@@ -9,6 +9,7 @@ from phoenix_command.geometry.weapon_ready import (
     WeaponReady,
     default_ready_for_weapon,
     parse_weapon_ready,
+    ready_pose,
 )
 from phoenix_command.models.gear import Weapon
 from phoenix_command.session.domains.impulse_combat_state import TokenCombatRuntime
@@ -30,6 +31,17 @@ def current_weapon_ready(rt: TokenCombatRuntime, weapon: Weapon | None = None) -
     if parsed is not None:
         return parsed
     return default_ready_for_weapon(weapon)
+
+
+def can_accumulate_aim(rt: TokenCombatRuntime, weapon: Weapon | None = None) -> bool:
+    """True only in shouldered / pistol_extended (catalog ``allows_aim_bank``)."""
+    ready = current_weapon_ready(rt, weapon)
+    if ready not in AIMING_READY:
+        return False
+    pose = ready_pose(weapon, ready)
+    if pose is not None and not pose.allows_aim_bank:
+        return False
+    return True
 
 
 def set_firing_stance(

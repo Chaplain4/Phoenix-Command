@@ -24,11 +24,12 @@ from phoenix_command.session.domains.map_state import (
     rule_range_hexes,
 )
 from phoenix_command.session.domains.token_state import TokenPlacement
+from phoenix_command.simulations.firing_stance import can_accumulate_aim
 from phoenix_command.simulations.hex_frame import line_hexes, relative_orientation
+from phoenix_command.simulations.map_fire_ac import ready_position_alm_mods
 from phoenix_command.simulations.map_los import LosResult, check_los_from_shooter
 from phoenix_command.simulations.map_knockdown import second_shot_aim_bonus
 from phoenix_command.simulations.map_wounds import one_hand_alm_for_shot
-from phoenix_command.simulations.map_fire_ac import ready_position_alm_mods
 
 
 @dataclass
@@ -194,6 +195,8 @@ def build_map_shot_context(
         stance_mods.append(one_hand)
     if shooter_rt.aim_impulses > 0 and shooter_rt.aim_target_token_id:
         aim_ac = max(aim_ac, int(shooter_rt.aim_ac_accumulated) or aim_ac)
+    if not can_accumulate_aim(shooter_rt, weapon):
+        aim_ac = 1
 
     barriers = list(los.cover.crossings) if los.cover else []
     mode = (

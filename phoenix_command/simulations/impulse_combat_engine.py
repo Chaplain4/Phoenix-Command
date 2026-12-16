@@ -27,6 +27,7 @@ from phoenix_command.geometry.weapon_ready import (
 )
 from phoenix_command.simulations.firing_stance import (
     REASON_READY_NOT_AIMING,
+    can_accumulate_aim,
     current_weapon_ready,
     ensure_weapon_ready_default,
     on_weapon_ready_changed,
@@ -893,6 +894,16 @@ class ImpulseCombatEngine:
         char = self.characters.get(placement.character_name or "")
         if not char:
             return ActionResult(False, "Token has no character")
+        weapon = self._held_weapon(char, rt)
+        ensure_weapon_ready_default(rt, weapon)
+        if not can_accumulate_aim(rt, weapon):
+            ready = current_weapon_ready(rt, weapon)
+            return ActionResult(
+                False,
+                f"Cannot Aim from {ready.value}; change_weapon_ready to aiming ready first",
+                0.0,
+                reason_code=REASON_READY_NOT_AIMING,
+            )
         if target_token_id and target_token_id != rt.aim_target_token_id:
             rt.aim_target_token_id = target_token_id
             rt.aim_ac_accumulated = 0.0
@@ -1973,10 +1984,16 @@ class ImpulseCombatEngine:
             actions.append(("edit_route", "Edit Route", 0))
             actions.append(("clear_route", "Clear Route", 0))
         if rt.incap_effect not in ("Dazed", "Disoriented"):
+            held = self._held_weapon(char, rt) if char else None
             actions.extend(
                 [
                     ("brace_weapon", "Brace Weapon", 1),
-                    ("aim", "Aim", "var"),
+                ]
+            )
+            if can_accumulate_aim(rt, held):
+                actions.append(("aim", "Aim", "var"))
+            actions.extend(
+                [
                     ("custom_action", "Custom Action", "var"),
                     ("set_fire_mode", "Set Fire Mode", 0),
                     ("select_weapon", "Select Weapon", 0),
