@@ -75,10 +75,14 @@ def test_reload_micro_steps() -> None:
 
 
 def test_draw_modern_holster() -> None:
+    from phoenix_command.geometry.weapon_ready import WeaponReady
+
     engine, _ = _engine()
     r = engine.apply_action("t1", "draw_modern_holster", {})
     assert r.success
-    assert engine.get_runtime("t1").held_weapon_name == "Test Pistol"
+    rt = engine.get_runtime("t1")
+    assert rt.held_weapon_name == "Test Pistol"
+    assert rt.weapon_ready == WeaponReady.PISTOL_COMPRESSED.value
 
 
 def test_equipment_scope_in() -> None:

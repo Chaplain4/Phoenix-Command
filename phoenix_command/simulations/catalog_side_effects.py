@@ -84,6 +84,15 @@ def apply_reload_micro(rt: TokenCombatRuntime, action_id: str) -> None:
         rt.mag_in_hand = True
 
 
+def _weapon_by_name(char: Character | None, name: str | None) -> Weapon | None:
+    if not char or not name:
+        return None
+    for item in char.equipment:
+        if isinstance(item, Weapon) and item.name == name:
+            return item
+    return None
+
+
 def apply_draw(
     rt: TokenCombatRuntime,
     char: Character | None,
@@ -100,6 +109,15 @@ def apply_draw(
             if isinstance(item, Weapon):
                 rt.held_weapon_name = item.name
                 break
+    from phoenix_command.geometry.weapon_ready import WeaponReady, is_pistol_class
+    from phoenix_command.simulations.firing_stance import on_weapon_ready_changed
+
+    held = _weapon_by_name(char, rt.held_weapon_name)
+    holster_draw = action_id.startswith("draw_") and action_id.endswith("_holster")
+    if holster_draw or is_pistol_class(held):
+        on_weapon_ready_changed(rt, WeaponReady.PISTOL_COMPRESSED)
+    else:
+        on_weapon_ready_changed(rt, WeaponReady.COMPRESSED)
 
 
 def find_adjacent_opening(
