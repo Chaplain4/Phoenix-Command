@@ -24,6 +24,9 @@ class SessionMeta:
     actions: ActionCatalogState = field(default_factory=ActionCatalogState)
     # Free-geometry / CQB house rules: session + full_state only (not map files).
     house_rules: dict[str, str] = field(default_factory=house_rules_from_dict)
+    # Runtime only: schema/model mismatch forces drift off for this loaded session.
+    drift_forced_off: bool = False
+    drift_force_warning: str = ""
 
     def to_dict(self) -> dict:
         # guest_identities lives host-side in memory only: the registry keys are

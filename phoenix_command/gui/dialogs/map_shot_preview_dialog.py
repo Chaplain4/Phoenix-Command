@@ -110,6 +110,7 @@ class MapShotPreviewDialog(QDialog):
         layout.addWidget(self.notes)
 
         form = QFormLayout()
+        self._form = form
         self._wheel_guard = _NoScrollWhenUnfocused(self)
         self.range_spin = QSpinBox()
         self.range_spin.setRange(1, 500)
@@ -275,8 +276,49 @@ class MapShotPreviewDialog(QDialog):
         self.apply_btn.clicked.connect(self._on_apply)
         outer.addWidget(buttons)
 
+    def _called_is_single(self) -> bool:
+        kind = str(self._preview.fire_kind or "single")
+        mode = str(self.fire_mode_combo.currentData() or self._preview.fire_mode or "single")
+        return kind == "single" and mode == "single"
+
+    def _set_called_rows_visible(self, visible: bool) -> None:
+        form = getattr(self, "_form", None)
+        if form is not None and hasattr(form, "setRowVisible"):
+            form.setRowVisible(self.aim_region_combo, visible)
+            form.setRowVisible(self.called_label, visible)
+            return
+        self.aim_region_combo.setVisible(visible)
+        self.called_label.setVisible(visible)
+        if form is not None:
+            for field in (self.aim_region_combo, self.called_label):
+                lab = form.labelForField(field)
+                if lab is not None:
+                    lab.setVisible(visible)
+
+    def _sync_called_controls(self) -> None:
+        show_called = bool(self._aim_point_enabled)
+        self._set_called_rows_visible(show_called)
+        single = self._called_is_single()
+        self.aim_region_combo.setEnabled(self._editable and show_called and single)
+        if show_called and not single:
+            self.aim_region_combo.blockSignals(True)
+            idx = self.aim_region_combo.findData("CENTER_MASS")
+            if idx >= 0:
+                self.aim_region_combo.setCurrentIndex(idx)
+            self.aim_region_combo.blockSignals(False)
+            self.aim_region_combo.setToolTip("called только для одиночного")
+            self._preview.aim_region = "CENTER_MASS"
+
     def _on_mode_changed(self) -> None:
+        mode = self.fire_mode_combo.currentData() or self._preview.fire_mode
+        if mode == "single":
+            self._preview.fire_kind = "single"
+        elif mode == "auto":
+            self._preview.fire_kind = "burst"
+        elif mode == "3rb":
+            self._preview.fire_kind = "3rb"
         self._update_mode_visibility()
+        self._sync_called_controls()
         if self._editable:
             self.preview_updated.emit(self._collect())
 
@@ -380,10 +422,8 @@ class MapShotPreviewDialog(QDialog):
         if ridx >= 0:
             self.aim_region_combo.setCurrentIndex(ridx)
         self.aim_region_combo.blockSignals(False)
+        self._sync_called_controls()
         show_called = bool(self._aim_point_enabled)
-        self.aim_region_combo.setVisible(show_called)
-        self.called_label.setVisible(show_called)
-        self.aim_region_combo.setEnabled(self._editable and show_called)
         called = dict(p.called or {})
         regions = dict(called.get("regions") or {})
         model = self.aim_region_combo.model()
@@ -485,6 +525,7 @@ class MapShotPreviewDialog(QDialog):
                 self.custom_table.setItem(row, 1, QTableWidgetItem(str(alm)))
 
             self._update_mode_visibility()
+            self._sync_called_controls()
         finally:
             self.fire_mode_combo.blockSignals(False)
             self.target_list.blockSignals(False)
@@ -595,7 +636,7 @@ class MapShotPreviewDialog(QDialog):
         p.custom_eal_modifiers = customs
         mcp = float(self.manual_cover_pf.value())
         p.manual_cover_pf = mcp if mcp > 0 else None
-        if self._aim_point_enabled:
+        if self._aim_point_enabled and self._called_is_single():
             p.aim_region = self.aim_region_combo.currentData() or "CENTER_MASS"
         else:
             p.aim_region = "CENTER_MASS"

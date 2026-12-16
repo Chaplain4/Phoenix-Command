@@ -6,7 +6,6 @@ The game loads JSON only. Table generation is offline (`tools/gen_drift_tables.p
 from __future__ import annotations
 
 import json
-import math
 import random
 import sys
 from dataclasses import dataclass
@@ -226,6 +225,27 @@ def drift_band(n: int, width: int) -> str:
     return "far"
 
 
+def band_ranges(
+    t_part_eff: int, width: int
+) -> dict[str, tuple[int, int] | None]:
+    """Inclusive d100 ranges per drift band, built from ``drift_band``."""
+    buckets: dict[str, list[int]] = {"near": [], "mid": [], "far": []}
+    if width > 0:
+        for n in range(1, int(width) + 1):
+            buckets[drift_band(n, int(width))].append(int(t_part_eff) + n)
+    out: dict[str, tuple[int, int] | None] = {}
+    for name, rolls in buckets.items():
+        out[name] = (rolls[0], rolls[-1]) if rolls else None
+    return out
+
+
+def format_band_roll(span: tuple[int, int] | None) -> str:
+    if span is None:
+        return "—"
+    lo, hi = span
+    return f"{lo}..{hi}"
+
+
 def rho_shot(t_part: int | None, t_body: int | None) -> float:
     if t_body is None:
         return 0.0
@@ -397,11 +417,15 @@ def preview_called_block(
     t_part_eff = -1 if t_part is None else int(t_part)
     if t_body is not None:
         width = int(t_body) - t_part_eff
-        block["band_rolls"] = {
-            "near": f"{t_part_eff + 1}..{t_part_eff + max(1, math.ceil(width / 3))}"
-            if width >= 3
-            else "—",
-            "mid": "W<3 → mid" if width < 3 else "mid third",
-            "far": "far third" if width >= 3 else "—",
-        }
+        ranges = band_ranges(t_part_eff, width)
+        if width < 3:
+            block["band_rolls"] = {
+                "near": "—",
+                "mid": format_band_roll(ranges["mid"]),
+                "far": "—",
+            }
+        else:
+            block["band_rolls"] = {
+                name: format_band_roll(ranges[name]) for name in ("near", "mid", "far")
+            }
     return block

@@ -322,6 +322,11 @@ def attach_called_preview(
     preview.drift_schema = EXPECTED_SCHEMA
     preview.drift_model = EXPECTED_MODEL
     ok, warn = tables_status()
+    kind = str(getattr(preview, "fire_kind", "") or "single")
+    if kind != "single":
+        preview.aim_region = CENTER_MASS
+        preview.called = {}
+        return preview
     if not aim_on:
         preview.aim_region = CENTER_MASS
         preview.called = {}
@@ -429,6 +434,8 @@ def enrich_preview_targets(
     """Fill multi-target / aim fields from map geometry based on fire mode."""
     kind = infer_fire_kind(preview.fire_mode, weapon, ammo)
     preview.fire_kind = kind
+    if kind != "single":
+        preview.aim_region = "CENTER_MASS"
     runtime = token_runtime or {}
 
     if kind in ("grenade", "agl", "explosive"):
@@ -1381,23 +1388,19 @@ def dispatch_map_fire(
         str(getattr(params, "hr_aim_point", "off")) == "on"
         and region not in ("", "CENTER_MASS")
     ):
-        unavailable = False
-        reason = "aim_unavailable"
-        if called_block:
-            if called_block.get("aim_available") is False:
-                unavailable = True
-                reason = str(
-                    called_block.get("unavailable_reason") or "aim_unavailable"
-                )
-        else:
-            from phoenix_command.simulations.aim_drift import part_available
+        from phoenix_command.simulations.aim_drift import part_available
 
-            sil = str(getattr(params, "silhouette_id", "") or "")
+        sil = str(getattr(params, "silhouette_id", "") or "")
+        if not sil:
+            ok_part, why = False, "aim_unavailable"
+        else:
             ok_part, why = part_available(sil, region)
-            if not ok_part:
-                unavailable = True
-                reason = why or "aim_unavailable"
-        if unavailable:
+        if not ok_part:
+            reason = str(
+                why
+                or called_block.get("unavailable_reason")
+                or "aim_unavailable"
+            )
             outcome.miss_reasons.append(reason)
             outcome.messages.append("aim_unavailable")
             return _done(outcome)

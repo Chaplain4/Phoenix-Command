@@ -2250,7 +2250,10 @@ class MainWindow(QMainWindow):
         ):
             called = dict(getattr(preview, "called", None) or {})
             if called.get("aim_available") is False:
-                return False, called.get("unavailable_reason") or "aim_unavailable"
+                reason = str(called.get("unavailable_reason") or "").strip()
+                if reason:
+                    return False, f"aim_unavailable: {reason}"
+                return False, "aim_unavailable"
         live_map = self._live_map_state()
         fire_warns: list[str] = []
         ignore_ids = set(preview.primary_ids())

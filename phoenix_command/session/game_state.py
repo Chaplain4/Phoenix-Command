@@ -24,6 +24,13 @@ class GameState:
     tokens: TokenState | None = None
     impulse_combat: ImpulseCombatState = field(default_factory=ImpulseCombatState)
 
+    def __post_init__(self) -> None:
+        from phoenix_command.simulations.aim_drift import clear_session_drift_force
+
+        # A fresh session never inherits the previous session's drift force-off.
+        if not self.meta.drift_forced_off:
+            clear_session_drift_force()
+
     def los_context(
         self,
         *,
@@ -72,6 +79,10 @@ class GameState:
         tokens_data = data.get("tokens")
         saved_schema = data.get("drift_schema")
         saved_model = data.get("drift_model")
+        from phoenix_command.simulations.aim_drift import clear_session_drift_force
+
+        # Always drop the previous session force before applying this document.
+        clear_session_drift_force()
         state = cls(
             schema_version=schema,
             revision=data.get("revision", 0),
@@ -91,18 +102,13 @@ class GameState:
             if saved_schema != EXPECTED_SCHEMA or (
                 saved_model and saved_model != EXPECTED_MODEL
             ):
-                force_session_drift_off(
-                    "session drift tables schema/model mismatch"
-                )
+                reason = "session drift tables schema/model mismatch"
+                force_session_drift_off(reason)
+                state.meta.drift_forced_off = True
+                state.meta.drift_force_warning = reason
                 rules = dict(state.meta.house_rules)
                 rules["hr.aim_drift"] = "off"
                 state.meta.house_rules = rules
-            else:
-                from phoenix_command.simulations.aim_drift import (
-                    clear_session_drift_force,
-                )
-
-                clear_session_drift_force()
         return state
 
     def bump_revision(self) -> int:
