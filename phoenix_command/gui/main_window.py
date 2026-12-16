@@ -253,6 +253,36 @@ class MainWindow(QMainWindow):
             )
             self._stray_rounds_actions[mode] = act
 
+        body_menu = options_menu.addMenu("Body &footprint (hr.body_footprint)")
+        self._body_footprint_actions: dict[str, object] = {}
+        body_group = QActionGroup(self)
+        body_group.setExclusive(True)
+        for mode in ("off", "on"):
+            act = body_menu.addAction(mode)
+            act.setCheckable(True)
+            act.setData(mode)
+            body_group.addAction(act)
+            act.triggered.connect(
+                lambda checked, m=mode: checked
+                and self._on_house_rule_mode("hr.body_footprint", m)
+            )
+            self._body_footprint_actions[mode] = act
+
+        cap_menu = options_menu.addMenu("Hex &capacity (hr.hex_capacity)")
+        self._hex_capacity_actions: dict[str, object] = {}
+        cap_group = QActionGroup(self)
+        cap_group.setExclusive(True)
+        for mode in ("off", "geometric"):
+            act = cap_menu.addAction(mode)
+            act.setCheckable(True)
+            act.setData(mode)
+            cap_group.addAction(act)
+            act.triggered.connect(
+                lambda checked, m=mode: checked
+                and self._on_house_rule_mode("hr.hex_capacity", m)
+            )
+            self._hex_capacity_actions[mode] = act
+
         self._sync_weapon_sweep_actions()
         self._sync_ready_positions_actions()
         self._sync_lateral_occlusion_actions()
@@ -380,6 +410,10 @@ class MainWindow(QMainWindow):
         for act in getattr(self, "_aim_drift_actions", {}).values():
             act.setEnabled(not guest)
         for act in getattr(self, "_stray_rounds_actions", {}).values():
+            act.setEnabled(not guest)
+        for act in getattr(self, "_body_footprint_actions", {}).values():
+            act.setEnabled(not guest)
+        for act in getattr(self, "_hex_capacity_actions", {}).values():
             act.setEnabled(not guest)
         if getattr(self, "_geo_los_action", None) is not None:
             self._geo_los_action.setEnabled(not guest)
@@ -2628,6 +2662,8 @@ class MainWindow(QMainWindow):
             ("_aim_point_actions", "hr.aim_point", "off"),
             ("_aim_drift_actions", "hr.aim_drift", "off"),
             ("_stray_rounds_actions", "hr.stray_rounds", "off"),
+            ("_body_footprint_actions", "hr.body_footprint", "off"),
+            ("_hex_capacity_actions", "hr.hex_capacity", "off"),
         )
         for attr, key, default in mapping:
             actions = getattr(self, attr, None)
@@ -2647,6 +2683,12 @@ class MainWindow(QMainWindow):
         rules = dict(state.meta.house_rules)
         rules[key] = mode
         state.meta.house_rules = rules
+        if key == "hr.hex_capacity" and str(mode).lower() == "off":
+            tokens = getattr(state, "tokens", None)
+            if tokens is not None:
+                for tok in tokens.placements.values():
+                    tok.offset_x = 0.0
+                    tok.offset_y = 0.0
         state.bump_revision()
         self._sync_aim_house_rule_actions()
         self._notify_game_state_changed(domain="meta", immediate=True)

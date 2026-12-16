@@ -16,6 +16,8 @@ HOUSE_RULE_DEFAULTS: dict[str, str] = {
     "hr.aim_drift_sigma": "rho",
     "hr.aim_drift_bins": "geometric",
     "hr.stray_rounds": "off",
+    "hr.body_footprint": "off",
+    "hr.hex_capacity": "off",
     "hr.lateral_occlusion": "on",
 }
 
@@ -31,6 +33,8 @@ HOUSE_RULE_ALLOWED: dict[str, frozenset[str]] = {
     "hr.aim_drift_sigma": frozenset({"rho"}),
     "hr.aim_drift_bins": frozenset({"geometric", "table1"}),
     "hr.stray_rounds": frozenset({"off", "simple"}),
+    "hr.body_footprint": frozenset({"on", "off"}),
+    "hr.hex_capacity": frozenset({"off", "geometric"}),
 }
 
 
