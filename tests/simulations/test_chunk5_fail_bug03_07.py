@@ -261,6 +261,7 @@ def test_z17_all_columns_blocked_still_blocked():
     assert a2.blocked is True
     assert a2.lateral_table4e is None
     assert all(v == "blocked" for v in _verdicts(a2).values())
+    assert any("all lateral columns" in n for n in a2.notes)
 
 
 def test_z17_center_blocked_sides_nonblocking_not_blocked():
@@ -707,11 +708,15 @@ def test_lateral_ray_origin_uses_muzzle_with_ready():
         shooter_ready=WeaponReady.SHOULDERED.value,
         shooter_weapon=gun,
     )
-    # Holstered (center) still crosses the near wall; shouldered muzzle past it may not
     n_hol = sum(len(v) for v in a_hol.column_crossings.values())
     n_sh = sum(len(v) for v in a_sh.column_crossings.values())
-    assert n_hol > 0
-    assert n_sh < n_hol or a_hol.blocked != a_sh.blocked or a_hol.visibility_fraction != a_sh.visibility_fraction
+    assert n_hol == 3
+    assert n_sh == 0
+    assert a_hol.blocked is True
+    assert a_sh.blocked is False
+    assert a_sh.clear_silhouette is True
+    assert a_hol.visibility_fraction == 0.0
+    assert a_sh.visibility_fraction == 1.0
 
 
 def test_lateral_ray_origin_center_when_holstered():
@@ -793,9 +798,8 @@ def test_lateral_off_geo_center_ray_uses_muzzle():
         shooter_ready=WeaponReady.HOLSTERED.value,
         shooter_weapon=gun,
     )
-    assert [c.path_t for c in cx_muzzle] != [c.path_t for c in cx_center] or len(
-        cx_muzzle
-    ) != len(cx_center)
+    assert len(cx_center) == 1
+    assert len(cx_muzzle) == 0
 
 
 # ── BUG-07 ──────────────────────────────────────────────────────────────

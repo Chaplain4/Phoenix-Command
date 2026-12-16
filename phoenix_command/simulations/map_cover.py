@@ -1030,7 +1030,12 @@ def classify_cover_for_shot_lateral(
     verdicts = {c: _column_verdict(a) for c, a in col_analyses.items()}
 
     # All columns agree → exposure + PF as center ray (required parity).
-    if len(sigs) == 1:
+    # Mixed-PF all-blocked shares a signature with a uniform wall; skip
+    # agree-return so the "all lateral columns" branch stays reachable (F1).
+    mixed_all_blocked = all(a.blocked for a in col_analyses.values()) and len(
+        {a.estimated_cover_pf for a in col_analyses.values()}
+    ) > 1
+    if len(sigs) == 1 and not mixed_all_blocked:
         out = center
         out.column_crossings = {k: list(v) for k, v in col_crossings.items()}
         out.crossings = list(col_crossings["C"])

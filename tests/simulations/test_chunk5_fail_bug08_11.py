@@ -789,3 +789,127 @@ def test_cover_pf_side_band_only_in_partial_modes() -> None:
             [wall], loc, "standing", "standing",
             column_crossings=cols, lateral_table4e="fire_around",
         )
+
+
+def test_f1_all_blocked_mixed_pf_reaches_all_lateral_note() -> None:
+    from tests.simulations.test_chunk5_fail_bug03_07 import (
+        _front_facing,
+        _grid,
+        _mk,
+        _verdicts,
+        _wall,
+    )
+    from phoenix_command.simulations.map_cover import classify_cover_for_shot_lateral
+
+    grid = _grid()
+    front = _front_facing(grid)
+    ms, s, t, _ = _mk(
+        [
+            _wall(grid, "L", 0.5, -3.0, -0.07),
+            _wall(
+                grid, "C", 0.5, -0.07, 0.07,
+                mat="wall_wood_exterior_stucco", th=8.0,
+            ),
+            _wall(
+                grid, "R", 0.55, 0.07, 3.0,
+                mat="wall_wood_interior_plaster", th=8.0,
+            ),
+        ],
+        tfacing=front,
+    )
+    ctx = LosContext.build({"geometry.los": "on", "hr.lateral_occlusion": "on"})
+    a = classify_cover_for_shot_lateral(
+        ms, s, t, ctx=ctx, pen=0.1, target_stance="standing",
+        shooter_stance="standing",
+    )
+    assert all(v == "blocked" for v in _verdicts(a, pen=0.1).values())
+    assert a.blocked is True
+    assert any("all lateral columns" in n for n in a.notes)
+
+
+def test_f2_nonblocking_center_pf_not_side_max() -> None:
+    from tests.simulations.test_chunk5_fail_bug03_07 import (
+        _front_facing,
+        _grid,
+        _mk,
+        _verdicts,
+        _wall,
+    )
+    from phoenix_command.simulations.map_cover import classify_cover_for_shot_lateral
+
+    grid = _grid()
+    front = _front_facing(grid)
+    ms, s, t, _ = _mk(
+        [
+            _wall(
+                grid, "plaster", 0.5, -3.0, 3.0,
+                mat="wall_wood_interior_plaster", th=1.0,
+            ),
+            _wall(grid, "L", 0.55, -3.0, -0.07),
+            _wall(
+                grid, "R", 0.58, 0.07, 3.0,
+                mat="door_exterior_wood", th=2.0,
+            ),
+        ],
+        tfacing=front,
+    )
+    ctx = LosContext.build({"geometry.los": "on", "hr.lateral_occlusion": "on"})
+    a = classify_cover_for_shot_lateral(
+        ms, s, t, ctx=ctx, pen=2.5, target_stance="standing",
+        shooter_stance="standing",
+    )
+    vd = _verdicts(a, pen=2.5)
+    assert vd["C"] == "nonblocking"
+    assert vd["R"] == "nonblocking"
+    assert vd["L"] == "blocked"
+    assert a.nonblocking is True
+    assert a.estimated_cover_pf == 0.3
+
+
+def test_f11_source_height_matches_holstered_xy() -> None:
+    from phoenix_command.simulations.map_cover import gather_barrier_crossings
+
+    ms, s, t, _t2, pistol, _sc = _b06_map()
+    rifle = _find("M4A1")
+    ctx = _ctx(**{"hr.lateral_occlusion": "off"})
+    grenade = gather_barrier_crossings(
+        ms, s, t, ctx=ctx,
+        shooter_ready=WeaponReady.SHOULDERED.value,
+        shooter_weapon=rifle,
+        source_height=1.5,
+    )
+    holstered = gather_barrier_crossings(
+        ms, s, t, ctx=ctx,
+        shooter_ready=WeaponReady.HOLSTERED.value,
+        shooter_weapon=rifle,
+    )
+    assert [(c.label, c.pf, round(c.path_t, 6)) for c in grenade] == [
+        (c.label, c.pf, round(c.path_t, 6)) for c in holstered
+    ]
+    assert len(holstered) == 1
+    del pistol
+
+
+@pytest.mark.parametrize("orientation", ["flat", "pointy"])
+def test_muzzle_origin_exact_flat_and_pointy(orientation: str) -> None:
+    from phoenix_command.simulations.map_cover import gather_barrier_crossings
+
+    ms, s, t, _t2, pistol, _sc = _b06_map(orientation=orientation)
+    ctx = _ctx(**{"hr.lateral_occlusion": "off"})
+    n_h = len(
+        gather_barrier_crossings(
+            ms, s, t, ctx=ctx,
+            shooter_ready=WeaponReady.HOLSTERED.value,
+            shooter_weapon=pistol,
+        )
+    )
+    n_e = len(
+        gather_barrier_crossings(
+            ms, s, t, ctx=ctx,
+            shooter_ready=WeaponReady.PISTOL_EXTENDED.value,
+            shooter_weapon=pistol,
+        )
+    )
+    assert n_h == 1
+    assert n_e == 0
+
