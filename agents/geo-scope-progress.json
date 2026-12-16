@@ -1,7 +1,7 @@
 {
   "scope": "free-geometry + aim-drift",
   "plan": ".cursor/plans/geo_slice1_chunks_19ee02f3.plan.md",
-  "updated_at": "2026-12-16T06:52:10Z",
+  "updated_at": "2026-12-16T08:33:49Z",
   "notes": "C1+C2 done. TECHDEBT (id 11) tracks MapInteractionController refactor (W1 overlays/gizmo in_qa; W2 pending). C3 in_progress.",
   "chunks": [
     {
@@ -86,16 +86,16 @@
       "id": 5,
       "slice": 2,
       "title": "Look/Fire Around + side PF",
-      "status": "in_progress",
+      "status": "in_qa",
       "z_ids": [
         "Z17"
       ],
       "done_when": "Z17",
       "days": "2–3",
       "completed_at": null,
-      "retest_id": "chunk5-fail-2026-12-15T19-05-23Z",
-      "pytest": "1592 passed, 7 deselected; GATES all_green=true rev=3521ff15ee06",
-      "last_summary": "FAIL fix BUG-08..11 (LOS muzzle filter, muzzle_z, drop shim, F-mut tests)"
+      "retest_id": "chunk5-2026-12-16T08-33-49Z",
+      "pytest": "1624 passed, 7 deselected; GATES all_green=true rev=4899b2c1ce7a",
+      "last_summary": "[QA-FULL] FAIL→green BUG-08..11 (shared muzzle LOS preview/fire, cover_muzzle_z, drop orientation shim, F1-F11 mutation tests). No --mark-done. SURVIVED allowlisted: C8,C9,G2,R5b. NOT_APPLIED: F4,F12,QA-N2. GATES remapped stale probe_chunk5_fail (weapon=M4) and probe_tdw6 (weapon=None); QA files untouched. SYNC base_rev=3521ff15ee06. GATES-retest-2026-12-16T07-26-12Z.json all_green."
     },
     {
       "id": 6,
