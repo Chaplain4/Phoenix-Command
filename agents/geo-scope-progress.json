@@ -1,7 +1,7 @@
 {
   "scope": "free-geometry + aim-drift",
   "plan": ".cursor/plans/geo_slice1_chunks_19ee02f3.plan.md",
-  "updated_at": "2026-12-16T13:14:27Z",
+  "updated_at": "2026-12-16T16:35:54Z",
   "notes": "C1+C2 done. TECHDEBT (id 11) tracks MapInteractionController refactor (W1 overlays/gizmo in_qa; W2 pending). C3 in_progress.",
   "chunks": [
     {
@@ -118,7 +118,7 @@
       "id": 7,
       "slice": 2,
       "title": "called + silhouette drift; left/right fix or θ",
-      "status": "in_progress",
+      "status": "in_qa",
       "z_ids": [
         "Z43",
         "Z44",
@@ -136,8 +136,9 @@
       "done_when": "Z43–Z54, A1–A17; left/right fixed before start",
       "days": "5–7",
       "completed_at": null,
-      "retest_id": null,
-      "pytest": null
+      "retest_id": "chunk7-2026-12-16T16-35-54Z",
+      "pytest": "1728 passed, 7 deselected; GATES all_green=true rev=edb1e1107fea",
+      "last_summary": "[QA-FULL] Called shot + silhouette drift; Table 1 left/right anatomical flank; defaults hr.aim_point=off hr.aim_drift=off. Pre: high_ready Aim bank clears on shouldered. No --mark-done. SURVIVED allowlisted C8,C9,G2,R5b. NOT_APPLIED F4,F12,QA-N2. Chunk7 mutations 9/9 KILLED. GATES remaps dropped for probe_chunk5_r3 and probe_chunk5_fail; tdw6 weapon=None remap kept. GATES-retest-chunk7-2026-12-16T15-05-50Z.json all_green. Perf A/B vs 342ab0c within 20%."
     },
     {
       "id": 8,
