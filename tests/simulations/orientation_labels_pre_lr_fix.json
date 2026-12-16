@@ -1,0 +1,11 @@
+{
+  "note": "Pre-fix snapshot of relative_orientation. South of east-facing target was left_side (bug). Do not rewrite after the sign fix.",
+  "target": {"q": 0, "r": 0, "facing": 0},
+  "grid": "default HexGridConfig",
+  "labels": {
+    "south_0_2": "left_side",
+    "north_0_-2": "right_side",
+    "east_2_0": "front",
+    "west_-2_0": "rear"
+  }
+}

@@ -41,9 +41,10 @@ def test_orientation_front_rear_oblique_sides() -> None:
     # Shooter roughly NE of east-facing target → oblique or side
     key = relative_orientation(0, 0, 0, 1, -2)
     assert key in ("oblique", "left_side", "right_side", "front")
-    # Pure north of east-facing → left or right side / oblique
-    key = relative_orientation(0, 0, 0, 0, -3)
-    assert key in ("left_side", "right_side", "oblique")
+    # Pure north of east-facing target opens the anatomical left flank
+    assert relative_orientation(0, 0, 0, 0, -3) == "left_side"
+    # Pure south opens the anatomical right flank
+    assert relative_orientation(0, 0, 0, 0, 3) == "right_side"
 
 
 def test_orientation_maps_to_enums() -> None:

@@ -200,8 +200,38 @@ def relative_orientation(
     if abs_rel >= 3 * math.pi / 4:
         return "rear"
     if abs(abs_rel - math.pi / 2) <= math.pi / 8:
-        return "left_side" if rel > 0 else "right_side"
+        # Screen Y-down: rel > 0 is shooter south of an east-facing target,
+        # which opens the target's anatomical RIGHT flank (Table 1 right_side).
+        return "right_side" if rel > 0 else "left_side"
     return "oblique"
+
+
+def relative_azimuth_deg(
+    target_facing: int,
+    target_q: int,
+    target_r: int,
+    shooter_q: int,
+    shooter_r: int,
+    grid: "HexGridConfig | None" = None,
+) -> float:
+    """Signed shooter azimuth vs target facing, degrees in (-180, 180].
+
+    Geometric θ for silhouettes: θ > 0 means the shooter is on the target's
+    left. Does not use Table 1 left_side/right_side labels.
+    Shooter south of an east-facing target → about -90°.
+    """
+    if target_q == shooter_q and target_r == shooter_r:
+        return 0.0
+    shot_angle = bearing(target_q, target_r, shooter_q, shooter_r, grid)
+    facing_angle = facing_to_radians(target_facing)
+    rel = _normalize_angle(shot_angle - facing_angle)
+    # Model sign: south (+rel) is the target's right → negative θ.
+    theta = -math.degrees(rel)
+    if theta <= -180.0:
+        theta += 360.0
+    elif theta > 180.0:
+        theta -= 360.0
+    return theta
 
 
 def edge_key(q: int, r: int, edge: int) -> str:
