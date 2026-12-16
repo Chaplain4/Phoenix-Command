@@ -227,7 +227,11 @@ def build_map_shot_context(
         cover_column_crossings=col_x,
         cover_orientation=rel,
         cover_lateral_table4e=mode,
-        cover_target_facing=int(getattr(target, "facing", 0) or 0),
+        cover_target_facing=(
+            None
+            if getattr(target, "facing", None) is None
+            else int(target.facing)
+        ),
         cover_target_q=int(target.q),
         cover_target_r=int(target.r),
         cover_shooter_q=int(shooter.q),

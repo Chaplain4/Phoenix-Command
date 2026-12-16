@@ -537,11 +537,11 @@ def _shot_params_from_preview(
     cover_column_crossings: dict | None = None,
     cover_orientation: str | None = None,
     cover_lateral_table4e: str = "",
-    cover_target_facing: int = 0,
-    cover_target_q: int = 0,
-    cover_target_r: int = 0,
-    cover_shooter_q: int = 0,
-    cover_shooter_r: int = 0,
+    cover_target_facing: int | None = None,
+    cover_target_q: int | None = None,
+    cover_target_r: int | None = None,
+    cover_shooter_q: int | None = None,
+    cover_shooter_r: int | None = None,
     cover_grid=None,
     cover_muzzle_z: float | None = None,
     shooter_stance: str = "standing",
@@ -660,7 +660,8 @@ def _cover_for_pair(
     else:
         cols = {"C": list(analysis.crossings)} if analysis.crossings else None
     grid = map_state.grid if map_state else None
-    t_facing = int(getattr(target_tok, "facing", 0) or 0)
+    raw_facing = getattr(target_tok, "facing", None)
+    t_facing = None if raw_facing is None else int(raw_facing)
     ori = relative_orientation(
         t_facing,
         int(target_tok.q),

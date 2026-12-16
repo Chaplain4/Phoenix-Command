@@ -913,3 +913,221 @@ def test_muzzle_origin_exact_flat_and_pointy(orientation: str) -> None:
     assert n_h == 1
     assert n_e == 0
 
+
+def _front_facing_flat() -> int:
+    grid = HexGridConfig(size=SIZE, meters_per_hex=1.0, orientation="flat")
+    return next(
+        f
+        for f in range(12)
+        if relative_orientation(f, 4, 0, 0, 0, grid) == "front"
+    )
+
+
+def _side_pf_columns():
+    from phoenix_command.simulations.map_cover import BarrierCrossing
+
+    wall = BarrierCrossing(
+        pf=4.0, z_low=0.0, z_high=2.5, label="w", blocks_vision=True, path_t=0.5
+    )
+    return {"L": [], "C": [wall], "R": [wall]}, wall
+
+
+def _shot_params_side(**kw):
+    from phoenix_command.models.enums import (
+        SituationStanceModifier4B,
+        TargetOrientation,
+        VisibilityModifier4C,
+    )
+    from phoenix_command.models.hit_result_advanced import ShotParameters
+
+    cols, wall = _side_pf_columns()
+    base = dict(
+        aim_time_ac=1,
+        situation_stance_modifiers=[SituationStanceModifier4B.STANDING],
+        visibility_modifiers=[VisibilityModifier4C.GOOD_VISIBILITY],
+        target_orientation=TargetOrientation.FRONT_REAR,
+        intervening_barriers=[wall],
+        cover_column_crossings=cols,
+        cover_lateral_table4e="fire_around",
+        shooter_stance="standing",
+        target_stance="standing",
+    )
+    base.update(kw)
+    return ShotParameters(**base)
+
+
+def _process_hit_log(params, location):
+    from unittest.mock import patch
+
+    from phoenix_command.models.enums import TargetExposure
+    from phoenix_command.simulations.combat_simulator_utils import CombatSimulatorUtils
+
+    ammo = _pen_ammo(10.0)
+    log: list[str] = []
+    with patch(
+        "phoenix_command.simulations.combat_simulator_utils."
+        "Table1AdvancedDamageHitLocation.get_hit_location",
+        return_value=location,
+    ):
+        CombatSimulatorUtils.process_hit(
+            _char("T"),
+            ammo,
+            4,
+            TargetExposure.STANDING_EXPOSED,
+            params,
+            True,
+            log,
+        )
+    return log
+
+
+def test_shot_parameters_side_pf_coords_default_none() -> None:
+    from phoenix_command.models.hit_result_advanced import ShotParameters
+
+    fields = ShotParameters.__dataclass_fields__
+    for name in (
+        "cover_target_facing",
+        "cover_target_q",
+        "cover_target_r",
+        "cover_shooter_q",
+        "cover_shooter_r",
+    ):
+        assert fields[name].default is None
+    params = _shot_params_side()
+    assert params.cover_target_facing is None
+    assert params.cover_target_q is None
+    src = (
+        Path(__file__).resolve().parents[2]
+        / "phoenix_command"
+        / "models"
+        / "hit_result_advanced.py"
+    ).read_text(encoding="utf-8")
+    assert "cover_target_facing: Optional[int] = None" in src
+
+
+def test_process_hit_side_pf_missing_coords_raises() -> None:
+    from phoenix_command.models.enums import AdvancedHitLocation
+
+    params = _shot_params_side()
+    with pytest.raises(TypeError, match="side-band PF requires"):
+        _process_hit_log(params, AdvancedHitLocation.SHOULDER_GLANCE_RIGHT)
+
+
+def test_process_hit_open_side_pf_zero_with_real_coords() -> None:
+    from phoenix_command.models.enums import AdvancedHitLocation
+    from phoenix_command.simulations.map_cover import lateral_column_for_location
+
+    grid = HexGridConfig(size=SIZE, meters_per_hex=1.0, orientation="flat")
+    front = _front_facing_flat()
+    loc = AdvancedHitLocation.SHOULDER_GLANCE_RIGHT
+    col = lateral_column_for_location(
+        loc,
+        target_facing=front,
+        target_q=4,
+        target_r=0,
+        shooter_q=0,
+        shooter_r=0,
+        grid=grid,
+    )
+    if col != "L":
+        loc = AdvancedHitLocation.SHOULDER_GLANCE_LEFT
+        col = lateral_column_for_location(
+            loc,
+            target_facing=front,
+            target_q=4,
+            target_r=0,
+            shooter_q=0,
+            shooter_r=0,
+            grid=grid,
+        )
+    assert col == "L"
+    params = _shot_params_side(
+        cover_target_facing=front,
+        cover_target_q=4,
+        cover_target_r=0,
+        cover_shooter_q=0,
+        cover_shooter_r=0,
+        cover_grid=grid,
+    )
+    log = _process_hit_log(params, loc)
+    assert not any("Intervening cover PF" in line for line in log)
+
+
+def test_process_hit_same_hex_stays_column_c() -> None:
+    from phoenix_command.models.enums import AdvancedHitLocation
+
+    params = _shot_params_side(
+        cover_target_facing=0,
+        cover_target_q=0,
+        cover_target_r=0,
+        cover_shooter_q=0,
+        cover_shooter_r=0,
+        cover_grid=HexGridConfig(size=SIZE, meters_per_hex=1.0, orientation="flat"),
+    )
+    log = _process_hit_log(params, AdvancedHitLocation.SHOULDER_GLANCE_RIGHT)
+    assert any("Intervening cover PF: 4.0" in line for line in log)
+
+
+def test_process_hit_grid_none_uses_default_bearing() -> None:
+    from phoenix_command.models.enums import AdvancedHitLocation
+    from phoenix_command.simulations.map_cover import lateral_column_for_location
+
+    front = _front_facing_flat()
+    loc = AdvancedHitLocation.SHOULDER_GLANCE_RIGHT
+    col = lateral_column_for_location(
+        loc,
+        target_facing=front,
+        target_q=4,
+        target_r=0,
+        shooter_q=0,
+        shooter_r=0,
+        grid=None,
+    )
+    if col != "L":
+        loc = AdvancedHitLocation.SHOULDER_GLANCE_LEFT
+    params = _shot_params_side(
+        cover_target_facing=front,
+        cover_target_q=4,
+        cover_target_r=0,
+        cover_shooter_q=0,
+        cover_shooter_r=0,
+        cover_grid=None,
+    )
+    log = _process_hit_log(params, loc)
+    assert not any("Intervening cover PF" in line for line in log)
+
+
+def test_legacy_shot_parameters_without_coord_fields_do_not_pick_c() -> None:
+    from types import SimpleNamespace
+
+    from phoenix_command.models.enums import AdvancedHitLocation
+
+    cols, wall = _side_pf_columns()
+    params = SimpleNamespace(
+        cover_pf=0.0,
+        intervening_barriers=[wall],
+        cover_column_crossings=cols,
+        cover_lateral_table4e="fire_around",
+        cover_muzzle_z=None,
+        target_stance="standing",
+        shooter_stance="standing",
+        cover_target_facing=None,
+        cover_target_q=None,
+        cover_target_r=None,
+        cover_shooter_q=None,
+        cover_shooter_r=None,
+        cover_grid=None,
+        custom_eal_modifiers=[],
+        reflexive_duck_shooter=False,
+        reflexive_duck_target=False,
+        aim_time_ac=1,
+        situation_stance_modifiers=[],
+        visibility_modifiers=[],
+        target_orientation=None,
+        shooter_speed_hex_per_impulse=0.0,
+        target_speed_hex_per_impulse=0.0,
+    )
+    # Dataclass load of missing keys uses None defaults; side mode must not pick C.
+    with pytest.raises(TypeError, match="side-band PF requires"):
+        _process_hit_log(params, AdvancedHitLocation.SHOULDER_GLANCE_RIGHT)
+

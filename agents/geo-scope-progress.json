@@ -1,7 +1,7 @@
 {
   "scope": "free-geometry + aim-drift",
   "plan": ".cursor/plans/geo_slice1_chunks_19ee02f3.plan.md",
-  "updated_at": "2026-12-16T08:33:49Z",
+  "updated_at": "2026-12-16T10:58:19Z",
   "notes": "C1+C2 done. TECHDEBT (id 11) tracks MapInteractionController refactor (W1 overlays/gizmo in_qa; W2 pending). C3 in_progress.",
   "chunks": [
     {
@@ -101,7 +101,7 @@
       "id": 6,
       "slice": 2,
       "title": "Aim gate shouldered/extended; draw→compressed; hotkeys",
-      "status": "pending",
+      "status": "in_progress",
       "z_ids": [
         "Z5c",
         "Z25",
@@ -111,7 +111,8 @@
       "days": "2–4",
       "completed_at": null,
       "retest_id": null,
-      "pytest": null
+      "pytest": null,
+      "last_summary": "Aim gate shouldered/extended; draw→compressed; hotkeys"
     },
     {
       "id": 7,

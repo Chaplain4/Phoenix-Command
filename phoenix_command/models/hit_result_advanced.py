@@ -39,11 +39,11 @@ class ShotParameters:
     cover_column_crossings: Optional[dict] = None
     cover_orientation: Optional[str] = None
     cover_lateral_table4e: str = ""
-    cover_target_facing: int = 0
-    cover_target_q: int = 0
-    cover_target_r: int = 0
-    cover_shooter_q: int = 0
-    cover_shooter_r: int = 0
+    cover_target_facing: Optional[int] = None
+    cover_target_q: Optional[int] = None
+    cover_target_r: Optional[int] = None
+    cover_shooter_q: Optional[int] = None
+    cover_shooter_r: Optional[int] = None
     cover_grid: Optional[object] = None  # HexGridConfig for bearing / side map
     cover_muzzle_z: Optional[float] = None
     shooter_stance: str = "standing"
