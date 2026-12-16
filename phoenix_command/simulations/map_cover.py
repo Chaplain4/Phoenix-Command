@@ -621,20 +621,8 @@ def _slab_intersects(crossing: BarrierCrossing, z: float) -> bool:
     return crossing.z_low <= z <= crossing.z_high
 
 
-def _column_from_orientation_string(side: str, orientation: str) -> str:
-    """Legacy string mirror (QA probes); flanks → C, front flips, rear identity."""
-    ori = str(orientation or "").lower()
-    if ori in ("left_side", "right_side"):
-        return "C"
-    if ori == "rear" or ori.endswith("rear"):
-        return "L" if side == "left" else "R"
-    # front / oblique / default: anatomical left appears on shooter's right
-    return "R" if side == "left" else "L"
-
-
 def lateral_column_for_location(
     location: AdvancedHitLocation,
-    orientation: str | None = None,
     *,
     target_facing: int | None = None,
     target_q: int | None = None,
@@ -648,9 +636,6 @@ def lateral_column_for_location(
     Dot product of target anatomical-left (facing+90°) with the left-normal of
     shooter→target: >+0.38 → L, <−0.38 → R, else C. HEAD/CHEST (no side) → C.
     Same-hex → C for sided zones (treated as front / no lateral).
-
-    Legacy: ``lateral_column_for_location(loc, \"front\")`` string mirror kept for
-    QA probes that cannot be edited in-repo.
     """
     import math
 
@@ -688,8 +673,6 @@ def lateral_column_for_location(
             return "R"
         return "C"
 
-    if orientation is not None:
-        return _column_from_orientation_string(side, orientation)
     return "C"
 
 
@@ -703,7 +686,6 @@ def cover_pf_for_location(
     muzzle_z: float | None = None,
     column_crossings: dict[str, list[BarrierCrossing]] | None = None,
     lateral_table4e: str = "",
-    orientation: str | None = None,
     target_facing: int | None = None,
     target_q: int | None = None,
     target_r: int | None = None,
@@ -713,34 +695,32 @@ def cover_pf_for_location(
 ) -> float:
     """Sum PF of solid slabs intersected by muzzle→hit-location ray.
 
-    Side-band PF when ``lateral_table4e`` is fire_around/look_around, or when
-    legacy ``orientation`` is passed (QA probes). Empty column list → PF 0.
+    Side-band PF only when ``lateral_table4e`` is fire_around/look_around.
+    Empty column list → PF 0. Angle kwargs are required for side-band PF.
     """
     use = crossings
     mode = str(lateral_table4e or "")
-    legacy_ori = str(orientation or "") if orientation is not None else ""
-    use_side = mode in ("fire_around", "look_around") or bool(legacy_ori)
+    use_side = mode in ("fire_around", "look_around")
     if column_crossings is not None and use_side:
         if (
-            target_facing is not None
-            and target_q is not None
-            and target_r is not None
-            and shooter_q is not None
-            and shooter_r is not None
+            target_facing is None
+            or target_q is None
+            or target_r is None
+            or shooter_q is None
+            or shooter_r is None
         ):
-            col = lateral_column_for_location(
-                location,
-                target_facing=int(target_facing),
-                target_q=int(target_q),
-                target_r=int(target_r),
-                shooter_q=int(shooter_q),
-                shooter_r=int(shooter_r),
-                grid=grid,
+            raise TypeError(
+                "side-band PF requires target_facing, target_q/r, shooter_q/r"
             )
-        elif legacy_ori:
-            col = lateral_column_for_location(location, legacy_ori)
-        else:
-            col = "C"
+        col = lateral_column_for_location(
+            location,
+            target_facing=int(target_facing),
+            target_q=int(target_q),
+            target_r=int(target_r),
+            shooter_q=int(shooter_q),
+            shooter_r=int(shooter_r),
+            grid=grid,
+        )
         if col in column_crossings:
             use = column_crossings[col]
         # else keep center crossings

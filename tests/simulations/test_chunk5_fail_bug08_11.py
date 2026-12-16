@@ -754,3 +754,38 @@ def test_muzzle_z_edges_floor_long_compressed_lateral() -> None:
         weapon=pistol,
     )
     assert built.shot_params.cover_muzzle_z == pytest.approx(1.05)
+
+
+def test_cover_pf_side_band_only_in_partial_modes() -> None:
+    from phoenix_command.models.enums import AdvancedHitLocation
+    from phoenix_command.simulations.map_cover import (
+        BarrierCrossing,
+        cover_pf_for_location,
+        lateral_column_for_location,
+    )
+
+    wall = BarrierCrossing(
+        pf=4.0, z_low=0.0, z_high=2.5, label="w", blocks_vision=True, path_t=0.5
+    )
+    cols = {"L": [], "C": [wall], "R": [wall]}
+    loc = AdvancedHitLocation.ARM_FLESH_LEFT
+    pf_empty_mode = cover_pf_for_location(
+        [wall], loc, "standing", "standing",
+        column_crossings=cols, lateral_table4e="",
+    )
+    assert pf_empty_mode == 4.0
+    tree = ast.parse(
+        (REPO / "phoenix_command/simulations/map_cover.py").read_text(encoding="utf-8")
+    )
+    col_fn = next(
+        n for n in tree.body
+        if isinstance(n, ast.FunctionDef) and n.name == "lateral_column_for_location"
+    )
+    names = [a.arg for a in list(col_fn.args.args) + list(col_fn.args.kwonlyargs)]
+    assert "orientation" not in names
+    assert lateral_column_for_location(loc) == "C"
+    with pytest.raises(TypeError):
+        cover_pf_for_location(
+            [wall], loc, "standing", "standing",
+            column_crossings=cols, lateral_table4e="fire_around",
+        )

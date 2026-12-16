@@ -528,26 +528,29 @@ class CombatSimulatorUtils:
         barriers = getattr(shot_params, "intervening_barriers", None)
         if cover_pf <= 0 and barriers:
             from phoenix_command.simulations.map_cover import cover_pf_for_location
+            mode = str(getattr(shot_params, "cover_lateral_table4e", "") or "")
+            pf_kw: dict = dict(
+                column_crossings=getattr(
+                    shot_params, "cover_column_crossings", None
+                ),
+                lateral_table4e=mode,
+                muzzle_z=getattr(shot_params, "cover_muzzle_z", None),
+            )
+            if mode in ("fire_around", "look_around"):
+                pf_kw.update(
+                    target_facing=shot_params.cover_target_facing,
+                    target_q=shot_params.cover_target_q,
+                    target_r=shot_params.cover_target_r,
+                    shooter_q=shot_params.cover_shooter_q,
+                    shooter_r=shot_params.cover_shooter_r,
+                    grid=shot_params.cover_grid,
+                )
             cover_pf = cover_pf_for_location(
                 barriers,
                 location,
                 getattr(shot_params, "target_stance", "standing") or "standing",
                 getattr(shot_params, "shooter_stance", "standing") or "standing",
-                column_crossings=getattr(
-                    shot_params, "cover_column_crossings", None
-                ),
-                lateral_table4e=str(
-                    getattr(shot_params, "cover_lateral_table4e", "") or ""
-                ),
-                target_facing=int(
-                    getattr(shot_params, "cover_target_facing", 0) or 0
-                ),
-                target_q=int(getattr(shot_params, "cover_target_q", 0) or 0),
-                target_r=int(getattr(shot_params, "cover_target_r", 0) or 0),
-                shooter_q=int(getattr(shot_params, "cover_shooter_q", 0) or 0),
-                shooter_r=int(getattr(shot_params, "cover_shooter_r", 0) or 0),
-                grid=getattr(shot_params, "cover_grid", None),
-                muzzle_z=getattr(shot_params, "cover_muzzle_z", None),
+                **pf_kw,
             )
         if cover_pf > 0:
             log.append(f"  Intervening cover PF: {cover_pf:.1f}")

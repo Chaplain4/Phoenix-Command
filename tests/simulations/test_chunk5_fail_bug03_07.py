@@ -894,3 +894,7 @@ def test_ast_muzzle_and_side_pf_kwargs_present():
         have = set(_names(fn))
         missing = [k for k in need if k not in have]
         assert not missing, (fn.name, missing)
+    col_args = [x.arg for x in list(col.args.args) + list(col.args.kwonlyargs)]
+    assert "orientation" not in col_args
+    pf_args = [x.arg for x in list(pf.args.args) + list(pf.args.kwonlyargs)]
+    assert "orientation" not in pf_args
