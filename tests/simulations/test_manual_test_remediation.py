@@ -62,6 +62,7 @@ def test_filter_ids_by_los_respects_pen() -> None:
     clear_optical, blocked_optical = filter_ids_by_los(
         shooter, ["t"], tokens, ms, {}, ammo=None,
         ctx=LosContext.build({"geometry.los": "on"}, revision=0),
+        weapon=None,
     )
     assert "t" in blocked_optical
     assert clear_optical == []
@@ -70,6 +71,7 @@ def test_filter_ids_by_los_respects_pen() -> None:
     clear_pen, _ = filter_ids_by_los(
         shooter, ["t"], tokens, ms, {}, ammo=ammo_556nato_m16a2_fmj,
         ctx=LosContext.build({"geometry.los": "on"}, revision=0),
+        weapon=None,
     )
     assert "t" in clear_pen
     pen = float(ammo_556nato_m16a2_fmj.get_pen(2))

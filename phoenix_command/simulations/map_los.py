@@ -101,5 +101,42 @@ def check_los(
     )
 
 
+def check_los_from_shooter(
+    map_state: MapState | None,
+    shooter: TokenPlacement,
+    target: TokenPlacement,
+    target_rt: TokenCombatRuntime | None = None,
+    *,
+    ctx: "LosContext",
+    shooter_rt: TokenCombatRuntime | None,
+    shooter_weapon,
+    pen: float | None = None,
+    source_height: float | None = None,
+) -> LosResult:
+    """Preview and fire-time LOS: muzzle tip from shooter_rt + weapon.
+
+    Missing ``shooter_rt`` → standing / holstered (no attribute access on None).
+    ``shooter_weapon`` None means no Weapon object.
+    """
+    from phoenix_command.models.gear import Weapon
+
+    stance = (
+        getattr(shooter_rt, "stance", None) if shooter_rt is not None else None
+    ) or "standing"
+    weapon = shooter_weapon if isinstance(shooter_weapon, Weapon) else None
+    return check_los(
+        map_state,
+        shooter,
+        target,
+        target_rt,
+        ctx=ctx,
+        pen=pen,
+        shooter_stance=stance,
+        source_height=source_height,
+        shooter_rt=shooter_rt,
+        shooter_weapon=weapon,
+    )
+
+
 # Re-export for callers/tests that imported stance helper from map_los
 _stance_height_range = stance_height_range

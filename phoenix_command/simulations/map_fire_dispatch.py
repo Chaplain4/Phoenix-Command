@@ -44,7 +44,6 @@ from phoenix_command.simulations.map_fire_targets import (
     tokens_in_blast,
     tokens_in_pattern,
 )
-from phoenix_command.simulations.map_los import check_los
 from phoenix_command.simulations.map_shot_context import build_map_shot_context
 from phoenix_command.simulations.map_knockdown import (
     apply_shooter_after_fire,
@@ -862,10 +861,17 @@ def filter_ids_by_los(
     ammo: AmmoType | None = None,
     *,
     ctx: LosContext,
+    weapon: Weapon | Grenade | None,
 ) -> tuple[list[str], list[str]]:
-    """Return (clear_ids, blocked_ids)."""
+    """Return (clear_ids, blocked_ids). Same muzzle LOS as shot preview."""
+    from phoenix_command.simulations.map_los import check_los_from_shooter
+
     mph = map_state.grid.meters_per_hex if map_state else 1.0
     clear, blocked = [], []
+    s_rt = None
+    if shooter_tok is not None:
+        s_rt = token_runtime.get(shooter_tok.token_id)
+    s_weapon = weapon if isinstance(weapon, Weapon) else None
     for tid in token_ids:
         tok = tokens.placements.get(tid)
         if not tok:
@@ -876,17 +882,21 @@ def filter_ids_by_los(
             dist_m = axial_distance(shooter_tok.q, shooter_tok.r, tok.q, tok.r) * mph
             range_hex = max(1, round(rules_hexes(dist_m)))
             pen = float(ammo.get_pen(range_hex))
-        los = check_los(map_state,
+        los = check_los_from_shooter(
+            map_state,
             shooter_tok,
             tok,
             token_runtime.get(tid),
-            pen=pen, ctx=ctx)
+            ctx=ctx,
+            shooter_rt=s_rt,
+            shooter_weapon=s_weapon,
+            pen=pen,
+        )
         if los.blocked:
             blocked.append(tid)
         else:
             clear.append(tid)
     return clear, blocked
-
 
 
 def _finalize_map_runtime(
@@ -1003,6 +1013,7 @@ def dispatch_map_fire(
             runtime,
             ammo=ammo,
             ctx=ctx,
+            weapon=weapon,
         )
         for tid in blocked:
             name = (tokens.placements.get(tid) or TokenPlacement(token_id=tid)).character_name or tid
@@ -1072,6 +1083,7 @@ def dispatch_map_fire(
                 runtime,
                 ammo=ammo,
                 ctx=ctx,
+                weapon=weapon,
             )
             for sid in sec_blocked:
                 sn = (tokens.placements.get(sid) or TokenPlacement(token_id=sid)).character_name or sid
@@ -1127,6 +1139,7 @@ def dispatch_map_fire(
                     runtime,
                     ammo=ammo,
                     ctx=ctx,
+                    weapon=weapon,
                 )
                 for sid in blocked:
                     sn = (tokens.placements.get(sid) or TokenPlacement(token_id=sid)).character_name or sid

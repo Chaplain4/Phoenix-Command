@@ -25,7 +25,7 @@ from phoenix_command.session.domains.map_state import (
 )
 from phoenix_command.session.domains.token_state import TokenPlacement
 from phoenix_command.simulations.hex_frame import line_hexes, relative_orientation
-from phoenix_command.simulations.map_los import LosResult, check_los
+from phoenix_command.simulations.map_los import LosResult, check_los_from_shooter
 from phoenix_command.simulations.map_knockdown import second_shot_aim_bonus
 from phoenix_command.simulations.map_wounds import one_hand_alm_for_shot
 from phoenix_command.simulations.map_fire_ac import ready_position_alm_mods
@@ -135,16 +135,15 @@ def build_map_shot_context(
     line = line_hexes(shooter.q, shooter.r, target.q, target.r)
     visibility = _collect_visibility(map_state, shooter, target, line)
 
-    los = check_los(
+    los = check_los_from_shooter(
         map_state,
         shooter,
         target,
         target_rt,
-        pen=pen,
-        shooter_stance=shooter_rt.stance,
         ctx=ctx,
         shooter_rt=shooter_rt,
         shooter_weapon=weapon,
+        pen=pen,
     )
 
 

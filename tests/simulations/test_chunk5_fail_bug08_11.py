@@ -1,0 +1,549 @@
+"""Chunk #5 FAIL→green: BUG-2026-12-15-08 (dispatch LOS = preview muzzle)."""
+
+from __future__ import annotations
+
+import ast
+import math
+from pathlib import Path
+
+import pytest
+
+from phoenix_command.geometry.weapon_ready import WeaponReady
+from phoenix_command.gui.utils.hex_geometry import axial_to_pixel
+from phoenix_command.models.character import Character
+from phoenix_command.models.gear import AmmoType, BallisticData, Weapon
+from phoenix_command.session.domains.impulse_combat_state import (
+    PendingShotPreview,
+    TokenCombatRuntime,
+)
+from phoenix_command.session.domains.map_state import (
+    GeoMaterialRef,
+    GeoWall,
+    HexGridConfig,
+    MapLayer,
+    MapState,
+    empty_layer_geometry,
+)
+from phoenix_command.session.domains.token_state import TokenPlacement, TokenState
+from phoenix_command.simulations.hex_frame import facing_to_radians, relative_orientation
+from phoenix_command.simulations.los_context import LosContext
+from phoenix_command.simulations.map_fire_dispatch import (
+    _params_for_target,
+    dispatch_map_fire,
+    filter_ids_by_los,
+)
+from phoenix_command.simulations.map_los import check_los_from_shooter
+from phoenix_command.simulations.map_shot_context import build_map_shot_context
+import phoenix_command.item_database.weapons as wm
+
+REPO = Path(__file__).resolve().parents[2]
+SIZE = 60.0
+MPX = 1.0 / (SIZE * math.sqrt(3.0))
+ON = {"geometry.los": "on", "hr.lateral_occlusion": "on"}
+
+
+def _find(name: str) -> Weapon:
+    for attr in dir(wm):
+        obj = getattr(wm, attr)
+        if isinstance(obj, Weapon) and obj.name == name:
+            return obj
+    raise AssertionError(name)
+
+
+def _pen_ammo(pen: float) -> AmmoType:
+    return AmmoType(
+        name=f"QA-pen{pen}",
+        weight=0.1,
+        ballistic_data=[
+            BallisticData(range_hexes=10, penetration=pen, damage_class=1),
+            BallisticData(range_hexes=100, penetration=pen, damage_class=1),
+        ],
+    )
+
+
+def _char(name: str) -> Character:
+    return Character(
+        name=name,
+        strength=10,
+        intelligence=10,
+        will=10,
+        health=10,
+        agility=10,
+        gun_combat_skill_level=4,
+    )
+
+
+class _Scene:
+    """Flat/pointy geo map; walls in meters along the fire line."""
+
+    def __init__(self, orientation: str = "flat", tq: int = 0, tr: int = 4):
+        self.g = HexGridConfig(size=SIZE, meters_per_hex=1.0, orientation=orientation)
+        self.tq, self.tr = tq, tr
+        self.sx, self.sy = axial_to_pixel(0, 0, self.g)
+        tx, ty = axial_to_pixel(tq, tr, self.g)
+        self.dx, self.dy = tx - self.sx, ty - self.sy
+        length = math.hypot(self.dx, self.dy)
+        self.ux, self.uy = self.dx / length, self.dy / length
+        self.nx, self.ny = -self.uy, self.ux
+        self.fire_m = length * MPX
+
+    def wall(self, wid, t, a_m, b_m, *, mat="wall_cinder_block", th=8.0, zh=2.0):
+        cx, cy = self.sx + self.dx * t, self.sy + self.dy * t
+        p0 = (cx + self.nx * a_m / MPX, cy + self.ny * a_m / MPX)
+        p1 = (cx + self.nx * b_m / MPX, cy + self.ny * b_m / MPX)
+        return wid, GeoWall(
+            id=wid,
+            points=[p0, p1],
+            mat=GeoMaterialRef(material=mat, thickness=th, z_high=zh),
+            blocks_movement=True,
+        )
+
+    def wall_abs(self, wid, u_m, a_m, b_m, **kw):
+        return self.wall(wid, u_m / self.fire_m, a_m, b_m, **kw)
+
+    def facing_of(self, ori: str) -> int:
+        return next(
+            f
+            for f in range(12)
+            if relative_orientation(f, self.tq, self.tr, 0, 0, self.g) == ori
+        )
+
+    def shooter_facing(self) -> int:
+        return min(
+            range(12),
+            key=lambda f: abs(
+                math.atan2(
+                    math.sin(facing_to_radians(f) - math.atan2(self.dy, self.dx)),
+                    math.cos(facing_to_radians(f) - math.atan2(self.dy, self.dx)),
+                )
+            ),
+        )
+
+    def mk(self, walls, *, tfacing: int | None = None, sfacing: int | None = None):
+        geo = empty_layer_geometry()
+        geo["walls"] = dict(walls)
+        ms = MapState(
+            grid=self.g,
+            layers=[MapLayer(id="g", name="G", geometry=geo)],
+            active_layer_id="g",
+        )
+        front = self.facing_of("front")
+        s = TokenPlacement(
+            token_id="s",
+            q=0,
+            r=0,
+            facing=self.shooter_facing() if sfacing is None else sfacing,
+            layer_id="g",
+            character_name="S",
+        )
+        t = TokenPlacement(
+            token_id="t",
+            q=self.tq,
+            r=self.tr,
+            facing=front if tfacing is None else tfacing,
+            layer_id="g",
+            character_name="T",
+        )
+        t2 = TokenPlacement(
+            token_id="t2",
+            q=self.tq,
+            r=self.tr + (1 if self.tr >= 0 else -1),
+            facing=front if tfacing is None else tfacing,
+            layer_id="g",
+            character_name="T2",
+        )
+        return ms, s, t, t2
+
+
+def _ctx(**kw) -> LosContext:
+    d = dict(ON)
+    d.update(kw)
+    return LosContext.build(d)
+
+
+def _b06_map(*, orientation: str = "flat"):
+    """Jamb ahead of shooter: hex-center ray hits, ready muzzle misses."""
+    from phoenix_command.simulations.map_cover import gather_barrier_crossings
+
+    sc = _Scene(orientation, 0, 4)
+    pistol = _find("M1911A1")
+    off = _ctx(**{"hr.lateral_occlusion": "off"})
+    chosen = None
+    for sign in (+1, -1):
+        ms, s, t, t2 = sc.mk(
+            [sc.wall_abs("jamb", 1.0, -3.0 * sign, 0.12 * sign)]
+        )
+        n_h = len(
+            gather_barrier_crossings(
+                ms,
+                s,
+                t,
+                ctx=off,
+                shooter_ready=WeaponReady.HOLSTERED.value,
+                shooter_weapon=pistol,
+            )
+        )
+        n_ext = len(
+            gather_barrier_crossings(
+                ms,
+                s,
+                t,
+                ctx=off,
+                shooter_ready=WeaponReady.PISTOL_EXTENDED.value,
+                shooter_weapon=pistol,
+            )
+        )
+        if n_h > 0 and n_ext == 0:
+            chosen = (ms, s, t, t2, pistol, sc)
+            break
+    assert chosen is not None, "B06 jamb side not found"
+    return chosen
+
+
+def _runtime(ready: str, stance: str = "standing") -> dict:
+    return {
+        "s": TokenCombatRuntime(stance=stance, weapon_ready=ready),
+        "t": TokenCombatRuntime(stance="standing"),
+        "t2": TokenCombatRuntime(stance="standing"),
+    }
+
+
+def _tokens(*placements: TokenPlacement) -> TokenState:
+    return TokenState(placements={p.token_id: p for p in placements})
+
+
+def test_filter_ids_by_los_requires_weapon_kwarg() -> None:
+    tree = ast.parse(
+        (REPO / "phoenix_command/simulations/map_fire_dispatch.py").read_text(
+            encoding="utf-8"
+        )
+    )
+    fn = next(
+        n
+        for n in tree.body
+        if isinstance(n, ast.FunctionDef) and n.name == "filter_ids_by_los"
+    )
+    kwonly = [a.arg for a in fn.args.kwonlyargs]
+    assert "ctx" in kwonly and "weapon" in kwonly
+    assert fn.args.kw_defaults[kwonly.index("weapon")] is None
+    src = (REPO / "phoenix_command/simulations/map_fire_dispatch.py").read_text(
+        encoding="utf-8"
+    )
+    assert src.count("weapon=weapon") >= 3
+
+
+def test_dispatch_fire_uses_muzzle_los_like_preview() -> None:
+    ms, s, t, _t2, pistol, _sc = _b06_map()
+    ctx = _ctx()
+    tokens = _tokens(s, t)
+    ammo = _pen_ammo(1.0)
+    rt = _runtime(WeaponReady.PISTOL_EXTENDED.value)
+    preview_ctx = build_map_shot_context(
+        s,
+        rt["s"],
+        t,
+        rt["t"],
+        ms,
+        ctx=ctx,
+        pen=1.0,
+        weapon=pistol,
+    )
+    assert preview_ctx.los is not None
+    assert preview_ctx.los.blocked is False
+    rt_h = _runtime(WeaponReady.HOLSTERED.value)
+    hol = build_map_shot_context(
+        s,
+        rt_h["s"],
+        t,
+        rt_h["t"],
+        ms,
+        ctx=ctx,
+        pen=1.0,
+        weapon=pistol,
+    )
+    assert hol.los is not None
+    assert hol.los.blocked is True
+    chars = {"S": _char("S"), "T": _char("T")}
+    pv = PendingShotPreview(
+        preview_id="p",
+        shooter_token_id="s",
+        target_token_id="t",
+        proposed_by="host",
+        aim_time_ac=1,
+        fire_mode="single",
+        stance_mods=["STANDING"],
+        visibility_mods=["GOOD_VISIBILITY"],
+        per_target={
+            "t": {
+                "range_hexes": 4,
+                "exposure": "STANDING_EXPOSED",
+                "orientation": "FRONT_REAR",
+                "is_front": True,
+            }
+        },
+    )
+    oc = dispatch_map_fire(
+        pv, chars["S"], pistol, ammo, tokens, chars, ms, rt, ctx=ctx
+    )
+    assert not any("no LOS" in m for m in oc.miss_reasons)
+
+
+@pytest.mark.parametrize(
+    "ready",
+    [
+        WeaponReady.HOLSTERED.value,
+        WeaponReady.SHOULDERED.value,
+        WeaponReady.PISTOL_EXTENDED.value,
+        WeaponReady.PISTOL_LOW_READY.value,
+    ],
+)
+@pytest.mark.parametrize("stance", ["standing", "kneeling", "prone"])
+def test_filter_ids_by_los_parity_with_shot_context(ready: str, stance: str) -> None:
+    ms, s, t, _t2, pistol, _sc = _b06_map()
+    rifle = _find("M4A1")
+    weapon = pistol if "pistol" in ready or ready == "holstered" else rifle
+    ctx = _ctx()
+    tokens = _tokens(s, t)
+    rt = _runtime(ready, stance)
+    ammo = _pen_ammo(1.0)
+    _clear, blocked = filter_ids_by_los(
+        s, ["t"], tokens, ms, rt, ammo, ctx=ctx, weapon=weapon
+    )
+    built = build_map_shot_context(
+        s, rt["s"], t, rt["t"], ms, ctx=ctx, pen=1.0, weapon=weapon
+    )
+    assert built.los is not None
+    assert ("t" in blocked) is bool(built.los.blocked)
+
+
+def test_tof_ready_change_matches_preview() -> None:
+    ms, s, t, _t2, pistol, _sc = _b06_map()
+    ctx = _ctx()
+    tokens = _tokens(s, t)
+    ammo = _pen_ammo(1.0)
+    rt = _runtime(WeaponReady.PISTOL_EXTENDED.value)
+    clear1, blocked1 = filter_ids_by_los(
+        s, ["t"], tokens, ms, rt, ammo, ctx=ctx, weapon=pistol
+    )
+    rt["s"].weapon_ready = WeaponReady.HOLSTERED.value
+    clear2, blocked2 = filter_ids_by_los(
+        s, ["t"], tokens, ms, rt, ammo, ctx=ctx, weapon=pistol
+    )
+    built_h = build_map_shot_context(
+        s, rt["s"], t, rt["t"], ms, ctx=ctx, pen=1.0, weapon=pistol
+    )
+    assert clear1 == ["t"] and blocked1 == []
+    assert clear2 == [] and blocked2 == ["t"]
+    assert built_h.los is not None and built_h.los.blocked is True
+
+
+def test_shotgun_secondaries_and_burst_use_muzzle_filter() -> None:
+    ms, s, t, t2, pistol, _sc = _b06_map()
+    ctx = _ctx()
+    tokens = _tokens(s, t, t2)
+    ammo = _pen_ammo(1.0)
+    rt = _runtime(WeaponReady.PISTOL_EXTENDED.value)
+    clear, blocked = filter_ids_by_los(
+        s, ["t", "t2"], tokens, ms, rt, ammo, ctx=ctx, weapon=pistol
+    )
+    built_t = build_map_shot_context(
+        s, rt["s"], t, rt["t"], ms, ctx=ctx, pen=1.0, weapon=pistol
+    )
+    built_t2 = build_map_shot_context(
+        s, rt["s"], t2, rt["t2"], ms, ctx=ctx, pen=1.0, weapon=pistol
+    )
+    assert built_t.los is not None and built_t2.los is not None
+    assert ("t" in blocked) is bool(built_t.los.blocked)
+    assert ("t2" in blocked) is bool(built_t2.los.blocked)
+    assert "t" in clear
+
+    rifle = _find("M4A1")
+    rt_sh = _runtime(WeaponReady.SHOULDERED.value)
+    chars = {"S": _char("S"), "T": _char("T"), "T2": _char("T2")}
+    burst = PendingShotPreview(
+        preview_id="pb",
+        shooter_token_id="s",
+        target_token_id="t",
+        proposed_by="host",
+        aim_time_ac=1,
+        fire_mode="auto",
+        target_token_ids=["t"],
+        stance_mods=["STANDING"],
+        visibility_mods=["GOOD_VISIBILITY"],
+        per_target={
+            "t": {
+                "range_hexes": 4,
+                "exposure": "STANDING_EXPOSED",
+                "orientation": "FRONT_REAR",
+                "is_front": True,
+            }
+        },
+    )
+    oc_b = dispatch_map_fire(
+        burst, chars["S"], rifle, ammo, tokens, chars, ms, rt_sh, ctx=ctx
+    )
+    assert not any("no LOS" in m for m in oc_b.miss_reasons)
+
+    from phoenix_command.item_database.weapons import ammo_12g_remington_shot
+
+    shotty = _find("Remington M870")
+    slug = ammo_12g_remington_shot
+    sg = PendingShotPreview(
+        preview_id="ps",
+        shooter_token_id="s",
+        target_token_id="t",
+        proposed_by="host",
+        aim_time_ac=1,
+        fire_mode="single",
+        target_token_ids=["t"],
+        secondary_by_primary={"t": ["t2"]},
+        stance_mods=["STANDING"],
+        visibility_mods=["GOOD_VISIBILITY"],
+        per_target={
+            "t": {
+                "range_hexes": 4,
+                "exposure": "STANDING_EXPOSED",
+                "orientation": "FRONT_REAR",
+                "is_front": True,
+            },
+            "t2": {
+                "range_hexes": 5,
+                "exposure": "STANDING_EXPOSED",
+                "orientation": "FRONT_REAR",
+                "is_front": True,
+            },
+        },
+    )
+    oc_s = dispatch_map_fire(
+        sg, chars["S"], shotty, slug, tokens, chars, ms, rt_sh, ctx=ctx
+    )
+    built_sg = build_map_shot_context(
+        s, rt_sh["s"], t, rt_sh["t"], ms, ctx=ctx, pen=None, weapon=shotty
+    )
+    assert built_sg.los is not None
+    if not built_sg.los.blocked:
+        assert not any(m.startswith("no LOS") for m in oc_s.miss_reasons)
+
+
+def test_kneeling_prone_low_wall_filter_matches_preview() -> None:
+    sc = _Scene("flat", 0, 4)
+    ms, s, t, _t2 = sc.mk([sc.wall_abs("low", 1.2, -3.0, 3.0, zh=1.3)])
+    tokens = _tokens(s, t)
+    pistol = _find("M1911A1")
+    ammo = _pen_ammo(1.0)
+    ctx = _ctx(**{"hr.lateral_occlusion": "off"})
+    for stance in ("kneeling", "prone"):
+        rt = _runtime(WeaponReady.PISTOL_EXTENDED.value, stance)
+        _clear, blocked = filter_ids_by_los(
+            s, ["t"], tokens, ms, rt, ammo, ctx=ctx, weapon=pistol
+        )
+        built = build_map_shot_context(
+            s, rt["s"], t, rt["t"], ms, ctx=ctx, pen=1.0, weapon=pistol
+        )
+        assert built.los is not None
+        assert ("t" in blocked) is bool(built.los.blocked)
+
+
+def test_filter_pen_none_and_lateral_off_parity() -> None:
+    ms, s, t, _t2, pistol, _sc = _b06_map()
+    tokens = _tokens(s, t)
+    rt = _runtime(WeaponReady.PISTOL_EXTENDED.value)
+    for extra in ({}, {"hr.lateral_occlusion": "off"}):
+        ctx = _ctx(**extra)
+        _clear, blocked = filter_ids_by_los(
+            s, ["t"], tokens, ms, rt, None, ctx=ctx, weapon=pistol
+        )
+        built = build_map_shot_context(
+            s, rt["s"], t, rt["t"], ms, ctx=ctx, pen=None, weapon=pistol
+        )
+        assert built.los is not None
+        assert ("t" in blocked) is bool(built.los.blocked)
+
+
+def test_holstered_gate_message_unchanged() -> None:
+    from phoenix_command.simulations.map_fire_ac import validate_fire_geometry
+
+    rt = TokenCombatRuntime(stance="standing", weapon_ready="holstered")
+    gate = validate_fire_geometry(rt, "single", _find("M1911A1"))
+    assert gate.ok is False
+    assert gate.message == "Weapon holstered — cannot fire"
+
+
+def test_missing_shooter_rt_does_not_touch_stance() -> None:
+    ms, s, t, _t2, pistol, _sc = _b06_map()
+    ctx = _ctx()
+    los = check_los_from_shooter(
+        ms,
+        s,
+        t,
+        TokenCombatRuntime(stance="standing"),
+        ctx=ctx,
+        shooter_rt=None,
+        shooter_weapon=pistol,
+        pen=1.0,
+    )
+    hol = check_los_from_shooter(
+        ms,
+        s,
+        t,
+        TokenCombatRuntime(stance="standing"),
+        ctx=ctx,
+        shooter_rt=TokenCombatRuntime(stance="standing", weapon_ready="holstered"),
+        shooter_weapon=pistol,
+        pen=1.0,
+    )
+    assert los.blocked is hol.blocked
+
+
+def test_params_for_target_uses_muzzle_not_holstered() -> None:
+    ms, s, t, _t2, pistol, _sc = _b06_map()
+    ctx = _ctx()
+    pv = PendingShotPreview(
+        preview_id="p",
+        shooter_token_id="s",
+        target_token_id="t",
+        proposed_by="host",
+        aim_time_ac=1,
+    )
+    rt = _runtime(WeaponReady.PISTOL_EXTENDED.value)
+    params = _params_for_target(
+        pv, None, map_state=ms, shooter_tok=s, target_tok=t,
+        token_runtime=rt, weapon=pistol, ctx=ctx,
+    )
+    hol = _runtime(WeaponReady.HOLSTERED.value)
+    params_h = _params_for_target(
+        pv, None, map_state=ms, shooter_tok=s, target_tok=t,
+        token_runtime=hol, weapon=pistol, ctx=ctx,
+    )
+    n = 0 if not params.intervening_barriers else len(params.intervening_barriers)
+    nh = 0 if not params_h.intervening_barriers else len(params_h.intervening_barriers)
+    assert n != nh
+
+
+def test_shot_context_shouldered_jamb_clear_holstered_blocked() -> None:
+    ms, s, t, _t2, pistol, _sc = _b06_map()
+    rifle = _find("M4A1")
+    ctx = _ctx()
+    sh = build_map_shot_context(
+        s,
+        TokenCombatRuntime(stance="standing", weapon_ready="shouldered"),
+        t,
+        TokenCombatRuntime(stance="standing"),
+        ms,
+        ctx=ctx,
+        pen=1.0,
+        weapon=rifle,
+    )
+    ho = build_map_shot_context(
+        s,
+        TokenCombatRuntime(stance="standing", weapon_ready="holstered"),
+        t,
+        TokenCombatRuntime(stance="standing"),
+        ms,
+        ctx=ctx,
+        pen=1.0,
+        weapon=rifle,
+    )
+    assert sh.los is not None and sh.los.blocked is False
+    assert ho.los is not None and ho.los.blocked is True
+    del pistol
