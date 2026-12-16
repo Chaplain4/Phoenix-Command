@@ -1998,7 +1998,9 @@ class HexMapView(QWidget):
         if tok is None:
             return
         grid = self._scene.map_state.grid
-        sx, sy = axial_to_pixel(tok.q, tok.r, grid)
+        from phoenix_command.geometry.placement import token_scene_center_px
+
+        sx, sy = token_scene_center_px(tok, self._scene.map_state)
         a0 = facing_to_radians(int(tok.facing))
         total_deg = abs(delta_steps) * 30.0
         sign = 1.0 if delta_steps > 0 else -1.0
@@ -2186,7 +2188,9 @@ class HexMapView(QWidget):
         grid = self._scene.map_state.grid
         size = grid.size
         points: list[tuple[float, float]] = []
-        x0, y0 = axial_to_pixel(tok.q, tok.r, grid)
+        from phoenix_command.geometry.placement import token_scene_center_px
+
+        x0, y0 = token_scene_center_px(tok, self._scene.map_state)
         points.append((x0, y0))
         for step in rt.route_steps[rt.route_cursor :]:
             if step.get("kind") != "hex":
@@ -2225,7 +2229,9 @@ class HexMapView(QWidget):
             return
         grid = self._scene.map_state.grid
         size = grid.size
-        tx, ty = axial_to_pixel(target.q, target.r, grid)
+        from phoenix_command.geometry.placement import token_scene_center_px
+
+        tx, ty = token_scene_center_px(target, self._scene.map_state)
         dot = QGraphicsEllipseItem(tx - size * 0.35, ty - size * 0.35, size * 0.7, size * 0.7)
         dot.setPen(QPen(QColor(255, 40, 40, 230), 2))
         dot.setBrush(QBrush(QColor(255, 40, 40, 50)))
@@ -2251,7 +2257,9 @@ class HexMapView(QWidget):
         if not shooter:
             return
 
-        sx, sy = axial_to_pixel(shooter.q, shooter.r, grid)
+        from phoenix_command.geometry.placement import token_scene_center_px
+
+        sx, sy = token_scene_center_px(shooter, self._scene.map_state)
         size = grid.size
 
         # Aim hex marker
@@ -2289,7 +2297,7 @@ class HexMapView(QWidget):
                 tok = tokens.placements.get(pid)
                 if not tok:
                     continue
-                tx, ty = axial_to_pixel(tok.q, tok.r, grid)
+                tx, ty = token_scene_center_px(tok, self._scene.map_state)
                 rad = size * 1.2
                 circ = QGraphicsEllipseItem(tx - rad, ty - rad, rad * 2, rad * 2)
                 circ.setPen(QPen(QColor(255, 200, 40, 200), 1.5))
@@ -2303,7 +2311,7 @@ class HexMapView(QWidget):
             tok = tokens.placements.get(tid)
             if not tok:
                 continue
-            tx, ty = axial_to_pixel(tok.q, tok.r, grid)
+            tx, ty = token_scene_center_px(tok, self._scene.map_state)
             dot = QGraphicsEllipseItem(tx - size * 0.2, ty - size * 0.2, size * 0.4, size * 0.4)
             dot.setPen(QPen(QColor(255, 40, 40, 230), 2))
             dot.setBrush(QBrush(QColor(255, 40, 40, 80)))

@@ -15,8 +15,7 @@ from phoenix_command.geometry.weapon import (
     sweep_weapon,
 )
 from phoenix_command.geometry.weapon_ready import WeaponReady
-from phoenix_command.geometry.world import GeoWorld, meters_per_px
-from phoenix_command.gui.utils.hex_geometry import axial_to_pixel
+from phoenix_command.geometry.world import GeoWorld
 from phoenix_command.models.gear import Weapon
 from phoenix_command.session.domains.house_rules import HOUSE_RULE_DEFAULTS
 from phoenix_command.session.domains.impulse_combat_state import TokenCombatRuntime
@@ -48,14 +47,9 @@ def weapon_sweep_mode(rules: dict[str, Any] | None) -> str:
 
 
 def token_center_m(placement: TokenPlacement, map_state: MapState | None) -> Vec2:
-    if map_state is None:
-        return Vec2(float(placement.q), float(placement.r))
-    grid = map_state.grid
-    x_px, y_px = axial_to_pixel(placement.q, placement.r, grid)
-    mpp = meters_per_px(grid)
-    ox = float(grid.origin_x)
-    oy = float(grid.origin_y)
-    return Vec2((x_px - ox) * mpp, (y_px - oy) * mpp)
+    from phoenix_command.geometry.placement import token_world_position_m
+
+    return token_world_position_m(placement, map_state)
 
 
 def _layer_for(
@@ -123,9 +117,16 @@ def _with_token_obstacles(
         tok_layer = tok.layer_id or map_state.active_layer_id
         if tok_layer != shooter_layer:
             continue
-        # Same hex (incl. self already ignored)
+        # Same hex skip stays while hex_capacity is off (K15).
         if int(tok.q) == int(shooter.q) and int(tok.r) == int(shooter.r):
-            continue
+            from phoenix_command.geometry.placement import hex_capacity_geometric
+
+            if not hex_capacity_geometric(rules):
+                continue
+            eps = float(getattr(world, "eps_m", 1e-6) or 1e-6)
+            delta = token_center_m(tok, map_state) - token_center_m(shooter, map_state)
+            if delta.length() <= eps:
+                continue
         rt = (runtimes or {}).get(tid) or (runtimes or {}).get(tok.token_id)
         # Neighbor holstered / unarmed still obstructs via stance footprint (Arthur 14.12).
         center = token_center_m(tok, map_state)

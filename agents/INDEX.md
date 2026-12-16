@@ -52,7 +52,8 @@ PhoenixCommand/
 │   │   ├── primitives.py            # Vec2/Segment/Polygon, eps ≥ 0.01px quantum
 │   │   ├── spatial_index.py         # Hex buckets
 │   │   ├── world.py                 # GeoWorld.from_layer + cache key (revision, layer_id, grid)
-│   │   └── los.py                   # crossings_between (meters, world.eps_m)
+│   │   ├── los.py                   # crossings_between (meters, world.eps_m)
+│   │   └── placement.py             # can_stand / can_enter / can_rotate, token world position
 │   ├── simulations/                 # Combat resolution engine
 │   │   ├── combat_simulator.py
 │   │   ├── combat_simulator_utils.py
@@ -74,7 +75,7 @@ PhoenixCommand/
 |--------|------|------|
 | **gui** | `phoenix_command/gui/` | Character CRUD, combat dialogs, session host/join, combat zone DnD |
 | **session** | `phoenix_command/session/` | `GameState`, P2P sync, save/load, UI bridge |
-| **geometry** | `phoenix_command/geometry/` | Free-map primitives + `GeoWorld` (meters); chunk 1 — data only |
+| **geometry** | `phoenix_command/geometry/` | Free-map primitives + `GeoWorld` (meters); `placement.py` — body footprint / hex capacity |
 | **models** | `phoenix_command/models/` | `Character`, gear hierarchy, combat results, enums |
 | **simulations** | `phoenix_command/simulations/` | `CombatSimulator` API; called by dialogs and tests |
 | **tables** | `phoenix_command/tables/` | Encoded rule tables (accuracy, hit location, damage, healing) |
@@ -152,7 +153,7 @@ See [session-networking.md](session-networking.md) for connect flow and agent ti
 | `map_knockdown.py` | Map KD / recoil / second-shot aim onto `TokenCombatRuntime` |
 | `map_wounds.py` | Map incap, disables, CTP survival, HT/20 CA (§2.7–2.10 / §5.13) |
 | `map_fire_ac.py` | Confirm-shot AC gate; hip from firing stance (not aim AC) |
-| `map_route.py` | Multi-impulse route chain + A*; free/paid facing; AC estimate |
+| `map_route.py` | Multi-impulse route chain + A*; passability cache `(q,r,stance,facing)` + revision |
 | `shot_timing.py` | §5.7 MPC + §9.1 non-fire free actions |
 | `impulse_fire_queue.py` | §5.7 same-impulse deferred fire queue (MPC order) |
 | `grenade_fuse.py` | Cook-off / fuse remaining / consume gear |

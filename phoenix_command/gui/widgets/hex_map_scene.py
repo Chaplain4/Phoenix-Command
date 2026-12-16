@@ -554,7 +554,9 @@ class HexMapScene(QGraphicsScene):
                 continue
             if not is_in_bounds(token.q, token.r, grid):
                 continue
-            cx, cy = axial_to_pixel(token.q, token.r, grid)
+            from phoenix_command.geometry.placement import token_scene_center_px
+
+            cx, cy = token_scene_center_px(token, self.map_state)
             item = TokenGraphicsItem(
                 token,
                 grid.size,
@@ -608,7 +610,9 @@ class HexMapScene(QGraphicsScene):
             item.token.offset_y = 0.0
         item.token.q = q
         item.token.r = r
-        px, py = axial_to_pixel(q, r, grid)
+        from phoenix_command.geometry.placement import token_scene_center_px
+
+        px, py = token_scene_center_px(item.token, self.map_state)
         item.setPos(px - item.pixmap().width() / 2, py - item.pixmap().height() / 2)
         if item.token.token_id in self.token_state.placements:
             self.token_state.placements[item.token.token_id] = item.token

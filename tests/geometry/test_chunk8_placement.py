@@ -40,7 +40,6 @@ def _tok(tid: str, **kwargs) -> TokenPlacement:
 def _corridor_map(*, along_x: bool = True) -> MapState:
     """Two parallel geo walls 1.0 m apart around hex (2,2)."""
     grid = default_grid()
-    ms_tmp = MapState(grid=grid, layers=[MapLayer(id="ground")], active_layer_id="ground")
     cx, cy = axial_to_pixel(Q0, R0, grid)
     mpp = meters_per_px(grid)
     half = 0.5

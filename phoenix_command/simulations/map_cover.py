@@ -309,10 +309,10 @@ def _geo_los_enabled(ctx: "LosContext") -> bool:
 
 
 def _token_center_m(map_state: MapState, token: TokenPlacement, world):
-    from phoenix_command.gui.utils.hex_geometry import axial_to_pixel
+    from phoenix_command.geometry.placement import token_world_position_m
 
-    x, y = axial_to_pixel(token.q, token.r, map_state.grid)
-    return world.px_to_m(x, y)
+    del world
+    return token_world_position_m(token, map_state)
 
 
 def body_width_across_m(stance: str) -> float:

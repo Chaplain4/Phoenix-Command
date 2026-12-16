@@ -60,7 +60,9 @@
 
 ### `TokenPlacement`
 
-- `size` — диаметр в долях гекса (дефолт 0.35; несколько бойцов на 1 м гексе)
+- `size` — диаметр в долях гекса (дефолт 0.35; несколько бойцов на 1 м гексе, пока `hr.hex_capacity=off`)
+- `offset_x`, `offset_y` — метры от центра гекса; `+x` вправо, `+y` вниз. Нет ключей в JSON → 0. Уход из гекса сбрасывает offset. `TokenDialog` сохраняет offset, если гекс не менялся
+- `hr.body_footprint` (`off`/`on`) и `hr.hex_capacity` (`off`/`geometric`) по умолчанию `off`; ключи стоят перед `hr.lateral_occlusion`. Оба off — прежнее поведение и same-hex skip ствола
 - `scale_x`, `scale_y` — aspect относительно `size` (дефолт 1.0); bounding box clamp ≤ 1 гекс (`clamp_token_display_size`)
 - `facing` — 0–11 (шаг 30°); подписи в UI: углы `Corner E`, стороны — короткий компас (`N`, `SE`, …) для flat-top
 - `image_b64` — растр токена; в `TokenDialog` пресеты по фракциям (NATO / Militant / SWAT / Criminal / RF) × оружие (assault/rifle/smg/lmg/shotgun/rpg), свой файл или Clear

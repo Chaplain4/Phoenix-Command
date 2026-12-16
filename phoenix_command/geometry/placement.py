@@ -78,6 +78,21 @@ def hex_capacity_geometric(rules: dict[str, Any] | None) -> bool:
     return _rule(rules, "hr.hex_capacity") == "geometric"
 
 
+def token_scene_center_px(
+    placement: TokenPlacement,
+    map_state: MapState | None,
+) -> tuple[float, float]:
+    """Hex center plus offset in scene pixels. +x right, +y down."""
+    if map_state is None:
+        return float(placement.q), float(placement.r)
+    grid = map_state.grid
+    cx, cy = axial_to_pixel(placement.q, placement.r, grid)
+    mpp = meters_per_px(grid)
+    if mpp == 0:
+        return cx, cy
+    return cx + float(placement.offset_x) / mpp, cy + float(placement.offset_y) / mpp
+
+
 def token_world_position_m(
     placement: TokenPlacement,
     map_state: MapState | None,
