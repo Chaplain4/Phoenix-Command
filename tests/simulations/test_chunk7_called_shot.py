@@ -237,6 +237,32 @@ def test_called_head_hit_restricts_table1() -> None:
     assert location_regions(result.damage_result.location) == frozenset({"HEAD"})
 
 
+def test_t_part_clamped_when_table_would_exceed_body() -> None:
+    shooter = _char("Shooter", skill=10)
+    target = _char("Target")
+    params = _params(hr_aim_point="on", aim_region="CHEST")
+    rolls = iter((10, 40))
+
+    def _fake_threshold(_eal, _shot_type):
+        return next(rolls)
+
+    with patch(
+        "phoenix_command.simulations.called_shot.Table4AdvancedOddsOfHitting.get_hit_roll_threshold_4g",
+        side_effect=_fake_threshold,
+    ):
+        t_part, t_body, *_ = thresholds_for_called_shot(
+            shooter,
+            target,
+            m16a2,
+            8,
+            TargetExposure.STANDING_EXPOSED,
+            params,
+            "CHEST",
+        )
+    assert t_body == 10
+    assert t_part == 10
+
+
 def test_table1_region_none_keeps_raw_signature() -> None:
     random.seed(1)
     a = Table1AdvancedDamageHitLocation.get_hit_location(
