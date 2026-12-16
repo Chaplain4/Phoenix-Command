@@ -27,8 +27,13 @@ ShotDialog
       1. CombatSimulatorUtils.calculate_eal()           # Tables 4A–4E (book Auto Width), BA cap, 4D binary max-aim
       2. Table4AdvancedOddsOfHitting.get_hit_roll_threshold_4g(eal, ShotType.SINGLE)  # 0..99 or None; odds = (thr+1)%
       3. random roll → hit if thr is not None and roll <= thr
+         Default / `CENTER_MASS` / `hr.aim_point=off`: RAW Table 4G → Table 1 (even if a preview names a body part).
+         Called (`hr.aim_point=on` and region ≠ CENTER_MASS): one d100 vs `T_part` / `T_body`
+         (`size_part_eff = size_exposure + (size_part_row − size_STANDING)`).
+         `roll ≤ T_part` → that region; `T_part < roll ≤ T_body` → `aim_drift` tables or miss if `hr.aim_drift=off`;
+         `roll > T_body` → miss. Preview numbers are host-only; guests display host `called` / `aim_region`.
       4. On hit: CombatSimulatorUtils.process_hit():
-           a. Table1AdvancedDamageHitLocation.get_hit_location()
+           a. Table1AdvancedDamageHitLocation.get_hit_location() (optional `force_hit_region` after called/drift)
            b. ammo.get_pen() / get_dc(); intervening cover PF (manual or map geometry)
            c. Armor.process_hit() per layer → blunt or reduced EPEN
            d. AdvancedDamageCalculator.calculate_damage() OR Table9ABluntDamage
@@ -55,7 +60,9 @@ Map fire also applies KD/recoil/last-shot hex to `TokenCombatRuntime` (`map_knoc
 
 `clear_aim_state` on: fire/confirm, target change, move, stance/brace/look-over-cover, reload/cycle/select weapon, grenade pick/arm, free Duck, `duck_from_firing`, `change_weapon_ready`, draw/grab/pickup. Aim persists across impulses if uninterrupted.
 
-**Aim gate (chunk 6):** Aim AC banks only in `shouldered` / `pistol_extended` (`can_accumulate_aim` / `ReadyPose.allows_aim_bank`). Outside those poses `_apply_aim` refuses with `ready_not_aiming` and spends 0 AC; the Aim menu item is omitted. Preview `build_map_shot_context` and Confirm `plan_fire_ac` force **Aim time 1** outside aiming ready even if a leftover bank or a raised preview Aim spin survived an old session. `sync_preview_from_plan` writes that effective Aim time before resolve. Fire from `high_ready` / pistol high-ready stays legal; Table 4B Hip −6 / One Hand −4 still apply.
+**Aim gate (chunk 6):** Aim AC banks only in `shouldered` / `pistol_extended` (`can_accumulate_aim` / `ReadyPose.allows_aim_bank`). Outside those poses `_apply_aim` refuses with `ready_not_aiming` and spends 0 AC; the Aim menu item is omitted. Preview `build_map_shot_context` and Confirm `plan_fire_ac` force **Aim time 1** outside aiming ready even if a leftover bank or a raised preview Aim spin survived an old session. `sync_preview_from_plan` writes that effective Aim time before resolve. Fire from `high_ready` / pistol high-ready stays legal; Table 4B Hip −6 / One Hand −4 still apply. `change_weapon_ready` keeps `interrupt_aim=True`, so a leftover bank on `high_ready` clears when entering `shouldered`.
+
+**Called shot / silhouette drift (chunk 7):** House rules default **`hr.aim_point=off`**, **`hr.aim_drift=off`** (`tables` only when explicitly on). Missing keys stay RAW. `hr.aim_drift_sigma` default `rho`; `hr.aim_drift_bins` default `geometric`. Silhouettes use geometric `θ` (`relative_azimuth_deg`), not Table 1 left/right labels. Table 1 side labels: shooter south of an east-facing target → `right_side`. Visible part `< 50 cm²` → `aim_unavailable`. Schema/model mismatch forces drift off for the session. `hr.stray_rounds=simple` logs a silhouette-miss stray **candidate** only (full Z30 is chunk 9). Runtime tables: `data/drift_tables.json` + `data/silhouettes/` (`tools/gen_drift_tables.py` offline).
 
 ### Duck (two actions)
 
