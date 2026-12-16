@@ -10,13 +10,13 @@ HOUSE_RULE_DEFAULTS: dict[str, str] = {
     "hr.weapon_sweep": "block",
     "hr.token_obstacles": "all",
     "hr.ready_positions": "on",
-    "hr.lateral_occlusion": "on",
     # Slice 2 defaults stay off until QA of chunk 7 and a later Arthur decision.
     "hr.aim_point": "off",
     "hr.aim_drift": "off",
     "hr.aim_drift_sigma": "rho",
     "hr.aim_drift_bins": "geometric",
     "hr.stray_rounds": "off",
+    "hr.lateral_occlusion": "on",
 }
 
 # Allowed values per known key (unknown → ValueError, same path for sweep/ready).
