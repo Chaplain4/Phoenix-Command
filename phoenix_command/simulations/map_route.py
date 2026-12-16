@@ -28,6 +28,22 @@ METER_SCALE = 0.5
 FREE_FACING_STEPS = 2
 MAX_FACING_PER_ACTION = 4  # 120°
 
+# Passability cache: (q, r, stance, facing, revision) → bool.
+_PASSABILITY_REVISION = 0
+_PASS_CACHE: dict[tuple, bool] = {}
+
+
+def passability_revision() -> int:
+    return int(_PASSABILITY_REVISION)
+
+
+def bump_passability_revision() -> int:
+    """Invalidate A* / hover passability after tokens, doors, or house rules change."""
+    global _PASSABILITY_REVISION
+    _PASSABILITY_REVISION += 1
+    _PASS_CACHE.clear()
+    return _PASSABILITY_REVISION
+
 
 def hex_movement_scale(meters_per_hex: float) -> float:
     """Convert Table 7A rule-hex cost to map-hex AC (1 rule hex = 2 m)."""
@@ -138,15 +154,36 @@ def _passable(
     from_r: int | None = None,
     orientation: str = "flat",
     grid: HexGridConfig | None = None,
+    stance: str = "standing",
+    facing: int = 0,
+    stand_ok: Callable[[int, int, str, int], bool] | None = None,
+    cache_tag: str = "",
 ) -> bool:
+    key = (
+        int(q),
+        int(r),
+        str(stance or "standing"),
+        int(facing) % 12,
+        int(_PASSABILITY_REVISION),
+        None if from_q is None else int(from_q),
+        None if from_r is None else int(from_r),
+        str(cache_tag),
+    )
+    cached = _PASS_CACHE.get(key)
+    if cached is not None:
+        return cached
+    ok = True
     if grid is not None and not is_in_bounds(q, r, grid):
-        return False
-    if hex_blocks_destination(layer, q, r):
-        return False
-    if from_q is not None and from_r is not None:
+        ok = False
+    elif hex_blocks_destination(layer, q, r):
+        ok = False
+    elif from_q is not None and from_r is not None:
         if edge_blocks_movement(layer, from_q, from_r, q, r, orientation):
-            return False
-    return True
+            ok = False
+    if ok and stand_ok is not None and not stand_ok(q, r, stance, facing):
+        ok = False
+    _PASS_CACHE[key] = ok
+    return ok
 
 
 def facing_steps_for_move(
@@ -180,6 +217,8 @@ def append_adjacent_hex(
     orientation: str = "flat",
     meters_per_hex: float = 1.0,
     grid: HexGridConfig | None = None,
+    stand_ok: Callable[[int, int, str, int], bool] | None = None,
+    cache_tag: str = "",
 ) -> tuple[list[dict], int, str | None]:
     """
     Append facing + hex step for one adjacent move.
@@ -197,6 +236,10 @@ def append_adjacent_hex(
         from_r=from_r,
         orientation=orientation,
         grid=grid,
+        stance=stance,
+        facing=from_facing,
+        stand_ok=stand_ok,
+        cache_tag=cache_tag,
     ):
         return route, from_facing, "Hex blocked"
     desired = direction_index_to_facing(dir_idx, orientation)
@@ -271,6 +314,8 @@ def pathfind_to(
     meters_per_hex: float = 1.0,
     grid: HexGridConfig | None = None,
     edge_ok: Callable[[int, int, int, int], bool] | None = None,
+    stand_ok: Callable[[int, int, str, int], bool] | None = None,
+    cache_tag: str = "",
 ) -> tuple[list[dict], str | None]:
     """A* pathfind; returns route steps (with facing) or error.
 
@@ -279,6 +324,8 @@ def pathfind_to(
     """
     if (start_q, start_r) == (dest_q, dest_r):
         return [], None
+    if stand_ok is not None and not stand_ok(dest_q, dest_r, stance, start_facing):
+        return [], "No path found"
     if not _passable(
         layer,
         dest_q,
@@ -287,6 +334,10 @@ def pathfind_to(
         from_r=start_r,
         orientation=orientation,
         grid=grid,
+        stance=stance,
+        facing=start_facing,
+        stand_ok=stand_ok,
+        cache_tag=cache_tag,
     ):
         # Destination itself blocked (obstacle/hex-wall); edge from start checked in expand
         if hex_blocks_destination(layer, dest_q, dest_r):
@@ -338,6 +389,10 @@ def pathfind_to(
                 from_r=r,
                 orientation=orientation,
                 grid=grid,
+                stance=stance,
+                facing=facing,
+                stand_ok=stand_ok,
+                cache_tag=cache_tag,
             ):
                 continue
             if edge_ok is not None and not edge_ok(q, r, nq, nr):

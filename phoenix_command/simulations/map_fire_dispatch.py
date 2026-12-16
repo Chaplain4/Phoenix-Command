@@ -1105,6 +1105,8 @@ def _finalize_map_runtime(
     characters: dict[str, Character] | None = None,
     abs_impulse: int = 0,
     event_mpc: float | None = None,
+    map_state: MapState | None = None,
+    ctx: LosContext | None = None,
 ) -> MapFireOutcome:
     if not runtime:
         return outcome
@@ -1120,6 +1122,30 @@ def _finalize_map_runtime(
             abs_impulse,
             event_mpc=event_mpc,
         )
+    from phoenix_command.geometry.placement import (
+        body_footprint_on,
+        fit_forced_prone,
+        hex_capacity_geometric,
+    )
+    from phoenix_command.simulations import map_route
+
+    rules = dict(ctx.house_rules) if ctx is not None and ctx.house_rules is not None else {}
+    if body_footprint_on(rules) or hex_capacity_geometric(rules):
+        for tid, tok in tokens.placements.items():
+            rt = runtime.get(tid)
+            if rt is None or str(getattr(rt, "stance", "")) != "prone":
+                continue
+            warn = fit_forced_prone(
+                tok,
+                map_state,
+                tokens=tokens.placements,
+                runtimes=runtime,
+                rules=rules,
+                revision=map_route.passability_revision(),
+            )
+            if warn:
+                outcome.messages.append(f"{warn}: {tid}")
+        map_route.bump_passability_revision()
     sid = preview.shooter_token_id
     shooter_rt = runtime.get(sid)
     if shooter_rt is None:
@@ -1175,6 +1201,8 @@ def dispatch_map_fire(
             characters,
             abs_impulse,
             event_mpc=event_mpc,
+            map_state=map_state,
+            ctx=ctx,
         )
 
     if kind in ("grenade", "agl", "explosive"):
@@ -1599,6 +1627,28 @@ def apply_pending_blast_damage(
         apply_shot_wounds(
             results, tokens, runtime, characters, abs_impulse, event_mpc=event_mpc
         )
+        from phoenix_command.geometry.placement import (
+            body_footprint_on,
+            fit_forced_prone,
+            hex_capacity_geometric,
+        )
+        from phoenix_command.simulations import map_route
+
+        rules = dict(ctx.house_rules) if ctx.house_rules is not None else {}
+        if body_footprint_on(rules) or hex_capacity_geometric(rules):
+            for tid, tok in tokens.placements.items():
+                rt = token_runtime.get(tid)
+                if rt is None or str(getattr(rt, "stance", "")) != "prone":
+                    continue
+                fit_forced_prone(
+                    tok,
+                    map_state,
+                    tokens=tokens.placements,
+                    runtimes=token_runtime,
+                    rules=rules,
+                    revision=map_route.passability_revision(),
+                )
+            map_route.bump_passability_revision()
     return results
 
 

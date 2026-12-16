@@ -42,6 +42,7 @@ from phoenix_command.gui.utils.hex_geometry import (
     axial_to_pixel,
     clamp_token_display_size,
     degrees_to_facing,
+    hex_corners,
     is_in_bounds,
     nearest_edge,
     pixel_to_axial,
@@ -2138,6 +2139,36 @@ class HexMapView(QWidget):
             max_free_deg=max_free_f,
             blocked=True,
         )
+
+    def show_nack_hex(self, payload: dict) -> None:
+        """Guest Z10: highlight the hex named in a no_room_in_hex NACK."""
+        from PyQt6.QtGui import QPolygonF
+        from PyQt6.QtWidgets import QGraphicsPolygonItem
+
+        self.clear_sweep_overlay()
+        blocked = payload.get("blocked_by") or []
+        hex_key = None
+        for item in blocked:
+            text = str(item)
+            if "," in text and ":" not in text:
+                hex_key = text
+                break
+        if not hex_key:
+            return
+        try:
+            q_s, r_s = hex_key.split(",", 1)
+            q, r = int(q_s), int(r_s)
+        except (TypeError, ValueError):
+            return
+        grid = self._scene.map_state.grid
+        corners = hex_corners(q, r, grid)
+        poly = QPolygonF([QPointF(x, y) for x, y in corners])
+        mark = QGraphicsPolygonItem(poly)
+        mark.setPen(QPen(QColor(220, 40, 40, 230), 2))
+        mark.setBrush(QBrush(QColor(220, 40, 40, 70)))
+        mark.setZValue(80)
+        self._scene.addItem(mark)
+        self._sweep_overlay_items.append(mark)
 
     def _refresh_route_overlay(self) -> None:
         from PyQt6.QtWidgets import QGraphicsEllipseItem, QGraphicsLineItem

@@ -144,8 +144,18 @@ def _exact_then_eps_hit_segment(poly: list[Vec2], wall: Segment, eps: float) -> 
     return False
 
 
+def _aabb(pts: list[Vec2]) -> tuple[float, float, float, float]:
+    xs = [p.x for p in pts]
+    ys = [p.y for p in pts]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
 def _polygons_overlap(a: list[Vec2], b: list[Vec2], eps: float) -> bool:
     if len(a) < 3 or len(b) < 3:
+        return False
+    ax0, ay0, ax1, ay1 = _aabb(a)
+    bx0, by0, bx1, by1 = _aabb(b)
+    if ax1 < bx0 - eps or bx1 < ax0 - eps or ay1 < by0 - eps or by1 < ay0 - eps:
         return False
     tiny = GEO_EPS_MIN_M
     pa, pb = Polygon(tuple(a)), Polygon(tuple(b))
@@ -565,6 +575,58 @@ def candidate_offsets(
             out.append((ox, oy))
         k += 1
     return out
+
+
+def fit_forced_prone(
+    placement: TokenPlacement,
+    map_state: MapState | None,
+    *,
+    facing: int | None = None,
+    tokens: dict[str, TokenPlacement] | None = None,
+    runtimes: dict | None = None,
+    rules: dict[str, Any] | None = None,
+    revision: int = 0,
+) -> str | None:
+    """Keep stance prone; pick an offset or return ``prone_no_fit``."""
+    if not body_footprint_on(rules) and not hex_capacity_geometric(rules):
+        return None
+    face = int(placement.facing if facing is None else facing)
+    if can_stand(
+        placement,
+        map_state,
+        stance="prone",
+        facing=face,
+        tokens=tokens,
+        runtimes=runtimes,
+        rules=rules,
+        revision=revision,
+    ):
+        return None
+    picked = pick_offset(
+        placement,
+        map_state,
+        stance="prone",
+        facing=face,
+        tokens=tokens,
+        runtimes=runtimes,
+        rules=rules,
+        revision=revision,
+    )
+    if picked is None:
+        return "prone_no_fit"
+    placement.offset_x, placement.offset_y = picked
+    if can_stand(
+        placement,
+        map_state,
+        stance="prone",
+        facing=face,
+        tokens=tokens,
+        runtimes=runtimes,
+        rules=rules,
+        revision=revision,
+    ):
+        return None
+    return "prone_no_fit"
 
 
 def pick_offset(

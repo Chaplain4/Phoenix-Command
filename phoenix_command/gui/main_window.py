@@ -590,6 +590,8 @@ class MainWindow(QMainWindow):
                     self.hex_map_view.show_nack_sweep_arc(message.payload)
                 elif hasattr(self, "hex_map_view"):
                     self.hex_map_view.clear_sweep_overlay()
+                    if code == "no_room_in_hex":
+                        self.hex_map_view.show_nack_hex(message.payload)
                 return
             new_state = apply_message_to_state(self._game_bridge.state, message)
             self._game_bridge.apply_remote_state(new_state, self)
