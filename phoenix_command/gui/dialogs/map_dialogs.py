@@ -789,6 +789,8 @@ class TokenDialog(QDialog):
         self._layer_id = tok.layer_id
         self._q = tok.q
         self._r = tok.r
+        self._offset_x = float(getattr(tok, "offset_x", 0.0) or 0.0)
+        self._offset_y = float(getattr(tok, "offset_y", 0.0) or 0.0)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
@@ -865,6 +867,8 @@ class TokenDialog(QDialog):
             scale_y=self._scale_y,
             side_id=self.side_edit.text(),
             controlled_by=self.control_combo.currentData(),
+            offset_x=float(getattr(self, "_offset_x", 0.0) or 0.0),
+            offset_y=float(getattr(self, "_offset_y", 0.0) or 0.0),
         )
 
 

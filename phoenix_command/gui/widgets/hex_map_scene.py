@@ -603,6 +603,9 @@ class HexMapScene(QGraphicsScene):
         q, r = pixel_to_axial(cx, cy, grid)
         if not is_in_bounds(q, r, grid):
             q, r = item.token.q, item.token.r
+        if int(q) != int(item.token.q) or int(r) != int(item.token.r):
+            item.token.offset_x = 0.0
+            item.token.offset_y = 0.0
         item.token.q = q
         item.token.r = r
         px, py = axial_to_pixel(q, r, grid)

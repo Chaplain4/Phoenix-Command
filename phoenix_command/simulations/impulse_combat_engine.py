@@ -1245,6 +1245,8 @@ class ImpulseCombatEngine:
 
         shot_timing.record_ac_spend(rt, spend)
         if rt.move_progress >= 1.0 - 1e-9:
+            placement.offset_x = 0.0
+            placement.offset_y = 0.0
             placement.q = target_q
             placement.r = target_r
             # Book §2.3: up to 60° (2 facing steps) free per entered hex.

@@ -1359,6 +1359,9 @@ class HexMapView(QWidget):
             q, r = pixel_to_axial(state.cx, state.cy, grid)
             if not is_in_bounds(q, r, grid):
                 q, r = token.q, token.r
+            if int(q) != int(token.q) or int(r) != int(token.r):
+                token.offset_x = 0.0
+                token.offset_y = 0.0
             token.q = q
             token.r = r
             self._scene.token_state.placements[token.token_id] = token
@@ -1390,6 +1393,8 @@ class HexMapView(QWidget):
             token.q = q
             token.r = r
             token.layer_id = layer.id
+            token.offset_x = 0.0
+            token.offset_y = 0.0
             self._scene.token_state.placements[token.token_id] = token
             self._rebuild_scene()
             self.map_changed.emit()

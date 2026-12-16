@@ -26,6 +26,9 @@ class TokenPlacement:
     scale_y: float = 1.0
     side_id: str = ""
     controlled_by: str | None = None  # player_id; None = host-only / unassigned
+    # Meters from hex center. +x right, +y down (scene axes). Missing JSON → 0.
+    offset_x: float = 0.0
+    offset_y: float = 0.0
 
     def to_dict(self) -> dict:
         return {
@@ -45,6 +48,8 @@ class TokenPlacement:
             "scale_y": self.scale_y,
             "side_id": self.side_id,
             "controlled_by": self.controlled_by,
+            "offset_x": float(self.offset_x),
+            "offset_y": float(self.offset_y),
         }
 
     @classmethod
@@ -68,6 +73,8 @@ class TokenPlacement:
             scale_y=float(data.get("scale_y", 1.0)),
             side_id=data.get("side_id", ""),
             controlled_by=data.get("controlled_by"),
+            offset_x=float(data.get("offset_x", 0.0) or 0.0),
+            offset_y=float(data.get("offset_y", 0.0) or 0.0),
         )
 
 
