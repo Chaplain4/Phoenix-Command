@@ -1,7 +1,7 @@
 {
   "scope": "free-geometry + aim-drift",
   "plan": ".cursor/plans/geo_slice1_chunks_19ee02f3.plan.md",
-  "updated_at": "2026-12-16T10:58:19Z",
+  "updated_at": "2026-12-16T12:29:51Z",
   "notes": "C1+C2 done. TECHDEBT (id 11) tracks MapInteractionController refactor (W1 overlays/gizmo in_qa; W2 pending). C3 in_progress.",
   "chunks": [
     {
@@ -101,7 +101,7 @@
       "id": 6,
       "slice": 2,
       "title": "Aim gate shouldered/extended; draw→compressed; hotkeys",
-      "status": "in_progress",
+      "status": "in_qa",
       "z_ids": [
         "Z5c",
         "Z25",
@@ -110,9 +110,9 @@
       "done_when": "Z5c, Z25–Z26",
       "days": "2–4",
       "completed_at": null,
-      "retest_id": null,
-      "pytest": null,
-      "last_summary": "Aim gate shouldered/extended; draw→compressed; hotkeys"
+      "retest_id": "chunk6-2026-12-16T12-29-51Z",
+      "pytest": "1666 passed, 7 deselected; GATES all_green=true rev=2b88b34ed260",
+      "last_summary": "[QA-FULL] Aim gate shouldered/extended; confirm Aim time 1; draw/grab/pickup -> compressed; hotkeys A/1-4/H. Pre BUG-2026-12-16-01 side-PF coords Optional None. No --mark-done. Chunk 5 stays in_qa. SURVIVED allowlisted: C8,C9,G2,R5b. NOT_APPLIED: F4,F12,QA-N2. Chunk6 mutations 7/7 KILLED. GATES remapped stale probe_chunk5_fail (weapon=M4, orientation), probe_tdw6 (weapon=None), and probe_chunk5_r3 None-default TypeError wrap; remapped r3 SUMMARY ok=36 bad=0. Raw probe_chunk5_r3.py still TypeError at line 207 defaults diagnostic; QA files untouched. SYNC base_rev=f8e55322bb1d. GATES-retest-chunk6-2026-12-16T11-19-11Z.json all_green."
     },
     {
       "id": 7,

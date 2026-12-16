@@ -1,7 +1,7 @@
 # Free-geometry / aim-drift — progress
 
 Plan: `.cursor/plans/geo_slice1_chunks_19ee02f3.plan.md`  
-Updated: `2026-12-16T10:58:19Z`
+Updated: `2026-12-16T12:29:51Z`
 
 C1+C2 done. TECHDEBT (id 11) tracks MapInteractionController refactor (W1 overlays/gizmo in_qa; W2 pending). C3 in_progress.
 
@@ -16,7 +16,7 @@ C1+C2 done. TECHDEBT (id 11) tracks MapInteractionController refactor (W1 overla
 | **3** | 1 | ✅ `done` | weapon/body sweep + ready; Hip−6 / OneHand−4; block default | Z4, Z5a, Z5b, Z13, Z14, Z15, Z16, Z31 | sweep + change_weapon_ready + 4B penalties; corridor golden; no Aim gate / draw→compressed | `chunk3-2026-12-14T14-44-13Z` |
 | **4** | 1 | ✅ `done` | token obstacles + NACK + arc + race; gates ×10 | Z19, Z22, Z23, Z24, Z32 | Z19, Z22–Z24, Z32 | `chunk4-2026-12-15T09-24-17Z` |
 | **5** | 2 | 🔎 `in_qa` | Look/Fire Around + side PF | Z17 | Z17 | `chunk5-2026-12-16T08-33-49Z` |
-| **6** | 2 | 🔧 `in_progress` | Aim gate shouldered/extended; draw→compressed; hotkeys | Z5c, Z25, Z26 | Z5c, Z25–Z26 | `—` |
+| **6** | 2 | 🔎 `in_qa` | Aim gate shouldered/extended; draw→compressed; hotkeys | Z5c, Z25, Z26 | Z5c, Z25–Z26 | `chunk6-2026-12-16T12-29-51Z` |
 | **7** | 2 | ⏳ `pending` | called + silhouette drift; left/right fix or θ | Z43, Z44, Z45, Z46, Z47, Z48, Z49, Z50, Z51, Z52, Z53, Z54 | Z43–Z54, A1–A17; left/right fixed before start | `—` |
 | **8** | 3 | ⏳ `pending` | offset + hex capacity | Z6, Z7, Z9, Z10 | Z6–Z7, Z9–Z10 | `—` |
 | **9** | 3 | ⏳ `pending` | friendly fire + stray simple | Z18, Z30 | Z18, Z30 (not Z50) | `—` |
