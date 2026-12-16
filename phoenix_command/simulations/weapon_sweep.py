@@ -102,6 +102,7 @@ def _with_token_obstacles(
     if not tokens:
         return world
     from phoenix_command.geometry.body import footprint_polygon_m, footprint_segments
+    from phoenix_command.geometry.placement import hex_capacity_geometric
     from phoenix_command.simulations.map_cover import stance_height_range
 
     ignore = set(ignore_token_ids or ())
@@ -111,23 +112,8 @@ def _with_token_obstacles(
     body_polys: dict[str, tuple[list, float, float]] = dict(
         getattr(world, "body_polygons", None) or {}
     )
-    for tid, tok in tokens.items():
-        if tid in ignore or tok.token_id in ignore:
-            continue
-        tok_layer = tok.layer_id or map_state.active_layer_id
-        if tok_layer != shooter_layer:
-            continue
-        # Same hex skip stays while hex_capacity is off (K15).
-        if int(tok.q) == int(shooter.q) and int(tok.r) == int(shooter.r):
-            from phoenix_command.geometry.placement import hex_capacity_geometric
 
-            if not hex_capacity_geometric(rules):
-                continue
-            eps = float(getattr(world, "eps_m", 1e-6) or 1e-6)
-            delta = token_center_m(tok, map_state) - token_center_m(shooter, map_state)
-            if delta.length() <= eps:
-                continue
-        rt = (runtimes or {}).get(tid) or (runtimes or {}).get(tok.token_id)
+    def _add_body(tok: TokenPlacement, rt: TokenCombatRuntime | None) -> None:
         # Neighbor holstered / unarmed still obstructs via stance footprint (Arthur 14.12).
         center = token_center_m(tok, map_state)
         facing = facing_to_radians(int(tok.facing))
@@ -135,9 +121,26 @@ def _with_token_obstacles(
         poly = footprint_polygon_m(center, facing, stance)
         z_low, z_high = stance_height_range(stance)
         body_polys[str(tok.token_id)] = (list(poly), float(z_low), float(z_high))
-        segs.extend(
-            footprint_segments(tok.token_id, center, facing, stance)
-        )
+        segs.extend(footprint_segments(tok.token_id, center, facing, stance))
+
+    for tid, tok in tokens.items():
+        if tid in ignore or tok.token_id in ignore:
+            continue
+        tok_layer = tok.layer_id or map_state.active_layer_id
+        if tok_layer != shooter_layer:
+            continue
+        rt = (runtimes or {}).get(tid) or (runtimes or {}).get(tok.token_id)
+        same_hex = int(tok.q) == int(shooter.q) and int(tok.r) == int(shooter.r)
+        if same_hex and hex_capacity_geometric(rules):
+            eps = float(getattr(world, "eps_m", 1e-6) or 1e-6)
+            delta = token_center_m(tok, map_state) - token_center_m(shooter, map_state)
+            if delta.length() > eps:
+                _add_body(tok, rt)
+                continue
+        # Same hex (incl. self already ignored)
+        if int(tok.q) == int(shooter.q) and int(tok.r) == int(shooter.r):
+            continue
+        _add_body(tok, rt)
     if len(segs) == len(world.segments) and not body_polys:
         return world
     # Shallow copy with extended segments (do not mutate cached GeoWorld)
