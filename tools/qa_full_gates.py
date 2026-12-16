@@ -15,11 +15,16 @@ import re
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from qa_bridge_paths import bridge_root, ensure_layout  # noqa: E402
+from qa_mutations_parallel import (  # noqa: E402
+    mutation_workers,
+    run_mutations_parallel,
+)
 
 _REPO = Path(__file__).resolve().parents[1]
 _BASELINE = _REPO / "tests" / "geometry" / "baselines" / "los_pf_parity_v3.json"
@@ -266,6 +271,27 @@ def _find_base_rev(explicit: str | None) -> str:
     return ""
 
 
+def _remap_stale_probe_source(raw: str) -> str:
+    """Adapt throw-away probe copies to current required kwargs / dropped shim.
+
+    Does not edit QA files on the bridge. Product APIs stay strict.
+    """
+    text = raw
+    text = text.replace(
+        'filter_ids_by_los(s, ["t"], toks, ms, rtd, None, ctx=ON)',
+        'filter_ids_by_los(s, ["t"], toks, ms, rtd, None, ctx=ON, weapon=M4)',
+    )
+    text = text.replace(
+        'filter_ids_by_los(s, ["t"], tokens, ms, {}, _ammo(), ctx=ctx)',
+        'filter_ids_by_los(s, ["t"], tokens, ms, {}, _ammo(), ctx=ctx, weapon=None)',
+    )
+    text = text.replace(
+        'column_crossings=cols1, orientation="rear", lateral_table4e=""',
+        'column_crossings=cols1, lateral_table4e=""',
+    )
+    return text
+
+
 def _remap_mutations_script(raw: str, *, repo_posix: str, py_posix: str) -> str:
     """Remap QA mutation script REPO/PY hardcodes for local Windows host."""
     remapped = (
@@ -341,19 +367,15 @@ def _run_one_mutations_script(
         py_posix=Path(py).as_posix(),
     )
     wrapper.write_text(remapped, encoding="utf-8", newline="\n")
-    env = dict(os.environ)
-    env["QT_QPA_PLATFORM"] = "offscreen"
     try:
-        proc = subprocess.run(
-            [py, str(wrapper)],
-            cwd=str(_REPO),
-            env=env,
-            capture_output=True,
-            text=True,
+        body = run_mutations_parallel(
+            script_text=remapped,
+            repo=_REPO,
+            py=py,
+            workers=mutation_workers(),
         )
-        body = (proc.stdout or "") + (proc.stderr or "")
-    except OSError as exc:
-        body = f"OSError: {exc}\n"
+    except Exception as exc:  # noqa: BLE001 — surface runner errors in GATES log
+        body = f"RUNNER_ERROR: {exc}\n"
     out_log.write_text(header + body, encoding="utf-8", errors="replace")
     killed, _survived_raw, survived_blocking, not_applied = _count_mutation_outcomes(
         body
@@ -381,6 +403,11 @@ def _run_qa_mutations_step(
             log_dir / "mutations_qa_chunk5.out.txt",
         ),
         (
+            bridge / "qa-probes-add-chunk5" / "mutations_qa_chunk5_fail.py",
+            log_dir / "mutations_qa_chunk5_fail_local.py",
+            log_dir / "mutations_qa_chunk5_fail.out.txt",
+        ),
+        (
             bridge / "qa-probes-add-chunk4" / "mutations_qa_chunk4.py",
             log_dir / "mutations_qa_chunk4_local.py",
             log_dir / "mutations_qa_chunk4.out.txt",
@@ -402,6 +429,10 @@ def _run_qa_mutations_step(
         not_applied += n
         bodies.append(f"=== {src.name} ===\n{body}")
 
+    (log_dir / "mutations.txt").write_text(
+        "\n".join(bodies), encoding="utf-8", errors="replace"
+    )
+
     total = killed + survived + not_applied
     rc = 0
     if survived > 0 or total == 0:
@@ -420,7 +451,11 @@ def _run_qa_mutations_step(
         rel_log = str(log_dir / "mutations_qa_chunk4.out.txt")
     return {
         "name": "qa_mutations",
-        "cmd": "mutations_qa_chunk5.py + mutations_qa_chunk4.py + mutations_qa_chunk3c.py (local remap)",
+        "cmd": (
+            "mutations_qa_chunk5.py + mutations_qa_chunk5_fail.py + "
+            "mutations_qa_chunk4.py + mutations_qa_chunk3c.py "
+            f"(parallel workers={mutation_workers()})"
+        ),
         "rc": rc,
         "summary": summary,
         "secs": round(time.perf_counter() - started, 3),
@@ -497,20 +532,50 @@ def build_gates(
         }
     )
 
-    # probes
+    # probes (independent scripts; pool after sequential pytest/perf/ruff)
     if not skip_probes:
         probes_root = bridge / "qa-probes"
-        for name, script in _discover_probe_scripts(bridge):
-            env = {"PYTHONPATH": str(probes_root)}
-            steps.append(
-                _run_step(
-                    name,
-                    [py, str(script)],
-                    log_dir=log_dir,
-                    env=env,
-                    cwd=_REPO,
+        probe_jobs = _discover_probe_scripts(bridge)
+        probe_workers = min(4, os.cpu_count() or 1)
+        probe_results: dict[int, dict] = {}
+
+        def _one_probe(item: tuple[int, str, Path]) -> tuple[int, dict]:
+            idx, name, script = item
+            env = {
+                "PYTHONPATH": os.pathsep.join(
+                    [str(probes_root), str(script.parent)]
                 )
+            }
+            run_path = script
+            if script.is_file():
+                raw = script.read_text(encoding="utf-8")
+                remapped = _remap_stale_probe_source(raw)
+                if remapped != raw:
+                    run_path = log_dir / f"{name}_local.py"
+                    run_path.write_text(remapped, encoding="utf-8", newline="\n")
+            return idx, _run_step(
+                name,
+                [py, str(run_path)],
+                log_dir=log_dir,
+                env=env,
+                cwd=_REPO,
             )
+
+        if probe_workers <= 1 or len(probe_jobs) <= 1:
+            for i, (name, script) in enumerate(probe_jobs):
+                _, step = _one_probe((i, name, script))
+                probe_results[i] = step
+        else:
+            with ThreadPoolExecutor(max_workers=probe_workers) as pool:
+                futs = [
+                    pool.submit(_one_probe, (i, name, script))
+                    for i, (name, script) in enumerate(probe_jobs)
+                ]
+                for fut in as_completed(futs):
+                    idx, step = fut.result()
+                    probe_results[idx] = step
+        for i in range(len(probe_jobs)):
+            steps.append(probe_results[i])
 
     # QA mutations from bridge (throwaway copies; do not edit QA scripts)
     steps.append(_run_qa_mutations_step(bridge=bridge, log_dir=log_dir, rev=rev, py=py))

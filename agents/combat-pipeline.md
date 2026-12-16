@@ -160,8 +160,9 @@ Preview fields: `target_token_ids`, `secondary_by_primary`, `aim_q/r`, `arc_of_f
 ### §5.5 Lateral occlusion / intervening cover (chunk 5 FAIL fixes)
 
 - **Mixed blocked + nonblocking** (`n_visible==0`): `blocked=True` only when all three columns are `blocked`. If any column is `nonblocking` (PEN > PF), return nonblocking-style analysis (`through_cover`, full stance exposures, `lateral_table4e=None`). Optical `visibility_fraction` stays `0.0` (no clear band); ballistic shootability follows nonblocking / center-off parity.
-- **Side-band PF**: `cover_pf_for_location` uses L/C/R column lists only when `lateral_table4e` is `fire_around` / `look_around`. Empty column list → PF 0 (key presence, not truthiness). Agreed columns / `hr.lateral_occlusion=off` → center-ray PF.
-- **Hit-location → column**: angle map — anatomical left (facing+90°) dotted with fire-line left normal; `>±0.38` → L/R else C. Passes `target_facing` + shooter/target qr + `grid` (not string orientation alone).
-- **Geo ray origin**: muzzle tip from `weapon_segment` (ready + stance); hex center only when holstered / no segment / grenade `source_height`. Independent of `hr.ready_positions` (Table 4B ALM only).
+- **Side-band PF**: `cover_pf_for_location` uses L/C/R column lists only when `lateral_table4e` is `fire_around` / `look_around`. Empty column list → PF 0 (key presence, not truthiness). Agreed columns / `hr.lateral_occlusion=off` → center-ray PF. Angle kwargs are required for side-band PF; missing coords are not filled with zeros.
+- **Hit-location → column**: angle map — anatomical left (facing+90°) dotted with fire-line left normal; `>±0.38` → L/R else C. Passes `target_facing` + shooter/target qr + `grid`. Legacy orientation-string shim removed.
+- **Geo ray origin**: muzzle tip from `weapon_segment` (ready + stance); hex center only when holstered / no segment / grenade `source_height`. Independent of `hr.ready_positions` (Table 4B ALM only). Preview (`build_map_shot_context`) and fire (`filter_ids_by_los` / `_params_for_target`) share `check_los_from_shooter` so dispatch LOS uses the same muzzle as the preview.
+- **Muzzle Z**: cover classify / sample / PF use stance + ready `dz` (`resolve_cover_muzzle_z`); `source_height` still wins. Stored as `CoverAnalysis.muzzle_z` and `ShotParameters.cover_muzzle_z` for `process_hit`.
 
 Rulebook paraphrases and §→code gap: [rules/README.md](rules/README.md), [rules/implementation-status.md](rules/implementation-status.md).
