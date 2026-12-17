@@ -216,6 +216,48 @@ def test_near_band_simple_rolls_beyond_target() -> None:
     assert any("stray roll" in m for m in outcome.messages)
 
 
+def test_called_n_over_15_is_not_near_band() -> None:
+    shooter = _char("Shooter", skill=4)
+    target = _char("Target")
+    params = ShotParameters(
+        aim_time_ac=1,
+        situation_stance_modifiers=[SituationStanceModifier4B.STANDING],
+        visibility_modifiers=[],
+        aim_region="HEAD",
+        hr_aim_point="on",
+        hr_stray_rounds="simple",
+    )
+    t_part, t_body, *_ = thresholds_for_called_shot(
+        shooter,
+        target,
+        m16a2,
+        8,
+        TargetExposure.STANDING_EXPOSED,
+        params,
+        "HEAD",
+    )
+    assert t_body is not None
+    roll = int(t_body) + 16
+    assert roll <= 99
+    with patch(
+        "phoenix_command.simulations.combat_simulator.random.randint",
+        return_value=roll,
+    ):
+        result = CombatSimulator.single_shot(
+            shooter,
+            target,
+            m16a2,
+            _ammo(),
+            8,
+            TargetExposure.STANDING_EXPOSED,
+            params,
+            True,
+        )
+    assert result.hit is False
+    assert result.near_band is False
+    assert result.roll == roll
+
+
 def test_n_over_15_is_lost() -> None:
     tokens, _s, runtime, chars, preview, ms = _layout()
     preview.range_hexes = 20

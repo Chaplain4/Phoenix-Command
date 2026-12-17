@@ -120,6 +120,60 @@ def test_bend_prone_ends_valid_or_nacks_without_spend() -> None:
         assert engine.get_runtime("t1").ac_remaining == ac
 
 
+def test_rotate_blocked_even_when_both_facings_can_stand() -> None:
+    """Mid-turn body hit must refuse the free facing even if start and end stand."""
+    nq, nr, _des = _neighbor_needing_free(0, 2)
+    grid = default_grid()
+    mpp = meters_per_px(grid)
+    cx, cy = axial_to_pixel(nq, nr, grid)
+    dist, ang = 0.85, 30.0
+    rad = math.radians(ang)
+    x = cx + math.cos(rad) * dist / mpp
+    y = cy + math.sin(rad) * dist / mpp
+    px, py = -math.sin(rad), math.cos(rad)
+    wall = GeoWall(
+        id="w",
+        points=[
+            (x - px * 0.25 / mpp, y - py * 0.25 / mpp),
+            (x + px * 0.25 / mpp, y + py * 0.25 / mpp),
+        ],
+        mat=GeoMaterialRef(),
+    )
+    layer = layer_with_geometry(walls={"w": wall})
+    engine, tok = _engine(
+        ac=8.0,
+        rules={**RULES, "hr.weapon_sweep": "off"},
+        grid=grid,
+        layer=layer,
+    )
+    engine.get_runtime("t1").stance = "prone"
+    tok.facing = 0
+    for end_facing in (0, 2):
+        probe_end = type(tok)(
+            token_id=tok.token_id,
+            character_name=tok.character_name,
+            layer_id=tok.layer_id,
+            q=nq,
+            r=nr,
+            facing=end_facing,
+        )
+        assert why_not_stand(
+            probe_end,
+            engine.map_state,
+            stance="prone",
+            facing=end_facing,
+            tokens=engine.tokens.placements,
+            runtimes=engine.impulse_combat.token_runtime,
+            rules=engine._house_rules(),
+            revision=map_route.passability_revision(),
+        ).ok
+    result = engine.apply_action("t1", "move", {"target_q": nq, "target_r": nr})
+    assert result.success
+    assert (tok.q, tok.r) == (nq, nr)
+    assert tok.facing == 0
+    assert _stand(engine, tok).ok
+
+
 def test_nub_wall_old_facing_final_pose_valid() -> None:
     nq, nr, des = _neighbor_needing_free(0, 2)
     layer, grid = _nub_layer(nq, nr)
