@@ -187,7 +187,7 @@ def test_token_on_wall_line_lands_against_facing() -> None:
     ox = 0.2
     _engine_obj, tok, ms = _engine(layer, grid, ox=ox, facing=0)
     side = geo_token_side(wall, wall.openings[0], ms, tok)
-    assert side in (-1, 1)
+    assert side == -1
     landed = geo_climb_landing(wall, wall.openings[0], ms, tok)
     assert landed is not None
     _q, _r, land_ox, _land_oy = landed

@@ -101,13 +101,38 @@ def test_geo_room_enclosure_at_least_four() -> None:
 
 def test_table_does_not_increase_enclosure() -> None:
     grid = default_grid()
-    base = _room(grid, door_state="closed")
+    empty = MapState(
+        grid=grid,
+        layers=[layer_with_geometry()],
+        active_layer_id="ground",
+    )
     map_route.bump_passability_revision()
-    a = count_enclosure_rays(base, _tok(), ctx=LosContext.build({"geometry.los": "on"}))
-    with_table = _room(grid, door_state="closed", table=True)
+    a = count_enclosure_rays(empty, _tok(), ctx=LosContext.build({"geometry.los": "on"}))
+    cx, cy = axial_to_pixel(2, 2, grid)
+    mpp = meters_per_px(grid)
+    hw = 0.25 / mpp
+    # Table sits on the north side of the token, below the 1.2 m enclosure ray.
+    table = GeoBody(
+        id="tbl",
+        polygon=[
+            (cx - hw, cy - 0.70 / mpp),
+            (cx + hw, cy - 0.70 / mpp),
+            (cx + hw, cy - 0.45 / mpp),
+            (cx - hw, cy - 0.45 / mpp),
+        ],
+        mat=GeoMaterialRef(z_low=0.0, z_high=0.75),
+    )
+    with_table = MapState(
+        grid=grid,
+        layers=[layer_with_geometry(bodies={"tbl": table})],
+        active_layer_id="ground",
+    )
     map_route.bump_passability_revision()
-    b = count_enclosure_rays(with_table, _tok(), ctx=LosContext.build({"geometry.los": "on"}))
-    assert b == a
+    b = count_enclosure_rays(
+        with_table, _tok(), ctx=LosContext.build({"geometry.los": "on"})
+    )
+    assert a == 0
+    assert b == 0
 
 
 def _south_door_map(grid, *, state: str, angle: float):

@@ -271,6 +271,8 @@ def test_thirty_degree_los_gap_and_leaf() -> None:
         layer=layer,
     )
     assert any(":leaf:" in c.element_id for c in hit_leaf)
+    assert all(c.element_id != "gd" or ":leaf:" in c.element_id for c in hit_leaf)
+    assert all(seg.element_id != "gd" for seg in world.segments if seg.kind == "door_leaf")
     # Ray through the wall gap away from the leaf.
     hit_gap = crossings_between(
         world,
