@@ -1,8 +1,8 @@
 {
   "scope": "free-geometry + aim-drift",
   "plan": ".cursor/plans/geo_slice1_chunks_19ee02f3.plan.md",
-  "updated_at": "2026-12-17T18:52:12Z",
-  "notes": "C1+C2+C3 done. TECHDEBT (id 11) done. C4 / chunk 10 in_progress.",
+  "updated_at": "2026-12-17T21:13:16Z",
+  "notes": "C1+C2+C3 done. TECHDEBT (id 11) done. C4 / chunk 10 in_qa.",
   "chunks": [
     {
       "id": 1,
@@ -178,16 +178,16 @@
       "id": 10,
       "slice": 4,
       "title": "Phase 4/5 editor/doors/blast",
-      "status": "in_progress",
+      "status": "in_qa",
       "z_ids": [
         "Z8"
       ],
       "done_when": "Z8 / later editor phases",
       "days": "later",
       "completed_at": null,
-      "retest_id": "chunk10-2026-12-17T17-09-05Z",
-      "pytest": "1916 passed, 7 deselected; GATES all_green=true rev=c9f0999df944",
-      "last_summary": "Chunk 10 QA FAIL: fixing BUG-2026-12-17-02/03/04"
+      "retest_id": "chunk10-2026-12-17T21-13-16Z",
+      "pytest": "1945 passed, 7 deselected; GATES all_green=true rev=084919b43557",
+      "last_summary": "[QA-FULL] FAIL Z8 closed: BUG-02 Crack leaf vs opener (pending refund + NACK), BUG-03 fuse review live environment unless GM changed it, BUG-04 route climb +2 from simulated pose. Pre: legacy door not materialized, guest warn log, shorten-past-opening reject. GATES-retest-chunk10-2026-12-17T19-19-11Z.json all_green=true rev=084919b43557. pytest 1945 passed, 7 deselected. probe_chunk10 ok=87 bad=0. FAIL Z8 mutations 16/16 KILLED. QA mutations killed=88 survived=0 (allowlisted C8,C9,G2,R5b) not_applied=3 (F4,F12,QA-N2). Perf A/B vs c9f0999: rebuild -4.6%, erase30 +0.6%, undo -1.6%, brush25 +7.7%. SYNC-chunk10-2026-12-17T19-19-11Z.{bundle,tar.gz,sha256}. No --mark-done."
     },
     {
       "id": 11,
