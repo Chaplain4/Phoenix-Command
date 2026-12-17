@@ -1213,7 +1213,8 @@ class ImpulseCombatEngine:
                 self.map_state,
                 free_delta_preview,
                 rules=self._house_rules(),
-                **self._token_sweep_kwargs(),
+                tokens=self.tokens.placements,
+                token_runtimes=self.impulse_combat.token_runtime,
             )
             if gate_m.allowed:
                 facing_after_free = proposed_free
@@ -1584,7 +1585,7 @@ class ImpulseCombatEngine:
             sweep_at = self._entry_sweep_placement(
                 placement, target_q, target_r, stance, old
             )
-            gate = check_facing_sweep(
+            gate_m = check_facing_sweep(
                 sweep_at,
                 rt,
                 weapon,
@@ -1593,11 +1594,11 @@ class ImpulseCombatEngine:
                 rules=self._house_rules(),
                 **self._token_sweep_kwargs(),
             )
-            if gate.allowed:
-                warnings.extend(list(gate.warnings or []))
+            if gate_m.allowed:
+                warnings.extend(list(gate_m.warnings or []))
             else:
                 candidate = old
-                sweep_note = gate.message or "Free facing blocked"
+                sweep_note = gate_m.message or "Free facing blocked"
 
         def _try(face: int):
             ox, oy, hit = self._resolve_dest_pose(
