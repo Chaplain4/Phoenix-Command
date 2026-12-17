@@ -506,11 +506,23 @@ def test_crack_blocked_by_lists_opener_and_ally() -> None:
     )
     engine.characters["Ally"] = _fighter()
     engine.impulse_combat.token_runtime["t2"] = TokenCombatRuntime(stance="standing")
+    engine.tokens.placements["t3"] = TokenPlacement(
+        token_id="t3",
+        character_name="Ally2",
+        q=2,
+        r=2,
+        layer_id="ground",
+        offset_x=0.32,
+        offset_y=-0.18,
+    )
+    engine.characters["Ally2"] = _fighter()
+    engine.impulse_combat.token_runtime["t3"] = TokenCombatRuntime(stance="standing")
     res = engine.apply_action("t1", "crack_door", {})
     assert res.success is False
     assert res.reason_code == "door_swing_blocked"
     assert "t1" in res.blocked_by
     assert "t2" in res.blocked_by
+    assert "t3" in res.blocked_by
     assert abs(float(opening.door.angle_deg)) < 1e-9
 
 
