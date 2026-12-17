@@ -209,12 +209,12 @@ def test_enclosure_rays_pointy_orientation() -> None:
         active_layer_id="g",
         grid=HexGridConfig(orientation="pointy", cols=20, rows=20),
     )
-    assert count_enclosure_rays(ms, _tok(), max_hexes=3) >= 1
+    assert count_enclosure_rays(ms, _tok(), max_hexes=3, ctx=LosContext.build()) >= 1
     # Same key with flat walk would look along different deltas — still ok if wall
     # is on a flat ray; use a flat-only neighbor that pointy would miss if swapped.
     ms_flat, layer_f = _map()
     layer_f.walls["2,0:3"] = _brick()
-    assert count_enclosure_rays(ms_flat, _tok(), max_hexes=3) >= 1
+    assert count_enclosure_rays(ms_flat, _tok(), max_hexes=3, ctx=LosContext.build()) >= 1
     # Pointy map must NOT falsely use flat E=(1,0) for edge 0
     layer_miss = MapLayer(id="g", name="Ground", kind="ground")
     layer_miss.walls["2,0:3"] = _brick()  # flat ray east
@@ -224,7 +224,7 @@ def test_enclosure_rays_pointy_orientation() -> None:
         grid=HexGridConfig(orientation="pointy", cols=20, rows=20),
     )
     # East wall is irrelevant to pointy SE ray; enclosure may still be 0
-    assert count_enclosure_rays(ms_pointy_miss, _tok(), max_hexes=3) == 0
+    assert count_enclosure_rays(ms_pointy_miss, _tok(), max_hexes=3, ctx=LosContext.build()) == 0
 
 
 def test_four_walls_open_door_with_ceiling_still_room() -> None:
@@ -234,7 +234,7 @@ def test_four_walls_open_door_with_ceiling_still_room() -> None:
         Opening(kind="window", state="open"),
     ]
     _put_edge_walls(layer, 0, 0, [0, 1, 2, 3], openings=openings)
-    assert count_enclosure_rays(ms, _tok()) >= 4
+    assert count_enclosure_rays(ms, _tok(), ctx=LosContext.build()) >= 4
     mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), ctx=LosContext.build())
     assert _env_only(mods) == [BlastModifier.IN_SMALL_ROOM]
 
@@ -249,7 +249,7 @@ def test_ground_walls_with_explicit_ceiling_is_room() -> None:
 def test_three_walls_not_small_room() -> None:
     ms, layer = _map()
     _put_edge_walls(layer, 0, 0, [0, 1, 2])
-    assert count_enclosure_rays(ms, _tok()) == 3
+    assert count_enclosure_rays(ms, _tok(), ctx=LosContext.build()) == 3
     mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), ctx=LosContext.build())
     assert BlastModifier.IN_SMALL_ROOM not in mods
     assert _env_only(mods) == [BlastModifier.IN_THE_OPEN]
@@ -341,8 +341,8 @@ def test_enclosure_ray_length_follows_concussion_radius() -> None:
     layer.walls.clear()
     layer.walls["2,0:0"] = _brick()
     ammo = _tiny_concussion_ammo(2)
-    assert count_enclosure_rays(ms, _tok(), max_hexes=2) == 0
-    assert count_enclosure_rays(ms, _tok(), max_hexes=3) >= 1
+    assert count_enclosure_rays(ms, _tok(), max_hexes=2, ctx=LosContext.build()) == 0
+    assert count_enclosure_rays(ms, _tok(), max_hexes=3, ctx=LosContext.build()) >= 1
     # With ammo radius 2, wall at step 3 not seen → not enclosed on that ray alone
     mods_short = derive_blast_modifiers(
         ms, 5, 0, _tok(), _char(), explosive_ammo=ammo
@@ -353,7 +353,7 @@ def test_enclosure_ray_length_follows_concussion_radius() -> None:
         ms, 5, 0, _tok(), _char(), enclosure_max_hexes=4
     , ctx=LosContext.build())
     assert BlastModifier.IN_SMALL_ROOM not in mods_long
-    assert count_enclosure_rays(ms, _tok(), max_hexes=4) == 1
+    assert count_enclosure_rays(ms, _tok(), max_hexes=4, ctx=LosContext.build()) == 1
 
 
 def test_enclosure_within_concussion_radius_counts() -> None:
@@ -361,7 +361,7 @@ def test_enclosure_within_concussion_radius_counts() -> None:
     # Immediate walls within 1 hex — seen even with radius 2
     _put_edge_walls(layer, 0, 0, [0, 1, 2, 3])
     ammo = _tiny_concussion_ammo(2)
-    assert count_enclosure_rays(ms, _tok(), max_hexes=concussion_radius_hexes(ammo)) >= 4
+    assert count_enclosure_rays(ms, _tok(), max_hexes=concussion_radius_hexes(ammo), ctx=LosContext.build()) >= 4
     mods = derive_blast_modifiers(ms, 5, 0, _tok(), _char(), explosive_ammo=ammo, ctx=LosContext.build())
     assert _env_only(mods) == [BlastModifier.IN_SMALL_ROOM]
 

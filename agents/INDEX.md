@@ -75,7 +75,7 @@ PhoenixCommand/
 |--------|------|------|
 | **gui** | `phoenix_command/gui/` | Character CRUD, combat dialogs, session host/join, combat zone DnD |
 | **session** | `phoenix_command/session/` | `GameState`, P2P sync, save/load, UI bridge |
-| **geometry** | `phoenix_command/geometry/` | Free-map primitives + `GeoWorld` (meters); `placement.py` — body footprint / hex capacity |
+| **geometry** | `phoenix_command/geometry/` | Free-map primitives + `GeoWorld` (meters); `placement.py` — body footprint / hex capacity / furniture; `door_leaf` segments |
 | **models** | `phoenix_command/models/` | `Character`, gear hierarchy, combat results, enums |
 | **simulations** | `phoenix_command/simulations/` | `CombatSimulator` API; called by dialogs and tests |
 | **tables** | `phoenix_command/tables/` | Encoded rule tables (accuracy, hit location, damage, healing) |
@@ -148,7 +148,8 @@ See [session-networking.md](session-networking.md) for connect flow and agent ti
 | `combat_simulator_probabilities.py` | Pre-roll odds for dialog previews |
 | `character_generator.py` | 3d6 rolls and `Character` factory |
 | `map_fire_targets.py` | Arc / shotgun pattern / blast token candidates from map |
-| `map_blast.py` | Scatter hex centers + Table 5B `derive_blast_modifiers` |
+| `map_blast.py` | Scatter hex centers + Table 5B `derive_blast_modifiers`; geo enclosure rays at 1.2 m |
+| `map_doors.py` | Geo door reach, swing arc, leaf segment, window landing |
 | `map_fire_dispatch.py` | `PendingShotPreview` → `CombatSimulator` multi-target routes |
 | `map_intervening_targets.py` | 3D fire-line bodies for friendly fire (chunk 9) |
 | `map_stray.py` | Simple stray past the target when `hr.stray_rounds=simple` |
@@ -262,6 +263,9 @@ pytest tests/gui/               # hex geometry, token presets, offscreen widget 
 | `tests/simulations/test_map_blast_modifiers.py` | Scatter hexes, Table 5B auto modifiers |
 | `tests/simulations/test_chunk9_z18_friendly_fire.py` | Z18 intervening friendly fire |
 | `tests/simulations/test_chunk9_z30_stray.py` | Z30 simple stray channels and EAL |
+| `tests/simulations/test_chunk10_doors.py` | Geo door leaf PF, Z8 swing, Z9 passage, 30° |
+| `tests/simulations/test_chunk10_windows_furniture.py` | Geo windows, furniture collision, climb +2 AC |
+| `tests/simulations/test_chunk10_blast.py` | Geo enclosure rays, open door, live fuse state |
 | `tests/gui/` | Offscreen PyQt6 widget tests (`QT_QPA_PLATFORM=offscreen`): fire/cover PF dialogs, map dialogs, combat log/zone, HexMapView state; plus hex geometry and token presets |
 
 **Gap:** No `CombatSimulator` end-to-end dice tests, no mouse/paint/DnD E2E GUI, no live P2P/ICE. Map brush/gizmo still manual: [manual-test-map-combat.md](manual-test-map-combat.md). QA bot inbox: [qa-bridge.md](qa-bridge.md). Free-geometry chunk tracker: [geo-scope-progress.md](geo-scope-progress.md) (`tools/qa_bridge_notify_chunk.py` → READY + webhook).

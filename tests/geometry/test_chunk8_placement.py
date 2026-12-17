@@ -81,6 +81,7 @@ def test_defaults_off_and_lateral_still_last() -> None:
     assert keys[-1] == "hr.lateral_occlusion"
     assert keys.index("hr.body_footprint") < keys.index("hr.lateral_occlusion")
     assert keys.index("hr.hex_capacity") < keys.index("hr.lateral_occlusion")
+    assert keys.index("hr.door_swing") < keys.index("hr.lateral_occlusion")
 
 
 def test_both_off_ignores_walls_and_overlap() -> None:

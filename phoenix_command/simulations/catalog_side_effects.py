@@ -7,7 +7,7 @@ from typing import Callable
 from phoenix_command.models.character import Character
 from phoenix_command.models.gear import Weapon
 from phoenix_command.session.domains.impulse_combat_state import TokenCombatRuntime
-from phoenix_command.session.domains.map_state import MapLayer, Opening
+from phoenix_command.session.domains.map_state import MapLayer, MapState, Opening
 from phoenix_command.session.domains.token_state import TokenPlacement
 from phoenix_command.simulations.hex_frame import axial_neighbors, wall_on_edge
 
@@ -150,6 +150,113 @@ def find_adjacent_opening(
     return None
 
 
+def window_action_available(
+    layer: MapLayer | None,
+    placement: TokenPlacement,
+    *,
+    orientation: str = "flat",
+    map_state: MapState | None = None,
+) -> bool:
+    from phoenix_command.simulations.map_doors import find_geo_window
+
+    if find_geo_window(layer, placement, map_state) is not None:
+        return True
+    return (
+        find_adjacent_opening(
+            layer,
+            placement,
+            "window",
+            orientation=orientation,
+            allow_open_window=True,
+        )
+        is not None
+    )
+
+
+def precheck_window_action(
+    placement: TokenPlacement,
+    rt: TokenCombatRuntime,
+    action_id: str,
+    layer: MapLayer | None,
+    *,
+    orientation: str = "flat",
+    map_state: MapState | None = None,
+    tokens: dict | None = None,
+    runtimes: dict | None = None,
+    rules: dict | None = None,
+) -> tuple[bool, str, str]:
+    """Return (ok, message, reason_code). Refuse climb before AC."""
+    if action_id == "get_out_trench":
+        return True, "", ""
+    from phoenix_command.geometry.placement import (
+        body_footprint_on,
+        hex_capacity_geometric,
+        why_not_stand,
+    )
+    from phoenix_command.gui.utils.hex_geometry import is_in_bounds
+    from phoenix_command.simulations.map_doors import find_geo_window, geo_climb_landing
+
+    geo = find_geo_window(layer, placement, map_state)
+    allow_open = action_id == "climb_through_window"
+    hex_found = find_adjacent_opening(
+        layer,
+        placement,
+        "window",
+        orientation=orientation,
+        allow_open_window=allow_open,
+    )
+    if geo is None and not hex_found:
+        return False, "No adjacent window", "no_window"
+
+    dest_q = dest_r = None
+    dest_ox = dest_oy = 0.0
+    if action_id == "climb_through_window":
+        grid = map_state.grid if map_state is not None else None
+        if geo is not None and map_state is not None:
+            landed = geo_climb_landing(geo.wall, geo.opening, map_state, placement)
+            if landed is None:
+                return False, "Window leads out of bounds", "out_of_bounds"
+            dest_q, dest_r, dest_ox, dest_oy = landed
+        elif hex_found is not None:
+            _key, _opening, nq, nr, _edge = hex_found
+            dest_q, dest_r = int(nq), int(nr)
+            if grid is not None and not is_in_bounds(dest_q, dest_r, grid):
+                return False, "Window leads out of bounds", "out_of_bounds"
+        if dest_q is not None and layer is not None:
+            key = f"{dest_q},{dest_r}"
+            obst = (layer.obstacles or {}).get(key)
+            if obst is not None and bool(getattr(obst, "blocks_movement", True)):
+                return False, "Landing hex blocked by obstacle", "blocked_by_wall"
+        if dest_q is not None and map_state is not None:
+            check_occ = body_footprint_on(rules) or hex_capacity_geometric(rules)
+            if check_occ:
+                probe = TokenPlacement(
+                    token_id=placement.token_id,
+                    character_name=placement.character_name,
+                    layer_id=placement.layer_id,
+                    q=int(dest_q),
+                    r=int(dest_r),
+                    facing=int(placement.facing),
+                    offset_x=float(dest_ox),
+                    offset_y=float(dest_oy),
+                )
+                stand = why_not_stand(
+                    probe,
+                    map_state,
+                    stance=str(rt.stance or "standing"),
+                    tokens=tokens,
+                    runtimes=runtimes,
+                    rules=rules,
+                )
+                if not stand.ok:
+                    return (
+                        False,
+                        stand.message or "Landing occupied",
+                        stand.reason_code or "no_room_in_hex",
+                    )
+    return True, "", ""
+
+
 def apply_window_or_trench(
     placement: TokenPlacement,
     rt: TokenCombatRuntime,
@@ -159,6 +266,7 @@ def apply_window_or_trench(
     *,
     orientation: str = "flat",
     grid=None,
+    map_state: MapState | None = None,
 ) -> str:
     if action_id == "get_out_trench":
         # Move to first adjacent non-trench hex if possible
@@ -175,6 +283,9 @@ def apply_window_or_trench(
         return "Left trench (no adjacent clear hex)"
 
     allow_open = action_id == "climb_through_window"
+    from phoenix_command.simulations.map_doors import find_geo_window, geo_climb_landing
+
+    geo = find_geo_window(layer, placement, map_state)
     found = find_adjacent_opening(
         layer,
         placement,
@@ -182,8 +293,31 @@ def apply_window_or_trench(
         orientation=orientation,
         allow_open_window=allow_open,
     )
-    if not found:
+    if geo is None and not found:
         return "No adjacent window"
+    if geo is not None:
+        opening = geo.opening
+        if action_id == "open_window_two_hands":
+            opening.state = "open"
+            return "Window opened"
+        if action_id == "break_clear_glass":
+            opening.state = "open"
+            return "Glass broken and cleared"
+        if action_id == "climb_through_window":
+            if map_state is None:
+                return "No adjacent window"
+            landed = geo_climb_landing(geo.wall, opening, map_state, placement)
+            if landed is None:
+                return "Window leads out of bounds"
+            nq, nr, ox, oy = landed
+            if opening.state not in ("open", "broken"):
+                opening.state = "open"
+            placement.q, placement.r = nq, nr
+            placement.offset_x = ox
+            placement.offset_y = oy
+            return f"Climbed through window to ({nq},{nr})"
+        return action_id
+    assert found is not None
     _key, opening, nq, nr, _edge = found
     if action_id == "open_window_two_hands":
         opening.state = "open"

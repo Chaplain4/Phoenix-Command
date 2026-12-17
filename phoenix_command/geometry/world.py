@@ -36,7 +36,7 @@ class GeoSegment:
     blocks_movement: bool = True
     z_low: float = 0.0
     z_high: float = 2.5
-    kind: str = "wall"  # wall | body
+    kind: str = "wall"  # wall | body | door_leaf
     # Normalized polyline parameter at segment endpoints (walls only).
     along_s0: float = 0.0
     along_s1: float = 1.0
@@ -56,6 +56,8 @@ class GeoWorld:
     body_polygons: dict[str, tuple[list[Vec2], float, float]] = field(
         default_factory=dict
     )
+    # Furniture movement: element_id → (climbable, blocks_movement).
+    body_flags: dict[str, tuple[bool, bool]] = field(default_factory=dict)
 
     _cache: dict[tuple, "GeoWorld"] = field(default_factory=dict, repr=False)
 
@@ -184,6 +186,57 @@ class GeoWorld:
                         )
                     )
 
+        from phoenix_command.simulations.map_doors import (
+            effective_leaf,
+            iter_geo_walls,
+            leaf_element_id,
+            leaf_segment_m,
+        )
+
+        dummy_map = None
+        # Leaf geometry needs a MapState-like grid. Build meters from this grid.
+        class _GridMap:
+            def __init__(self, grid_cfg: HexGridConfig) -> None:
+                self.grid = grid_cfg
+
+        dummy_map = _GridMap(grid)
+        for wid, wall in iter_geo_walls(layer):
+            for opening in wall.openings:
+                leaf = effective_leaf(opening, wall)
+                if leaf is None:
+                    continue
+                seg_m = leaf_segment_m(wall, opening, dummy_map)  # type: ignore[arg-type]
+                if seg_m is None or seg_m.length() <= eps:
+                    continue
+                eid = leaf_element_id(wid, opening)
+                a_px = (
+                    seg_m.a.x / mpp + float(grid.origin_x),
+                    seg_m.a.y / mpp + float(grid.origin_y),
+                )
+                b_px = (
+                    seg_m.b.x / mpp + float(grid.origin_x),
+                    seg_m.b.y / mpp + float(grid.origin_y),
+                )
+                index.insert_segment_px(
+                    eid, Segment(Vec2(a_px[0], a_px[1]), Vec2(b_px[0], b_px[1])), grid
+                )
+                segments.append(
+                    GeoSegment(
+                        element_id=eid,
+                        segment=seg_m,
+                        material=str(leaf.mat.material),
+                        thickness=float(leaf.mat.thickness),
+                        protection_factor=leaf.mat.protection_factor,
+                        blocks_los=leaf.mat.blocks_los,
+                        blocks_movement=True,
+                        z_low=0.0,
+                        z_high=float(opening.head_height),
+                        kind="door_leaf",
+                        along_s0=0.0,
+                        along_s1=1.0,
+                    )
+                )
+
         bodies = geometry.get("bodies") or {}
         if isinstance(bodies, dict):
             for bid, body in bodies.items():
@@ -209,10 +262,18 @@ class GeoWorld:
                     z_high = float(getattr(mat, "z_high", 0.75) if mat else 0.75)
                 if len(poly) < 3:
                     continue
+                climbable = bool(
+                    body.get("climbable", False)
+                    if isinstance(body, dict)
+                    else getattr(body, "climbable", False)
+                )
                 pts_px = [
                     Vec2(*quantize_point_px((float(p[0]), float(p[1])))) for p in poly
                 ]
                 index.insert_polygon_px(str(bid), pts_px, grid)
+                verts_m = [world.px_to_m(p.x, p.y) for p in pts_px]
+                world.body_polygons[str(bid)] = (verts_m, z_low, z_high)
+                world.body_flags[str(bid)] = (climbable, blocks_movement)
                 for i in range(len(pts_px)):
                     a = pts_px[i]
                     b = pts_px[(i + 1) % len(pts_px)]

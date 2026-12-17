@@ -199,6 +199,112 @@ def add_geo_opening_at(
     return history.revision > rev
 
 
+def split_geo_wall(
+    history: EditHistory,
+    layer: MapLayer,
+    map_token: str,
+    wall_id: str,
+    s: float,
+    grid: HexGridConfig,
+) -> bool:
+    from phoenix_command.gui.widgets.geo_edit import split_wall_at
+
+    rev = history.revision
+    with layer_edit(history, layer, map_token, "geo split"):
+        ids = split_wall_at(layer, wall_id, s, grid)
+    return ids is not None and history.revision > rev
+
+
+def drag_geo_wall_points(
+    history: EditHistory,
+    layer: MapLayer,
+    map_token: str,
+    wall_id: str,
+    points: list,
+    grid: HexGridConfig,
+) -> bool:
+    from phoenix_command.gui.widgets.geo_edit import apply_wall_points
+    from phoenix_command.session.domains.map_state import GeoWall
+
+    geo = getattr(layer, "geometry", None) or {}
+    wall = (geo.get("walls") or {}).get(wall_id)
+    if wall is None:
+        return False
+    if isinstance(wall, dict):
+        wall = GeoWall.from_dict({**wall, "id": wall.get("id", wall_id)})
+    rev = history.revision
+    with layer_edit(history, layer, map_token, "geo drag"):
+        ok = apply_wall_points(wall, list(points), grid)
+        if ok:
+            geo = layer.geometry or {}
+            geo.setdefault("walls", {})[wall_id] = wall
+    return ok and history.revision > rev
+
+
+def add_geo_polygon(
+    history: EditHistory,
+    layer: MapLayer,
+    map_token: str,
+    points: list,
+) -> bool:
+    from phoenix_command.gui.widgets.geo_edit import add_polygon_body
+
+    rev = history.revision
+    with layer_edit(history, layer, map_token, "geo poly"):
+        body = add_polygon_body(layer, points)
+    return body is not None and history.revision > rev
+
+
+def add_geo_preset(
+    history: EditHistory,
+    layer: MapLayer,
+    map_token: str,
+    name: str,
+    cx: float,
+    cy: float,
+    grid: HexGridConfig,
+) -> bool:
+    from phoenix_command.gui.widgets.geo_edit import add_preset_body
+
+    rev = history.revision
+    with layer_edit(history, layer, map_token, "geo preset"):
+        body = add_preset_body(layer, name, cx, cy, grid)
+    return body is not None and history.revision > rev
+
+
+def paste_geo_group(
+    history: EditHistory,
+    layer: MapLayer,
+    map_token: str,
+    snap: dict,
+    dx: float,
+    dy: float,
+) -> bool:
+    from phoenix_command.gui.widgets.geo_edit import paste_geo_snapshot
+
+    rev = history.revision
+    with layer_edit(history, layer, map_token, "geo paste"):
+        ids = paste_geo_snapshot(layer, snap, dx=dx, dy=dy)
+    return bool(ids) and history.revision > rev
+
+
+def rotate_geo_group(
+    history: EditHistory,
+    layer: MapLayer,
+    map_token: str,
+    wall_ids: list,
+    body_ids: list,
+    origin: tuple,
+    deg: float = 90.0,
+) -> bool:
+    from phoenix_command.gui.widgets.geo_edit import rotate_geo_ids
+
+    rev = history.revision
+    with layer_edit(history, layer, map_token, "geo rotate"):
+        rotate_geo_ids(layer, wall_ids, body_ids, origin=origin, deg=deg)
+    return history.revision > rev
+
+
 def place_stair(
     history: EditHistory,
     map_state: MapState,

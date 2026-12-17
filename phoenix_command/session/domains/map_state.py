@@ -469,8 +469,80 @@ class GeoMaterialRef:
 
 
 @dataclass
+class GeoDoorLeaf:
+    """Door leaf hinged on a GeoOpening. Angle 0 is closed."""
+
+    hinge_at: str = "s0"  # "s0" | "s1"
+    swing: int = 1  # +1 / -1, wall normal side
+    open_angle_deg: float = 90.0
+    angle_deg: float = 0.0
+    mat: GeoMaterialRef = field(
+        default_factory=lambda: GeoMaterialRef(
+            material="door_interior_wood", thickness=1.0, z_high=2.1
+        )
+    )
+
+    def to_dict(self) -> dict:
+        return {
+            "hinge_at": self.hinge_at,
+            "swing": int(self.swing),
+            "open_angle_deg": float(self.open_angle_deg),
+            "angle_deg": float(self.angle_deg),
+            "mat": self.mat.to_dict(),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict | None) -> "GeoDoorLeaf":
+        data = data or {}
+        swing = int(data.get("swing", 1) or 1)
+        if swing not in (-1, 1):
+            swing = 1 if swing >= 0 else -1
+        hinge = str(data.get("hinge_at", "s0") or "s0")
+        if hinge not in ("s0", "s1"):
+            hinge = "s0"
+        mat_raw = data.get("mat")
+        if isinstance(mat_raw, dict):
+            mat = GeoMaterialRef.from_dict(mat_raw)
+        else:
+            mat = GeoMaterialRef(material="door_interior_wood", thickness=1.0, z_high=2.1)
+        return cls(
+            hinge_at=hinge,
+            swing=swing,
+            open_angle_deg=float(data.get("open_angle_deg", 90.0)),
+            angle_deg=float(data.get("angle_deg", 0.0)),
+            mat=mat,
+        )
+
+
+def default_door_material(wall_material: str) -> str:
+    """Interior wood unless the wall material is structural / already a door id."""
+    wm = (wall_material or "").lower()
+    if wm.startswith("door_"):
+        return wall_material
+    interior_walls = (
+        "wall_wood_interior",
+        "wall_wood_interior_plaster",
+        "wall_interior",
+    )
+    if wm.startswith("wall_") and not any(wm.startswith(p) for p in interior_walls):
+        return "door_exterior_wood"
+    return "door_interior_wood"
+
+
+def default_door_leaf(wall_material: str = "", *, head_height: float = 2.1) -> GeoDoorLeaf:
+    """In-memory leaf for a geo door that was saved without a ``door`` key."""
+    return GeoDoorLeaf(
+        mat=GeoMaterialRef(
+            material=default_door_material(wall_material),
+            thickness=1.0,
+            z_high=float(head_height),
+        )
+    )
+
+
+@dataclass
 class GeoOpening:
-    """Window / doorway / door cut along a GeoWall (no door leaf in chunk 1)."""
+    """Window / doorway / door cut along a GeoWall."""
 
     kind: str = "doorway"  # window | doorway | door
     s0: float = 0.0
@@ -478,9 +550,10 @@ class GeoOpening:
     sill_height: float = 0.0
     head_height: float = 2.1
     state: str = "closed"
+    door: GeoDoorLeaf | None = None
 
     def to_dict(self) -> dict:
-        return {
+        result = {
             "kind": self.kind,
             "s0": self.s0,
             "s1": self.s1,
@@ -488,9 +561,14 @@ class GeoOpening:
             "head_height": self.head_height,
             "state": self.state,
         }
+        if self.door is not None:
+            result["door"] = self.door.to_dict()
+        return result
 
     @classmethod
     def from_dict(cls, data: dict) -> "GeoOpening":
+        raw_door = data.get("door")
+        door = GeoDoorLeaf.from_dict(raw_door) if isinstance(raw_door, dict) else None
         return cls(
             kind=str(data.get("kind", "doorway")),
             s0=float(data.get("s0", 0.0)),
@@ -498,6 +576,7 @@ class GeoOpening:
             sill_height=float(data.get("sill_height", 0.0)),
             head_height=float(data.get("head_height", 2.1)),
             state=str(data.get("state", "closed")),
+            door=door,
         )
 
 

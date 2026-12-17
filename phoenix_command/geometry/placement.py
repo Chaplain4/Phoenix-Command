@@ -215,13 +215,110 @@ def _open_cut_intervals(layer: MapLayer | None, element_id: str) -> list[tuple[f
             state = str(getattr(op, "state", "closed"))
             s0 = float(getattr(op, "s0", 0.0))
             s1 = float(getattr(op, "s1", 1.0))
-        if kind not in ("door", "doorway"):
+        leaf_angle = 0.0
+        raw_door = op.get("door") if isinstance(op, dict) else getattr(op, "door", None)
+        if isinstance(raw_door, dict):
+            leaf_angle = float(raw_door.get("angle_deg", 0.0) or 0.0)
+        elif raw_door is not None:
+            leaf_angle = float(getattr(raw_door, "angle_deg", 0.0) or 0.0)
+        if kind == "door":
+            # Wall span is always cut; the leaf segment blocks separately.
+            pass
+        elif kind == "doorway":
+            if state not in ("open", "broken"):
+                continue
+        elif state not in ("open", "broken"):
             continue
-        if state not in ("open", "broken"):
-            continue
+        _ = leaf_angle
         lo, hi = (s0, s1) if s0 <= s1 else (s1, s0)
         cuts.append((lo, hi))
     return cuts
+
+
+def _height_overlaps(z_low: float, z_high: float, stance: str) -> bool:
+    from phoenix_command.simulations.map_cover import stance_height_range
+
+    s0, s1 = stance_height_range(stance)
+    if z_low > s1 or z_high < s0:
+        return False
+    return True
+
+
+def _furniture_block(
+    poly: list[Vec2],
+    layer: MapLayer,
+    world: GeoWorld | None,
+    stance: str,
+    *,
+    allow_climb: bool,
+) -> PlaceResult | None:
+    """Capsule vs GeoBody. Climbable z_high<=1.0 may be crossed when allow_climb."""
+    if world is None:
+        return None
+    eps = float(world.eps_m)
+    for bid, (verts, z_low, z_high) in world.body_polygons.items():
+        climbable, blocks = world.body_flags.get(bid, (False, True))
+        if not blocks:
+            continue
+        if not _height_overlaps(float(z_low), float(z_high), stance):
+            continue
+        if not _polygons_overlap(poly, list(verts), eps):
+            continue
+        if allow_climb and climbable and float(z_high) <= 1.0 + 1e-9:
+            continue
+        return PlaceResult(
+            False, "body_blocked", bid, f"blocked by furniture {bid}"
+        )
+    return None
+
+
+def climb_surcharge_ac(
+    placement: TokenPlacement,
+    map_state: MapState | None,
+    *,
+    dest_q: int,
+    dest_r: int,
+    dest_offset_x: float,
+    dest_offset_y: float,
+    stance: str,
+    facing: int | None = None,
+    rules: dict[str, Any] | None = None,
+    revision: int = 0,
+) -> float:
+    """+2 AC when body_footprint is on and the hex step crosses climbable furniture."""
+    if not body_footprint_on(rules) or map_state is None:
+        return 0.0
+    layer = _layer_for(map_state, placement)
+    if layer is None:
+        return 0.0
+    world = _world_for(map_state, layer, revision)
+    start = token_world_position_m(placement, map_state)
+    dest_probe = TokenPlacement(
+        token_id=placement.token_id,
+        layer_id=placement.layer_id,
+        q=int(dest_q),
+        r=int(dest_r),
+        facing=int(placement.facing if facing is None else facing),
+        offset_x=float(dest_offset_x),
+        offset_y=float(dest_offset_y),
+    )
+    end = token_world_position_m(dest_probe, map_state)
+    dist = (end - start).length()
+    steps = max(1, int(math.ceil(dist / 0.05)))
+    face = int(placement.facing if facing is None else facing)
+    for i in range(steps + 1):
+        t = i / steps
+        c = Vec2(start.x + (end.x - start.x) * t, start.y + (end.y - start.y) * t)
+        poly = _footprint_at(c, face, stance)
+        for bid, (verts, z_low, z_high) in world.body_polygons.items():
+            climbable, blocks = world.body_flags.get(bid, (False, True))
+            if not blocks or not climbable or float(z_high) > 1.0 + 1e-9:
+                continue
+            if not _height_overlaps(float(z_low), float(z_high), stance):
+                continue
+            if _polygons_overlap(poly, list(verts), world.eps_m):
+                return 2.0
+    return 0.0
 
 
 def _subtract_span(
@@ -272,6 +369,12 @@ def movement_wall_segments(
             piece = gs.segment if (t0 <= 0.0 and t1 >= 1.0) else _lerp_seg(gs.segment, t0, t1)
             if piece.length() > world.eps_m:
                 out.append((gs.element_id, piece))
+
+    for gs in world.segments:
+        if gs.kind != "door_leaf" or not gs.blocks_movement:
+            continue
+        if gs.segment.length() > world.eps_m:
+            out.append((gs.element_id, gs.segment))
 
     grid = map_state.grid
     mpp = world.m_per_px
@@ -408,6 +511,9 @@ def why_not_stand(
                 return PlaceResult(
                     False, "blocked_by_wall", eid, f"blocked by wall {eid}"
                 )
+        furn = _furniture_block(poly, layer, world, stance, allow_climb=True)
+        if furn is not None:
+            return furn
 
     if check_bodies:
         for tid, other in _other_footprints(
@@ -491,6 +597,9 @@ def why_not_enter(
                 return PlaceResult(
                     False, "blocked_by_wall", eid, f"blocked by wall {eid}"
                 )
+        furn = _furniture_block(poly, layer, world, stance, allow_climb=True)
+        if furn is not None:
+            return furn
     return PlaceResult(True)
 
 

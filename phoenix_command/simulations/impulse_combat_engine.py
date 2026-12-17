@@ -133,6 +133,7 @@ AIM_INTERRUPT_ACTIONS = frozenset(
         "change_weapon_ready",
         "open_door",
         "kick_open_door",
+        "crack_door",
         *STANCE_ACTION_MAP.keys(),
         *COVER_FIRING_STANCE_ACTIONS,
     }
@@ -503,7 +504,7 @@ class ImpulseCombatEngine:
                 int(args.get("target_q", placement.q)),
                 int(args.get("target_r", placement.r)),
             )
-        if action in ("open_door", "kick_open_door"):
+        if action in ("open_door", "kick_open_door", "crack_door"):
             return self._apply_open_door(placement, action)
         if action == "brace_weapon":
             return self._apply_brace(placement)
@@ -733,6 +734,31 @@ class ImpulseCombatEngine:
                     0.0,
                     reason_code=REASON_READY_NOT_AIMING,
                 )
+        if action_id in cat_fx.WINDOW_ACTIONS:
+            layer = self._get_layer(placement.layer_id)
+            orientation = (
+                self.map_state.grid.orientation if self.map_state else "flat"
+            )
+            ok, msg, code = cat_fx.precheck_window_action(
+                placement,
+                self.get_runtime(placement.token_id),
+                action_id,
+                layer,
+                orientation=orientation,
+                map_state=self.map_state,
+                tokens=self._place_tokens(),
+                runtimes=self.impulse_combat.token_runtime,
+                rules=self._house_rules(),
+            )
+            if not ok:
+                return ActionResult(
+                    False,
+                    msg,
+                    0.0,
+                    reason_code=code or None,
+                    token_id=placement.token_id,
+                )
+
         cost_raw = action_def.cost
         if cost_raw == "RT":
             char = self.characters.get(placement.character_name or "")
@@ -821,7 +847,9 @@ class ImpulseCombatEngine:
                 terrain_is_trench=_trench,
                 orientation=orientation,
                 grid=grid,
+                map_state=self.map_state,
             )
+            map_route.bump_passability_revision()
 
     def _apply_brace(self, placement: TokenPlacement) -> ActionResult:
         return self._partial_spend(
@@ -1238,6 +1266,20 @@ class ImpulseCombatEngine:
         hex_cost = rule_cost * map_route.hex_movement_scale(mph)
         if braced:
             hex_cost += 1.0  # brace while moving
+        from phoenix_command.geometry.placement import climb_surcharge_ac
+
+        hex_cost += climb_surcharge_ac(
+            placement,
+            self.map_state,
+            dest_q=target_q,
+            dest_r=target_r,
+            dest_offset_x=float(dest_ox),
+            dest_offset_y=float(dest_oy),
+            stance=rt.stance,
+            facing=int(_accepted_facing),
+            rules=self._house_rules(),
+            revision=map_route.passability_revision(),
+        )
 
         ac_available = rt.ac_remaining
         if ac_available <= 0 and rt.move_progress <= 0:
@@ -2245,10 +2287,15 @@ class ImpulseCombatEngine:
     def _find_adjacent_door(
         self, placement: TokenPlacement
     ):
-        """Return (wall_key, Opening) for a closed/locked door on an adjacent edge."""
+        """Geo door within reach first, else a closed hex-edge door."""
         layer = self._get_layer(placement.layer_id)
         if not layer:
             return None
+        from phoenix_command.simulations.map_doors import find_geo_door
+
+        geo = find_geo_door(layer, placement, self.map_state)
+        if geo is not None:
+            return ("geo", geo)
         from phoenix_command.simulations.hex_frame import axial_neighbors, wall_on_edge
 
         orientation = (
@@ -2263,8 +2310,38 @@ class ImpulseCombatEngine:
             key, wall = found
             for opening in wall.openings:
                 if opening.kind == "door" and opening.state in ("closed", "locked"):
-                    return key, opening
+                    return ("hex", key, opening)
         return None
+
+    def _swing_block(
+        self, placement: TokenPlacement, geo, target_angle: float
+    ) -> ActionResult | None:
+        from phoenix_command.simulations.map_doors import swing_hits_token
+
+        mode = str(self._house_rules().get("hr.door_swing", "off")).lower()
+        if mode not in ("warn", "block"):
+            return None
+        hit = swing_hits_token(
+            geo.wall,
+            geo.opening,
+            self.map_state,
+            placement,
+            self.tokens.placements,
+            self.impulse_combat.token_runtime,
+            target_angle=target_angle,
+        )
+        if hit is None:
+            return None
+        msg = f"Door swing blocked by {hit}"
+        if mode == "block":
+            return ActionResult(
+                False,
+                msg,
+                0.0,
+                reason_code="door_swing_blocked",
+                blocked_by=[hit, geo.wall_id],
+            )
+        return ActionResult(True, msg, 0.0, warnings=[msg], blocked_by=[hit])
 
     def _apply_open_door(
         self, placement: TokenPlacement, action_id: str
@@ -2272,9 +2349,63 @@ class ImpulseCombatEngine:
         found = self._find_adjacent_door(placement)
         if not found:
             return ActionResult(False, "No closed door on an adjacent edge")
-        wall_key, opening = found
+        if action_id == "crack_door" and found[0] != "geo":
+            return ActionResult(False, "Crack door applies to a geo door")
+
+        if found[0] == "geo":
+            geo = found[1]
+            opening = geo.opening
+            from phoenix_command.simulations.map_doors import (
+                CRACK_ANGLE_DEG,
+                ensure_opening_leaf,
+            )
+
+            leaf = ensure_opening_leaf(opening, geo.wall)
+            if action_id == "crack_door":
+                if opening.state == "locked":
+                    return ActionResult(False, "Door is locked — kick it open")
+                if opening.state != "closed" or float(leaf.angle_deg) > 1e-6:
+                    return ActionResult(False, "Door is not closed")
+                target = CRACK_ANGLE_DEG
+            else:
+                if action_id == "open_door" and opening.state == "locked":
+                    return ActionResult(False, "Door is locked — kick it open")
+                target = float(leaf.open_angle_deg)
+            blocked = self._swing_block(placement, geo, target)
+            if blocked is not None and not blocked.success:
+                return blocked
+            warn = blocked.warnings if blocked is not None else []
+            cost = float(BUILTIN_ACTIONS[action_id].cost)
+            name = placement.label or placement.character_name or placement.token_id
+            action_label = {
+                "kick_open_door": f"{name}: Kick Open Door",
+                "crack_door": f"{name}: Crack Door",
+            }.get(action_id, f"{name}: Open Door")
+
+            def _complete_geo(_rt: TokenCombatRuntime) -> None:
+                leaf.angle_deg = target
+                if action_id == "crack_door":
+                    opening.state = "closed"
+                else:
+                    opening.state = "open"
+                map_route.bump_passability_revision()
+
+            result = self._partial_spend(
+                placement,
+                action_id,
+                cost,
+                {},
+                on_complete=_complete_geo,
+                label=action_label,
+                complete_label=f"{name}: door moved",
+                interrupt_aim=True,
+            )
+            if warn:
+                result.warnings = list(result.warnings) + list(warn)
+            return result
+
+        _tag, wall_key, opening = found
         if action_id == "kick_open_door" and opening.state == "locked":
-            # Kick can open locked; open_door cannot.
             pass
         elif action_id == "open_door" and opening.state == "locked":
             return ActionResult(False, "Door is locked — kick it open")
@@ -2403,9 +2534,16 @@ class ImpulseCombatEngine:
             actions.append(("custom_action", "Custom Action", "var"))
         # Non-offensive: also available to Dazed / Disoriented (§5.13 white list).
         actions.append(("facing_change_60_120", "60-120° Facing Change", 1))
-        if self._find_adjacent_door(placement):
+        found_door = self._find_adjacent_door(placement)
+        if found_door:
             actions.append(("open_door", "Open Door", 3))
             actions.append(("kick_open_door", "Kick Open Door", 2))
+            if found_door[0] == "geo":
+                geo = found_door[1]
+                leaf = geo.opening.door
+                angle = float(leaf.angle_deg) if leaf is not None else 0.0
+                if geo.opening.state == "closed" and angle <= 1e-6:
+                    actions.append(("crack_door", "Crack Door", 1))
         if rt.declared_target_token_id:
             actions.append(("clear_declared_target", "Clear Target", 0))
         if rt.firing_stance_held or rt.looking_over_cover:
@@ -2529,12 +2667,11 @@ class ImpulseCombatEngine:
         orientation = (
             self.map_state.grid.orientation if self.map_state else "flat"
         )
-        if cat_fx.find_adjacent_opening(
+        if cat_fx.window_action_available(
             layer,
             placement,
-            "window",
             orientation=orientation,
-            allow_open_window=True,
+            map_state=self.map_state,
         ):
             for aid in (
                 "open_window_two_hands",

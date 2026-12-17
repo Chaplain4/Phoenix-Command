@@ -82,6 +82,47 @@ def snap_to_nearby_endpoint(
     return best
 
 
+def snap_geo_point(
+    x: float,
+    y: float,
+    layer: MapLayer,
+    grid: HexGridConfig,
+    *,
+    step_m: float = 0.25,
+) -> tuple[float, float]:
+    """Snap to nearby wall endpoints, hex edges, then a 0.25 m grid."""
+    from phoenix_command.gui.utils.hex_geometry import nearest_edge, pixel_to_axial
+
+    sx, sy = snap_to_nearby_endpoint(x, y, layer)
+    if (sx, sy) != (x, y):
+        return sx, sy
+    q, r = pixel_to_axial(x, y, grid)
+    edge = nearest_edge(x, y, q, r, grid)
+    if edge is not None:
+        from phoenix_command.gui.utils.hex_geometry import edge_endpoints
+
+        a, b = edge_endpoints(q, r, int(edge), grid)
+        # Project onto the nearest hex edge when within 8 px.
+        ax, ay = a
+        bx, by = b
+        abx, aby = bx - ax, by - ay
+        L2 = abx * abx + aby * aby
+        if L2 > 1e-12:
+            t = max(0.0, min(1.0, ((x - ax) * abx + (y - ay) * aby) / L2))
+            px, py = ax + abx * t, ay + aby * t
+            if math.hypot(x - px, y - py) <= 8.0:
+                return px, py
+    mpp = meters_per_px(grid)
+    if mpp <= 0 or step_m <= 0:
+        return x, y
+    ox = float(grid.origin_x)
+    oy = float(grid.origin_y)
+    step_px = step_m / mpp
+    qx = ox + round((x - ox) / step_px) * step_px
+    qy = oy + round((y - oy) / step_px) * step_px
+    return qx, qy
+
+
 def commit_wall_draft(
     layer: MapLayer,
     draft: GeoWallDraft,
@@ -246,13 +287,21 @@ def add_opening_on_wall(
             s0 = 0.2 if s0 is None else s0
             s1 = 0.8 if s1 is None else s1
 
+    from phoenix_command.session.domains.map_state import default_door_leaf
+
     opening = GeoOpening(
         kind=kind,
         s0=float(s0),
         s1=float(s1),
         sill_height=0.9 if kind == "window" else 0.0,
         head_height=2.1,
-        state="open",
+        state="closed" if kind == "door" else "open",
+        door=default_door_leaf(
+            str(getattr(getattr(wall, "mat", None), "material", "") or ""),
+            head_height=2.1,
+        )
+        if kind == "door"
+        else None,
     )
     wall.openings.append(opening)
     return opening

@@ -664,7 +664,7 @@ _INCAP_EXPECTED_ALLOWED = frozenset(
         "recover", "recover_hands", "move", "movement_while_braced",
         "plan_route_chain", "plan_route_pathfind", "continue_route", "edit_route",
         "clear_route", "custom_action", "clear_declared_target", "set_medical_aid",
-        "facing_change_60_120", "open_door", "kick_open_door",
+        "facing_change_60_120", "open_door", "kick_open_door", "crack_door",
         "standing_to_kneeling", "standing_to_prone", "kneeling_to_prone",
         "kneeling_to_standing", "prone_to_kneeling", "prone_to_standing",
     }

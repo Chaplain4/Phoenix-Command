@@ -200,7 +200,7 @@ def test_hex_door_blocks_then_kick_opens() -> None:
     assert tok.q == 3
 
 
-def test_geo_door_not_offered_by_open() -> None:
+def test_geo_door_offered_by_open_and_kick() -> None:
     grid = default_grid()
     cx, cy = axial_to_pixel(2, 2, grid)
     mpp = meters_per_px(grid)
@@ -212,9 +212,13 @@ def test_geo_door_not_offered_by_open() -> None:
         openings=[GeoOpening(kind="door", s0=0.3, s1=0.7, state="closed")],
     )
     layer = layer_with_geometry(walls={"gd": wall})
-    engine, _tok = _engine(layer=layer, grid=grid)
+    engine, _tok = _engine(layer=layer, grid=grid, ac=8.0)
     found = engine._find_adjacent_door(engine.tokens.placements["t1"])
-    assert found is None
+    assert found is not None and found[0] == "geo"
+    ids = {aid for aid, _label, _cost in engine.available_actions("t1")}
+    assert "open_door" in ids
+    assert "kick_open_door" in ids
+    assert "crack_door" in ids
 
 
 def test_pathfind_invalidated_when_neighbor_enters() -> None:

@@ -65,6 +65,7 @@ _NON_OFFENSIVE_OK = frozenset(
         "facing_change_60_120",  # turning to flee; firing-stance facing stays blocked
         "open_door",
         "kick_open_door",
+        "crack_door",
         "set_medical_aid",
         # Stance changes while fleeing / going to ground.
         "standing_to_prone",

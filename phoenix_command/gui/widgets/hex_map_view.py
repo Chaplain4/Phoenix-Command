@@ -121,6 +121,13 @@ class HexMapView(QWidget):
         self._geo_wall_draft = None  # GeoWallDraft | None
         self._geo_cursor: tuple[float, float] | None = None
         self._geo_draft_items: list = []
+        self._geo_poly_draft: list[tuple[float, float]] = []
+        self._geo_edit_wall_id: str | None = None
+        self._geo_edit_vertex: int | None = None
+        self._geo_edit_live_points: list[tuple[float, float]] | None = None
+        self._geo_clipboard: dict | None = None
+        self._geo_preset_name = "table"
+        self._geo_hover_items: list = []
         from phoenix_command.gui.widgets.edit_history import EditHistory
 
         self._edit_history = EditHistory(limit=50)
@@ -235,6 +242,10 @@ class HexMapView(QWidget):
             ("Geo Wall", EditMode.GEO_WALL),
             ("Geo Body", EditMode.GEO_BODY),
             ("Geo Open", EditMode.GEO_OPENING),
+            ("Geo Door", EditMode.GEO_DOOR),
+            ("Geo Edit", EditMode.GEO_EDIT),
+            ("Geo Poly", EditMode.GEO_POLY),
+            ("Geo Preset", EditMode.GEO_PRESET),
             ("Token", EditMode.TOKEN),
             ("Stair", EditMode.STAIR),
             ("Ruler", EditMode.RULER),
@@ -390,6 +401,20 @@ class HexMapView(QWidget):
             if self._mode == EditMode.GEO_WALL and self._geo_wall_draft is not None:
                 self._geo_cursor = (pos.x(), pos.y())
                 self._refresh_geo_draft_overlay()
+            if self._mode in (
+                EditMode.GEO_EDIT,
+                EditMode.GEO_POLY,
+                EditMode.GEO_PRESET,
+                EditMode.GEO_DOOR,
+            ):
+                self._geo_cursor = (pos.x(), pos.y())
+                self._refresh_geo_hover_overlay()
+            if (
+                self._mode == EditMode.GEO_EDIT
+                and self._geo_edit_vertex is not None
+                and self._geo_edit_live_points is not None
+            ):
+                self._geo_edit_drag_to(pos.x(), pos.y())
             if (
                 self._mode == EditMode.RULER
                 or self._combat_ruler_armed
@@ -400,6 +425,13 @@ class HexMapView(QWidget):
         if et == event.Type.MouseButtonRelease:
             if event.button() == Qt.MouseButton.MiddleButton and self._panning:
                 self._panning = False
+                return True
+            if (
+                event.button() == Qt.MouseButton.LeftButton
+                and self._mode == EditMode.GEO_EDIT
+                and self._geo_edit_vertex is not None
+            ):
+                self.finish_geo_edit_drag()
                 return True
             if event.button() == Qt.MouseButton.LeftButton and (
                 self._mode == EditMode.RULER
@@ -779,6 +811,22 @@ class HexMapView(QWidget):
             self._geo_opening_click(x, y)
             return True
 
+        if self._mode == EditMode.GEO_DOOR:
+            self._geo_opening_click(x, y, kind="door")
+            return True
+
+        if self._mode == EditMode.GEO_EDIT:
+            self._geo_edit_press(x, y)
+            return True
+
+        if self._mode == EditMode.GEO_POLY:
+            self._geo_poly_click(x, y)
+            return True
+
+        if self._mode == EditMode.GEO_PRESET:
+            self._geo_preset_click(x, y)
+            return True
+
         if self._ix.press(x, y):
             return True
 
@@ -993,17 +1041,16 @@ class HexMapView(QWidget):
             self._geo_draft_items.append(rubber)
 
     def _geo_wall_click(self, x: float, y: float, *, shift: bool) -> None:
-        from phoenix_command.gui.widgets.geo_tools import (
-            GeoWallDraft,
-            snap_to_nearby_endpoint,
-        )
+        from phoenix_command.gui.widgets.geo_tools import GeoWallDraft
 
         layer = self._scene.map_state.get_active_layer()
         if layer is None:
             return
         if self._geo_wall_draft is None:
             self._geo_wall_draft = GeoWallDraft()
-        sx, sy = snap_to_nearby_endpoint(x, y, layer)
+        from phoenix_command.gui.widgets.geo_tools import snap_geo_point
+
+        sx, sy = snap_geo_point(x, y, layer, self._scene.map_state.grid)
         # Drop near-duplicate from double-click / jitter
         if self._geo_wall_draft.points:
             lx, ly = self._geo_wall_draft.points[-1]
@@ -1040,7 +1087,244 @@ class HexMapView(QWidget):
             self._rebuild_scene()
             self.map_changed.emit()
 
-    def _geo_opening_click(self, x: float, y: float) -> None:
+    def _clear_geo_hover_items(self) -> None:
+        for item in self._geo_hover_items:
+            if item.scene() is self._scene:
+                self._scene.removeItem(item)
+        self._geo_hover_items.clear()
+
+    def _refresh_geo_hover_overlay(self) -> None:
+        """Hover preview for geo tools. Must not call _rebuild_scene."""
+        self._clear_geo_hover_items()
+        if self._geo_cursor is None:
+            return
+        x, y = self._geo_cursor
+        if self._mode == EditMode.GEO_POLY and self._geo_poly_draft:
+            pen = QPen(QColor(180, 90, 30, 200), 1, Qt.PenStyle.DashLine)
+            pts = list(self._geo_poly_draft) + [(x, y)]
+            for i in range(len(pts) - 1):
+                line = QGraphicsLineItem(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1])
+                line.setPen(pen)
+                line.setZValue(500)
+                self._scene.addItem(line)
+                self._geo_hover_items.append(line)
+            return
+        dot = QGraphicsEllipseItem(x - 3, y - 3, 6, 6)
+        dot.setBrush(QBrush(QColor(180, 90, 30, 180)))
+        dot.setPen(QPen(QColor(80, 40, 10), 1))
+        dot.setZValue(501)
+        self._scene.addItem(dot)
+        self._geo_hover_items.append(dot)
+
+    def _geo_edit_press(self, x: float, y: float) -> None:
+        from phoenix_command.gui.widgets.geo_tools import nearest_wall_for_opening
+        from phoenix_command.session.domains.map_state import GeoWall
+
+        layer = self._scene.map_state.get_active_layer()
+        if layer is None:
+            return
+        found = nearest_wall_for_opening(layer, x, y)
+        self._geo_edit_wall_id = found[0] if found else None
+        self._geo_edit_vertex = None
+        self._geo_edit_live_points = None
+        if found is None:
+            return
+        wall = found[1]
+        if isinstance(wall, dict):
+            wall = GeoWall.from_dict({**wall, "id": wall.get("id", found[0])})
+        best_i = None
+        best_d = 10.0
+        for i, p in enumerate(wall.points):
+            d = math.hypot(float(p[0]) - x, float(p[1]) - y)
+            if d < best_d:
+                best_d = d
+                best_i = i
+        if best_i is not None:
+            self._geo_edit_vertex = best_i
+            self._geo_edit_live_points = [
+                (float(p[0]), float(p[1])) for p in wall.points
+            ]
+
+    def _geo_edit_drag_to(self, x: float, y: float) -> None:
+        if self._geo_edit_vertex is None or self._geo_edit_live_points is None:
+            return
+        from phoenix_command.gui.widgets.geo_tools import snap_geo_point
+
+        layer = self._scene.map_state.get_active_layer()
+        if layer is None:
+            return
+        sx, sy = snap_geo_point(x, y, layer, self._scene.map_state.grid)
+        pts = list(self._geo_edit_live_points)
+        pts[self._geo_edit_vertex] = (sx, sy)
+        self._geo_edit_live_points = pts
+        self._geo_cursor = (sx, sy)
+        self._refresh_geo_hover_overlay()
+
+    def finish_geo_edit_drag(self) -> None:
+        from phoenix_command.gui.widgets import map_editor_commands as cmds
+
+        if (
+            self._geo_edit_wall_id is None
+            or self._geo_edit_live_points is None
+            or self._geo_edit_vertex is None
+        ):
+            return
+        layer = self._scene.map_state.get_active_layer()
+        if layer is None:
+            return
+        changed = cmds.drag_geo_wall_points(
+            self._edit_history,
+            layer,
+            self._map_token(),
+            self._geo_edit_wall_id,
+            self._geo_edit_live_points,
+            self._scene.map_state.grid,
+        )
+        self._geo_edit_vertex = None
+        self._geo_edit_live_points = None
+        if changed:
+            self._rebuild_scene()
+            self.map_changed.emit()
+
+    def _geo_poly_click(self, x: float, y: float) -> None:
+        from phoenix_command.gui.widgets.geo_tools import snap_geo_point
+
+        layer = self._scene.map_state.get_active_layer()
+        if layer is None:
+            return
+        sx, sy = snap_geo_point(x, y, layer, self._scene.map_state.grid)
+        self._geo_poly_draft.append((sx, sy))
+        self._geo_cursor = (sx, sy)
+        self._refresh_geo_hover_overlay()
+
+    def _finish_geo_poly(self) -> None:
+        from phoenix_command.gui.widgets import map_editor_commands as cmds
+
+        layer = self._scene.map_state.get_active_layer()
+        pts = list(self._geo_poly_draft)
+        self._geo_poly_draft = []
+        self._clear_geo_hover_items()
+        if layer is None or len(pts) < 3:
+            return
+        changed = cmds.add_geo_polygon(
+            self._edit_history, layer, self._map_token(), pts
+        )
+        if changed:
+            self._rebuild_scene()
+            self.map_changed.emit()
+
+    def _geo_preset_click(self, x: float, y: float) -> None:
+        from phoenix_command.gui.widgets import map_editor_commands as cmds
+        from phoenix_command.gui.widgets.geo_tools import snap_geo_point
+
+        layer = self._scene.map_state.get_active_layer()
+        if layer is None:
+            return
+        sx, sy = snap_geo_point(x, y, layer, self._scene.map_state.grid)
+        changed = cmds.add_geo_preset(
+            self._edit_history,
+            layer,
+            self._map_token(),
+            self._geo_preset_name,
+            sx,
+            sy,
+            self._scene.map_state.grid,
+        )
+        if changed:
+            self._rebuild_scene()
+            self.map_changed.emit()
+
+    def _split_selected_geo_wall(self) -> None:
+        from phoenix_command.gui.widgets import map_editor_commands as cmds
+        from phoenix_command.gui.widgets.geo_tools import project_point_on_wall
+        from phoenix_command.session.domains.map_state import GeoWall
+
+        layer = self._scene.map_state.get_active_layer()
+        if layer is None or self._geo_edit_wall_id is None or self._geo_cursor is None:
+            return
+        geo = getattr(layer, "geometry", None) or {}
+        wall = (geo.get("walls") or {}).get(self._geo_edit_wall_id)
+        if wall is None:
+            return
+        if isinstance(wall, dict):
+            wall = GeoWall.from_dict({**wall, "id": wall.get("id", self._geo_edit_wall_id)})
+        proj = project_point_on_wall(wall, self._geo_cursor[0], self._geo_cursor[1])
+        if proj is None:
+            return
+        changed = cmds.split_geo_wall(
+            self._edit_history,
+            layer,
+            self._map_token(),
+            self._geo_edit_wall_id,
+            proj[0],
+            self._scene.map_state.grid,
+        )
+        if changed:
+            self._geo_edit_wall_id = None
+            self._rebuild_scene()
+            self.map_changed.emit()
+        else:
+            self.status_message.emit("Split rejected")
+
+    def _copy_selected_geo(self) -> None:
+        from phoenix_command.gui.widgets.geo_edit import snapshot_geo_ids
+
+        layer = self._scene.map_state.get_active_layer()
+        if layer is None:
+            return
+        walls = [self._geo_edit_wall_id] if self._geo_edit_wall_id else []
+        self._geo_clipboard = snapshot_geo_ids(layer, walls, [])
+
+    def _paste_geo_clipboard(self) -> None:
+        from phoenix_command.gui.widgets import map_editor_commands as cmds
+
+        layer = self._scene.map_state.get_active_layer()
+        if layer is None or not self._geo_clipboard:
+            return
+        changed = cmds.paste_geo_group(
+            self._edit_history,
+            layer,
+            self._map_token(),
+            self._geo_clipboard,
+            12.0,
+            12.0,
+        )
+        if changed:
+            self._rebuild_scene()
+            self.map_changed.emit()
+
+    def _rotate_selected_geo(self) -> None:
+        from phoenix_command.gui.widgets import map_editor_commands as cmds
+        from phoenix_command.session.domains.map_state import GeoWall
+
+        layer = self._scene.map_state.get_active_layer()
+        if layer is None or self._geo_edit_wall_id is None:
+            return
+        geo = getattr(layer, "geometry", None) or {}
+        wall = (geo.get("walls") or {}).get(self._geo_edit_wall_id)
+        if wall is None:
+            return
+        if isinstance(wall, dict):
+            wall = GeoWall.from_dict({**wall, "id": wall.get("id", self._geo_edit_wall_id)})
+        if not wall.points:
+            return
+        xs = [float(p[0]) for p in wall.points]
+        ys = [float(p[1]) for p in wall.points]
+        origin = (sum(xs) / len(xs), sum(ys) / len(ys))
+        changed = cmds.rotate_geo_group(
+            self._edit_history,
+            layer,
+            self._map_token(),
+            [self._geo_edit_wall_id],
+            [],
+            origin,
+            90.0,
+        )
+        if changed:
+            self._rebuild_scene()
+            self.map_changed.emit()
+
+    def _geo_opening_click(self, x: float, y: float, *, kind: str = "window") -> None:
         from phoenix_command.gui.widgets import map_editor_commands as cmds
 
         layer = self._scene.map_state.get_active_layer()
@@ -1053,6 +1337,7 @@ class HexMapView(QWidget):
             self._scene.map_state.grid,
             x,
             y,
+            kind=kind,
         )
         if changed:
             self._rebuild_scene()
@@ -1798,6 +2083,44 @@ class HexMapView(QWidget):
             and event.key() in (_Qt.Key.Key_Return, _Qt.Key.Key_Enter)
         ):
             self._finish_geo_wall()
+            event.accept()
+            return
+        if (
+            self._mode == EditMode.GEO_POLY
+            and event.key() in (_Qt.Key.Key_Return, _Qt.Key.Key_Enter)
+        ):
+            self._finish_geo_poly()
+            event.accept()
+            return
+        if self._mode == EditMode.GEO_EDIT and event.key() == _Qt.Key.Key_S:
+            self._split_selected_geo_wall()
+            event.accept()
+            return
+        if self._mode == EditMode.GEO_EDIT and event.key() == _Qt.Key.Key_R:
+            self._rotate_selected_geo()
+            event.accept()
+            return
+        if (
+            self._mode == EditMode.GEO_EDIT
+            and event.modifiers() & _Qt.KeyboardModifier.ControlModifier
+            and event.key() == _Qt.Key.Key_C
+        ):
+            self._copy_selected_geo()
+            event.accept()
+            return
+        if (
+            self._mode == EditMode.GEO_EDIT
+            and event.modifiers() & _Qt.KeyboardModifier.ControlModifier
+            and event.key() == _Qt.Key.Key_V
+        ):
+            self._paste_geo_clipboard()
+            event.accept()
+            return
+        if self._mode == EditMode.GEO_PRESET and event.key() == _Qt.Key.Key_T:
+            order = ["table", "chair", "cabinet", "column"]
+            i = order.index(self._geo_preset_name) if self._geo_preset_name in order else 0
+            self._geo_preset_name = order[(i + 1) % len(order)]
+            self.status_message.emit(f"Preset: {self._geo_preset_name}")
             event.accept()
             return
         if event.key() == _Qt.Key.Key_Escape:

@@ -37,6 +37,8 @@ from phoenix_command.gui.widgets.hex_map_modes import (
 from phoenix_command.gui.widgets.token_graphics import TokenGraphicsItem
 from phoenix_command.gui.widgets.transform_gizmo import TransformState
 from phoenix_command.session.domains.map_state import (
+    GeoOpening,
+    GeoWall,
     MapLayer,
     MapState,
     WallSegment,
@@ -491,16 +493,25 @@ class HexMapScene(QGraphicsScene):
                     seglen.append(math.hypot(bx - ax, by - ay))
                 total = sum(seglen) or 1.0
                 open_ranges = []
+                from phoenix_command.simulations.map_doors import door_cuts_wall
+
+                parsed_ops = []
                 for op in openings:
                     if isinstance(op, dict):
-                        s0 = float(op.get("s0", 0.2))
-                        s1 = float(op.get("s1", 0.8))
-                        state = str(op.get("state", "open"))
+                        parsed = GeoOpening.from_dict(op)
                     else:
-                        s0 = float(getattr(op, "s0", 0.2))
-                        s1 = float(getattr(op, "s1", 0.8))
-                        state = str(getattr(op, "state", "open"))
-                    if state not in ("open", "broken"):
+                        parsed = op
+                    parsed_ops.append(parsed)
+                    s0 = float(getattr(parsed, "s0", 0.2))
+                    s1 = float(getattr(parsed, "s1", 0.8))
+                    kind = str(getattr(parsed, "kind", "doorway"))
+                    state = str(getattr(parsed, "state", "open"))
+                    cut = (
+                        door_cuts_wall(parsed)
+                        if kind == "door"
+                        else state in ("open", "broken")
+                    )
+                    if not cut:
                         continue
                     lo, hi = (s0, s1) if s0 <= s1 else (s1, s0)
                     open_ranges.append((lo, hi))
@@ -535,6 +546,31 @@ class HexMapScene(QGraphicsScene):
                         gap.setToolTip(f"Geo opening on {wid}")
                         gap.setZValue(layer.elevation + 4.7)
                         self.addItem(gap)
+                wall_obj = wall
+                if isinstance(wall, dict):
+                    wall_obj = GeoWall.from_dict({**wall, "id": wall.get("id", wid)})
+                from phoenix_command.geometry.world import meters_per_px
+                from phoenix_command.simulations.map_doors import leaf_segment_m
+
+                mpp = meters_per_px(self.map_state.grid)
+                ox = float(self.map_state.grid.origin_x)
+                oy = float(self.map_state.grid.origin_y)
+                for op in parsed_ops:
+                    if str(getattr(op, "kind", "")) != "door":
+                        continue
+                    seg = leaf_segment_m(wall_obj, op, self.map_state)
+                    if seg is None or mpp == 0:
+                        continue
+                    leaf = QGraphicsLineItem(
+                        ox + seg.a.x / mpp,
+                        oy + seg.a.y / mpp,
+                        ox + seg.b.x / mpp,
+                        oy + seg.b.y / mpp,
+                    )
+                    leaf.setPen(QPen(QColor(180, 90, 30, 240), 3))
+                    leaf.setToolTip(f"Geo door leaf on {wid}")
+                    leaf.setZValue(layer.elevation + 4.8)
+                    self.addItem(leaf)
             for bid, body in (geo.get("bodies") or {}).items():
                 poly_pts = getattr(body, "polygon", None)
                 if poly_pts is None and isinstance(body, dict):

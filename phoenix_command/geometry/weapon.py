@@ -239,17 +239,18 @@ def _segment_hit_penetrations(
         if hit is None:
             continue
         t, u = hit
-        # Polyline parameter for opening gaps
-        s_along = float(g.along_s0) + float(u) * (float(g.along_s1) - float(g.along_s0))
-        gaps = opening_gaps(
-            layer,
-            g.element_id,
-            g.z_low,
-            g.z_high,
-            s_along=s_along,
-        )
-        if gaps and _muzzle_in_gaps(muzzle_z, gaps, eps):
-            continue
+        if g.kind != "door_leaf":
+            # Polyline parameter for opening gaps. Leaves are never cut.
+            s_along = float(g.along_s0) + float(u) * (float(g.along_s1) - float(g.along_s0))
+            gaps = opening_gaps(
+                layer,
+                g.element_id,
+                g.z_low,
+                g.z_high,
+                s_along=s_along,
+            )
+            if gaps and _muzzle_in_gaps(muzzle_z, gaps, eps):
+                continue
         penetration = max(0.0, (1.0 - float(t)) * seg_len)
         prev = out.get(g.element_id, 0.0)
         if penetration > prev:

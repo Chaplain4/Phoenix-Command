@@ -180,6 +180,7 @@ def _near_band_roll(preview, chars, tokens, ms, runtime, ctx) -> int:
 
 def test_stray_default_stays_off() -> None:
     assert HOUSE_RULE_DEFAULTS["hr.stray_rounds"] == "off"
+    assert HOUSE_RULE_DEFAULTS["hr.door_swing"] == "off"
     assert list(HOUSE_RULE_DEFAULTS)[-1] == "hr.lateral_occlusion"
 
 

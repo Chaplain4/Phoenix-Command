@@ -106,7 +106,10 @@ def _line_tokens(*, ally_stance: str = "standing", ally_layer: str = "ground"):
 def test_default_friendly_fire_confirm_and_lateral_last() -> None:
     assert HOUSE_RULE_DEFAULTS["hr.friendly_fire"] == "confirm"
     assert HOUSE_RULE_DEFAULTS["hr.stray_rounds"] == "off"
-    assert list(HOUSE_RULE_DEFAULTS)[-1] == "hr.lateral_occlusion"
+    assert HOUSE_RULE_DEFAULTS["hr.door_swing"] == "off"
+    keys = list(HOUSE_RULE_DEFAULTS)
+    assert keys[-1] == "hr.lateral_occlusion"
+    assert keys.index("hr.door_swing") < keys.index("hr.lateral_occlusion")
 
 
 def test_preview_lists_friendly_and_notes() -> None:

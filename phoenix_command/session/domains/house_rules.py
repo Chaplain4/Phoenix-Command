@@ -19,6 +19,7 @@ HOUSE_RULE_DEFAULTS: dict[str, str] = {
     "hr.body_footprint": "off",
     "hr.hex_capacity": "off",
     "hr.friendly_fire": "confirm",
+    "hr.door_swing": "off",
     "hr.lateral_occlusion": "on",
 }
 
@@ -37,6 +38,7 @@ HOUSE_RULE_ALLOWED: dict[str, frozenset[str]] = {
     "hr.body_footprint": frozenset({"on", "off"}),
     "hr.hex_capacity": frozenset({"off", "geometric"}),
     "hr.friendly_fire": frozenset({"off", "confirm"}),
+    "hr.door_swing": frozenset({"off", "warn", "block"}),
 }
 
 

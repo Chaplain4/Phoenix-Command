@@ -444,10 +444,82 @@ def _opaque_wall_on_edge(
     return False
 
 
+ENCLOSURE_RAY_Z_M = 1.2
+
+
+def _geo_los_on(ctx: LosContext) -> bool:
+    house_rules = ctx.house_rules
+    if not house_rules:
+        return True
+    return str(house_rules.get("geometry.los", "on")).lower() not in (
+        "off",
+        "0",
+        "false",
+        "no",
+    )
+
+
+def _geo_enclosure_hits(
+    map_state: MapState,
+    tok: TokenPlacement,
+    max_hexes: int,
+    *,
+    ctx: LosContext,
+) -> list[bool]:
+    """Six axial rays at 1.2 m. True if a geo slab covers that height."""
+    hits = [False] * 6
+    if not _geo_los_on(ctx):
+        return hits
+    layer = _layer_for(map_state, tok.layer_id)
+    if layer is None:
+        return hits
+    geometry = getattr(layer, "geometry", None) or {}
+    if not (geometry.get("walls") or geometry.get("bodies")):
+        return hits
+    from phoenix_command.geometry.los import crossings_between
+    from phoenix_command.geometry.placement import token_world_position_m
+    from phoenix_command.geometry.primitives import Vec2
+    from phoenix_command.geometry.world import GeoWorld
+    from phoenix_command.gui.utils.hex_geometry import axial_to_pixel
+    from phoenix_command.simulations.map_route import passability_revision
+
+    world = GeoWorld.from_layer(
+        layer, map_state.grid, revision=passability_revision()
+    )
+    origin = token_world_position_m(tok, map_state)
+    orientation = map_state.grid.orientation if map_state.grid else "flat"
+    neighbors = EDGE_NEIGHBORS.get(orientation, AXIAL_NEIGHBORS)
+    reach = max(1, max_hexes) * float(map_state.grid.meters_per_hex or 1.0)
+    cx, cy = axial_to_pixel(tok.q, tok.r, map_state.grid)
+    for i, (di, dj) in enumerate(neighbors):
+        nx, ny = axial_to_pixel(tok.q + di, tok.r + dj, map_state.grid)
+        dx, dy = nx - cx, ny - cy
+        length_px = math.hypot(dx, dy) or 1.0
+        # Pixel delta and meter delta share direction (isotropic mpp).
+        ux, uy = dx / length_px, dy / length_px
+        end = Vec2(origin.x + ux * reach, origin.y + uy * reach)
+        crossings = crossings_between(
+            world,
+            origin,
+            ENCLOSURE_RAY_Z_M,
+            end,
+            ENCLOSURE_RAY_Z_M,
+            layer=layer,
+            custom_barriers=_custom(map_state),
+        )
+        for cr in crossings:
+            if cr.z_low - 1e-9 <= ENCLOSURE_RAY_Z_M <= cr.z_high + 1e-9:
+                hits[i] = True
+                break
+    return hits
+
+
 def count_enclosure_rays(
     map_state: MapState | None,
     tok: TokenPlacement,
     max_hexes: int = DEFAULT_ENCLOSURE_RAY_HEXES,
+    *,
+    ctx: LosContext,
 ) -> int:
     """How many of 6 axial rays hit a solid wall within max_hexes."""
     layer = _layer_for(map_state, tok.layer_id)
@@ -456,7 +528,7 @@ def count_enclosure_rays(
         map_state.grid.orientation if map_state and map_state.grid else "flat"
     )
     neighbors = EDGE_NEIGHBORS.get(orientation, AXIAL_NEIGHBORS)
-    blocked = 0
+    blocked_dirs = []
     for di, dj in neighbors:
         cq, cr = tok.q, tok.r
         ray_hit = False
@@ -469,9 +541,11 @@ def count_enclosure_rays(
                 ray_hit = True
                 break
             cq, cr = nq, nr
-        if ray_hit:
-            blocked += 1
-    return blocked
+        blocked_dirs.append(ray_hit)
+    if map_state is not None:
+        geo_hits = _geo_enclosure_hits(map_state, tok, max_hexes, ctx=ctx)
+        blocked_dirs = [a or b for a, b in zip(blocked_dirs, geo_hits)]
+    return sum(1 for hit in blocked_dirs if hit)
 
 
 def _floor_mark(layer: MapLayer | None) -> float:
@@ -580,12 +654,19 @@ def _pick_environment(
     map_state: MapState | None,
     victim_tok: TokenPlacement,
     enclosure_max_hexes: int = DEFAULT_ENCLOSURE_RAY_HEXES,
+    *,
+    ctx: LosContext,
 ) -> BlastModifier:
     layer = _layer_for(map_state, victim_tok.layer_id)
     if _is_deep_water(layer, victim_tok.q, victim_tok.r):
         return BlastModifier.UNDERWATER
 
-    rays = count_enclosure_rays(map_state, victim_tok, max_hexes=enclosure_max_hexes)
+    rays = count_enclosure_rays(
+        map_state,
+        victim_tok,
+        max_hexes=enclosure_max_hexes,
+        ctx=ctx,
+    )
     enclosed = rays >= ROOM_MIN_BLOCKED_RAYS
     ceiling = layer_has_ceiling(layer)
     indoor = _is_indoor_tag(layer, victim_tok.q, victim_tok.r)
@@ -664,7 +745,12 @@ def derive_blast_modifiers(
         )
         mph = map_state.grid.meters_per_hex if map_state else 1.0
         enclosure_max_hexes = enclosure_ray_map_hexes(rule_hexes, mph)
-    env = _pick_environment(map_state, victim_tok, enclosure_max_hexes=enclosure_max_hexes)
+    env = _pick_environment(
+        map_state,
+        victim_tok,
+        enclosure_max_hexes=enclosure_max_hexes,
+        ctx=ctx,
+    )
     mods: list[BlastModifier] = [env]
     rt = token_rt or TokenCombatRuntime()
     if rt.stance == "prone":

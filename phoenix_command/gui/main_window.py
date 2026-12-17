@@ -298,6 +298,21 @@ class MainWindow(QMainWindow):
             )
             self._friendly_fire_actions[mode] = act
 
+        door_menu = options_menu.addMenu("Door &swing (hr.door_swing)")
+        self._door_swing_actions: dict[str, object] = {}
+        door_group = QActionGroup(self)
+        door_group.setExclusive(True)
+        for mode in ("off", "warn", "block"):
+            act = door_menu.addAction(mode)
+            act.setCheckable(True)
+            act.setData(mode)
+            door_group.addAction(act)
+            act.triggered.connect(
+                lambda checked, m=mode: checked
+                and self._on_house_rule_mode("hr.door_swing", m)
+            )
+            self._door_swing_actions[mode] = act
+
         self._sync_weapon_sweep_actions()
         self._sync_ready_positions_actions()
         self._sync_lateral_occlusion_actions()
@@ -431,6 +446,8 @@ class MainWindow(QMainWindow):
         for act in getattr(self, "_hex_capacity_actions", {}).values():
             act.setEnabled(not guest)
         for act in getattr(self, "_friendly_fire_actions", {}).values():
+            act.setEnabled(not guest)
+        for act in getattr(self, "_door_swing_actions", {}).values():
             act.setEnabled(not guest)
         if getattr(self, "_geo_los_action", None) is not None:
             self._geo_los_action.setEnabled(not guest)
@@ -2725,6 +2742,7 @@ class MainWindow(QMainWindow):
             ("_body_footprint_actions", "hr.body_footprint", "off"),
             ("_hex_capacity_actions", "hr.hex_capacity", "off"),
             ("_friendly_fire_actions", "hr.friendly_fire", "confirm"),
+            ("_door_swing_actions", "hr.door_swing", "off"),
         )
         for attr, key, default in mapping:
             actions = getattr(self, attr, None)

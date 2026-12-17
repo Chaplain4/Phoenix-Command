@@ -1,9 +1,9 @@
 # Free-geometry / aim-drift — progress
 
 Plan: `.cursor/plans/geo_slice1_chunks_19ee02f3.plan.md`  
-Updated: `2026-12-17T13:56:43Z`
+Updated: `2026-12-17T13:58:40Z`
 
-C1+C2 done. TECHDEBT (id 11) tracks MapInteractionController refactor (W1 overlays/gizmo in_qa; W2 pending). C3 in_progress.
+C1+C2+C3 done. TECHDEBT (id 11) done. C4 / chunk 10 in_progress.
 
 ## Side tracks (TECHDEBT)
 

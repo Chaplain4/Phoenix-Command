@@ -1,0 +1,317 @@
+"""Chunk 10: geo door leaf, Z8 swing, Z9 passage, 30 degree crack."""
+
+from __future__ import annotations
+
+from phoenix_command.geometry.placement import why_not_stand
+from phoenix_command.geometry.weapon import muzzle_blocked
+from phoenix_command.geometry.weapon_ready import WeaponReady
+from phoenix_command.geometry.world import GeoWorld, meters_per_px
+from phoenix_command.gui.utils.hex_geometry import axial_to_pixel
+from phoenix_command.models.character import Character
+from phoenix_command.session.domains.impulse_combat_state import (
+    ImpulseCombatState,
+    TokenCombatRuntime,
+)
+from phoenix_command.session.domains.map_state import (
+    GeoOpening,
+    GeoWall,
+    MapState,
+    Opening,
+    WallSegment,
+)
+from phoenix_command.session.domains.token_state import TokenPlacement, TokenState
+from phoenix_command.simulations.impulse_combat_engine import ImpulseCombatEngine
+from phoenix_command.simulations.map_cover import gather_barrier_crossings
+from tests.geometry.builders import default_grid, layer_with_geometry
+import phoenix_command.item_database.weapons as wm
+
+
+def _fighter() -> Character:
+    return Character(
+        name="Fighter",
+        strength=12,
+        intelligence=10,
+        will=11,
+        health=12,
+        agility=10,
+        gun_combat_skill_level=5,
+    )
+
+
+def _door_layer(grid, *, angle: float = 0.0, state: str = "closed"):
+    cx, cy = axial_to_pixel(2, 2, grid)
+    mpp = meters_per_px(grid)
+    from phoenix_command.session.domains.map_state import GeoDoorLeaf
+
+    opening = GeoOpening(
+        kind="door",
+        s0=0.35,
+        s1=0.65,
+        state=state,
+        door=GeoDoorLeaf(hinge_at="s0", swing=1, angle_deg=angle),
+    )
+    wall = GeoWall(
+        id="gd",
+        points=[(cx + 0.15 / mpp, cy - 1.2 / mpp), (cx + 0.15 / mpp, cy + 1.2 / mpp)],
+        openings=[opening],
+    )
+    return layer_with_geometry(walls={"gd": wall}), opening
+
+
+def _engine(layer, grid, *, rules=None, ac=8.0):
+    ic = ImpulseCombatState(map_mode="combat", impulse=0)
+    tokens = TokenState()
+    tok = TokenPlacement(
+        token_id="t1", character_name="Fighter", q=2, r=2, facing=0, layer_id="ground"
+    )
+    tokens.placements["t1"] = tok
+    ic.token_runtime["t1"] = TokenCombatRuntime(ac_remaining=ac, stance="standing")
+    ms = MapState(grid=grid, layers=[layer], active_layer_id="ground")
+    engine = ImpulseCombatEngine(ic, tokens, ms, {"Fighter": _fighter()})
+    engine._set_house_rules(rules or {})
+    return engine, tok, ms
+
+
+def _m4():
+    for attr in dir(wm):
+        obj = getattr(wm, attr)
+        if getattr(obj, "name", None) == "M4A1":
+            return obj
+    raise AssertionError("M4A1")
+
+
+def test_closed_geo_door_pf_is_door_not_wall() -> None:
+    grid = default_grid()
+    layer, _opening = _door_layer(grid)
+    ms = MapState(grid=grid, layers=[layer], active_layer_id="ground")
+    shooter = TokenPlacement(token_id="s", q=1, r=2, layer_id="ground")
+    target = TokenPlacement(token_id="tgt", q=3, r=2, layer_id="ground")
+    from phoenix_command.simulations.los_context import LosContext
+
+    ctx = LosContext.build({"geometry.los": "on"}, revision=1)
+    crossings = gather_barrier_crossings(ms, shooter, target, ctx=ctx)
+    door_hits = [c for c in crossings if ":leaf:" in c.label]
+    assert len(door_hits) == 1, crossings
+    assert door_hits[0].pf in (0.3, 2.0)
+    assert not any(c.label.startswith("Geo (gd)") for c in crossings)
+
+
+def test_crack_leaf_blocks_move_and_muzzle() -> None:
+    grid = default_grid()
+    layer, opening = _door_layer(grid, angle=30.0)
+    ms = MapState(grid=grid, layers=[layer], active_layer_id="ground")
+    tok = TokenPlacement(token_id="t1", q=2, r=2, layer_id="ground")
+    rules = {"hr.body_footprint": "on", "hr.hex_capacity": "off"}
+    stand = why_not_stand(tok, ms, stance="standing", rules=rules, revision=1)
+    # Token at hex center may or may not sit on the leaf; probe a point on the leaf.
+    world = GeoWorld.from_layer(layer, grid, revision=2)
+    leaves = [s for s in world.segments if s.kind == "door_leaf"]
+    assert leaves
+    leaf = leaves[0]
+    from phoenix_command.geometry.placement import movement_wall_segments
+    from phoenix_command.geometry.primitives import Vec2
+
+    segs = movement_wall_segments(ms, layer, revision=3)
+    assert any(":leaf:" in eid for eid, _seg in segs)
+    mid = leaf.segment.a + (leaf.segment.b - leaf.segment.a) * 0.5
+    # Shoulder just on the swing side of the leaf, facing across it.
+    center = Vec2(mid.x - 0.15, mid.y)
+    res = muzzle_blocked(
+        center,
+        0.0,
+        _m4(),
+        WeaponReady.SHOULDERED,
+        world,
+        "standing",
+        layer=layer,
+    )
+    assert res.blocked is True
+    assert any(":leaf:" in bid for bid in res.blocked_by)
+    _ = stand, opening
+
+
+def test_z8_block_warn_off() -> None:
+    grid = default_grid()
+    layer, opening = _door_layer(grid)
+    engine, tok, ms = _engine(
+        layer, grid, rules={"hr.door_swing": "block", "hr.body_footprint": "on"}
+    )
+    # Ally in the swing sector: just inside the door, offset toward the swing.
+    engine.tokens.placements["t2"] = TokenPlacement(
+        token_id="t2",
+        character_name="Ally",
+        q=2,
+        r=2,
+        layer_id="ground",
+        offset_x=0.35,
+        offset_y=0.15,
+    )
+    engine.impulse_combat.token_runtime["t2"] = TokenCombatRuntime(stance="standing")
+    ac = engine.get_runtime("t1").ac_remaining
+    blocked = engine.apply_action("t1", "open_door", {})
+    assert blocked.success is False
+    assert blocked.reason_code == "door_swing_blocked"
+    assert engine.get_runtime("t1").ac_remaining == ac
+    assert opening.state == "closed"
+    assert opening.door is not None and opening.door.angle_deg == 0.0
+
+    engine._set_house_rules({"hr.door_swing": "off"})
+    opened = engine.apply_action("t1", "open_door", {})
+    assert opened.success
+    assert opening.state == "open"
+
+
+def test_z9_closed_geo_door_blocks_until_open() -> None:
+    grid = default_grid()
+    layer, opening = _door_layer(grid)
+    engine, tok, ms = _engine(
+        layer, grid, rules={"hr.body_footprint": "on", "hr.door_swing": "off"}
+    )
+    closed = why_not_stand(tok, ms, stance="standing", rules=engine._house_rules())
+    assert closed.ok is False
+    engine.apply_action("t1", "open_door", {})
+    if opening.state != "open":
+        engine.refill_impulse_ac()
+        engine.apply_action("t1", "open_door", {})
+    assert opening.state == "open"
+    opened = why_not_stand(tok, ms, stance="standing", rules=engine._house_rules())
+    assert opened.ok is True
+
+
+def test_geo_door_beats_hex_door() -> None:
+    grid = default_grid()
+    layer, opening = _door_layer(grid)
+    layer.walls["2,2:0"] = WallSegment(openings=[Opening(kind="door", state="closed")])
+    engine, _tok, _ms = _engine(layer, grid, rules={"hr.door_swing": "off"})
+    found = engine._find_adjacent_door(engine.tokens.placements["t1"])
+    assert found is not None and found[0] == "geo"
+    engine.apply_action("t1", "crack_door", {})
+    assert opening.door is not None
+    assert abs(opening.door.angle_deg - 30.0) < 1e-6
+    assert opening.state == "closed"
+    engine.refill_impulse_ac()
+    engine.apply_action("t1", "open_door", {})
+    if opening.state != "open":
+        engine.refill_impulse_ac()
+        engine.apply_action("t1", "open_door", {})
+    assert opening.state == "open"
+
+
+def test_crack_available_to_dazed() -> None:
+    from phoenix_command.simulations.map_wounds import can_perform_action
+
+    rt = TokenCombatRuntime(incap_effect="Dazed", stance="standing", ac_remaining=4)
+    assert can_perform_action(rt, "crack_door") is None
+
+
+def test_menu_offers_geo_open_kick_crack() -> None:
+    grid = default_grid()
+    layer, _opening = _door_layer(grid)
+    engine, _tok, _ms = _engine(layer, grid)
+    ids = {aid for aid, _label, _cost in engine.available_actions("t1")}
+    assert {"open_door", "kick_open_door", "crack_door"} <= ids
+
+
+def test_z8_warn_opens_with_warning() -> None:
+    grid = default_grid()
+    layer, opening = _door_layer(grid)
+    engine, _tok, _ms = _engine(
+        layer, grid, rules={"hr.door_swing": "warn", "hr.body_footprint": "on"}
+    )
+    engine.tokens.placements["t2"] = TokenPlacement(
+        token_id="t2",
+        character_name="Ally",
+        q=2,
+        r=2,
+        layer_id="ground",
+        offset_x=0.35,
+        offset_y=0.15,
+    )
+    engine.impulse_combat.token_runtime["t2"] = TokenCombatRuntime(stance="standing")
+    opened = engine.apply_action("t1", "open_door", {})
+    assert opened.success
+    assert opened.warnings
+    assert opening.state == "open"
+
+
+def test_crack_from_thirty_refuses() -> None:
+    grid = default_grid()
+    layer, opening = _door_layer(grid, angle=30.0)
+    engine, _tok, _ms = _engine(layer, grid, rules={"hr.door_swing": "off"})
+    ac = engine.get_runtime("t1").ac_remaining
+    refused = engine.apply_action("t1", "crack_door", {})
+    assert refused.success is False
+    assert engine.get_runtime("t1").ac_remaining == ac
+    assert opening.door is not None
+    assert abs(opening.door.angle_deg - 30.0) < 1e-6
+
+
+def test_thirty_degree_los_gap_and_leaf() -> None:
+    from phoenix_command.geometry.los import crossings_between
+    from phoenix_command.geometry.primitives import Vec2
+    from phoenix_command.simulations.map_doors import leaf_segment_m, point_on_wall_m
+
+    grid = default_grid()
+    layer, opening = _door_layer(grid, angle=30.0)
+    wall = layer.geometry["walls"]["gd"]
+    ms = MapState(grid=grid, layers=[layer], active_layer_id="ground")
+    world = GeoWorld.from_layer(layer, grid, revision=9)
+    leaf = leaf_segment_m(wall, opening, ms)
+    assert leaf is not None
+    mid_leaf = leaf.a + (leaf.b - leaf.a) * 0.5
+    gap = point_on_wall_m(wall, ms, 0.62)
+    assert gap is not None
+    # Ray through the swung leaf.
+    hit_leaf = crossings_between(
+        world,
+        Vec2(mid_leaf.x - 0.4, mid_leaf.y),
+        1.2,
+        Vec2(mid_leaf.x + 0.4, mid_leaf.y),
+        1.2,
+        layer=layer,
+    )
+    assert any(":leaf:" in c.element_id for c in hit_leaf)
+    # Ray through the wall gap away from the leaf.
+    hit_gap = crossings_between(
+        world,
+        Vec2(gap.x - 0.35, gap.y),
+        1.2,
+        Vec2(gap.x + 0.35, gap.y),
+        1.2,
+        layer=layer,
+    )
+    assert not any(":leaf:" in c.element_id for c in hit_gap)
+
+
+def test_thirty_degree_move_hits_leaf() -> None:
+    grid = default_grid()
+    layer, opening = _door_layer(grid, angle=30.0)
+    ms = MapState(grid=grid, layers=[layer], active_layer_id="ground")
+    world = GeoWorld.from_layer(layer, grid, revision=11)
+    leaves = [s for s in world.segments if s.kind == "door_leaf"]
+    assert leaves
+    mid = leaves[0].segment.a + (leaves[0].segment.b - leaves[0].segment.a) * 0.5
+    from phoenix_command.gui.utils.hex_geometry import axial_to_pixel, pixel_to_axial
+
+    mpp = meters_per_px(grid)
+    px = float(grid.origin_x) + mid.x / mpp
+    py = float(grid.origin_y) + mid.y / mpp
+    q, r = pixel_to_axial(px, py, grid)
+    cx, cy = axial_to_pixel(int(q), int(r), grid)
+    tok = TokenPlacement(
+        token_id="t1",
+        q=int(q),
+        r=int(r),
+        layer_id="ground",
+        offset_x=(px - cx) * mpp,
+        offset_y=(py - cy) * mpp,
+    )
+    hit = why_not_stand(
+        tok,
+        ms,
+        stance="standing",
+        rules={"hr.body_footprint": "on"},
+        revision=11,
+    )
+    assert hit.ok is False
+    _ = opening

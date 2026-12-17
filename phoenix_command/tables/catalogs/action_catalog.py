@@ -47,6 +47,7 @@ _register([
     ActionDef("prone_to_standing", "Go from Prone to Standing", "Actions", 3),
     ActionDef("kick_open_door", "Kick Open a Door", "Actions", 2),
     ActionDef("open_door", "Open a Door", "Actions", 3),
+    ActionDef("crack_door", "Crack a Door", "Actions", 1),
     ActionDef("open_window_two_hands", "Open a Window with Two Hands", "Actions", 6),
     ActionDef("break_clear_glass", "Break and Clear Glass from a Window", "Actions", 6),
     ActionDef("climb_through_window", "Climb through a Window", "Actions", 6),

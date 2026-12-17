@@ -31,6 +31,10 @@ class EditMode(str, Enum):
     GEO_WALL = "geo_wall"
     GEO_BODY = "geo_body"
     GEO_OPENING = "geo_opening"
+    GEO_DOOR = "geo_door"
+    GEO_EDIT = "geo_edit"
+    GEO_POLY = "geo_poly"
+    GEO_PRESET = "geo_preset"
     TOKEN = "token"
     STAIR = "stair"
     RULER = "ruler"
@@ -51,6 +55,10 @@ CATEGORY_MODES: dict[EditorCategory, list[EditMode]] = {
         EditMode.GEO_WALL,
         EditMode.GEO_BODY,
         EditMode.GEO_OPENING,
+        EditMode.GEO_DOOR,
+        EditMode.GEO_EDIT,
+        EditMode.GEO_POLY,
+        EditMode.GEO_PRESET,
         EditMode.STAIR,
         EditMode.RULER,
         EditMode.ERASER,

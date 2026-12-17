@@ -63,7 +63,9 @@ def opening_gaps(
 ) -> list[tuple[float, float]]:
     """Height gaps cut by GeoWall openings that cover ``s_along`` on the polyline.
 
-    Public for weapon muzzle/sweep (same rules as LOS). Closed door → no gap.
+    Public for weapon muzzle/sweep (same rules as LOS). A geo door always cuts
+    the wall span; the leaf is a separate ``door_leaf`` segment and is not
+    looked up here (leaf ids are not wall ids).
     """
     if layer is None:
         return []
@@ -91,7 +93,16 @@ def opening_gaps(
             head = float(getattr(op, "head_height", 2.1))
             s0 = float(getattr(op, "s0", 0.0))
             s1 = float(getattr(op, "s1", 1.0))
-        if state not in ("open", "broken"):
+        leaf_angle = 0.0
+        raw_door = op.get("door") if isinstance(op, dict) else getattr(op, "door", None)
+        if isinstance(raw_door, dict):
+            leaf_angle = float(raw_door.get("angle_deg", 0.0) or 0.0)
+        elif raw_door is not None:
+            leaf_angle = float(getattr(raw_door, "angle_deg", 0.0) or 0.0)
+        door_gap = kind == "door" and (
+            state in ("open", "broken", "closed", "locked") or leaf_angle > 1e-6
+        )
+        if not door_gap and state not in ("open", "broken"):
             continue
         lo, hi = (s0, s1) if s0 <= s1 else (s1, s0)
         if s_along < lo - eps_s or s_along > hi + eps_s:
@@ -175,6 +186,25 @@ def crossings_between(
 
         if seg.kind == "body":
             body_hits.setdefault(seg.element_id, []).append((path_t, seg, u_clamped))
+            continue
+
+        if seg.kind == "door_leaf":
+            pf = _segment_pf(seg, custom_barriers)
+            blocks = _segment_blocks_vision(seg, custom_barriers)
+            key = (seg.element_id, round(path_t, 5), round(seg.z_low, 3), round(seg.z_high, 3))
+            if key not in seen:
+                seen.add(key)
+                out.append(
+                    GeoBarrierCrossing(
+                        pf=pf,
+                        z_low=seg.z_low,
+                        z_high=seg.z_high,
+                        label=f"Geo ({seg.element_id}) PF={pf}",
+                        blocks_vision=blocks,
+                        path_t=path_t,
+                        element_id=seg.element_id,
+                    )
+                )
             continue
 
         s_along = seg.along_s0 + u_clamped * (seg.along_s1 - seg.along_s0)
