@@ -101,6 +101,37 @@ def _viewport_mouse_move(view: HexMapView, scene_x: float, scene_y: float) -> No
     view.eventFilter(vp, ev)
 
 
+def test_snap_quantizes_so_subquantum_jitter_undos() -> None:
+    from phoenix_command.gui.utils.hex_geometry import axial_to_pixel
+    from phoenix_command.gui.widgets.geo_tools import snap_geo_point
+
+    _ = QApplication.instance() or QApplication([])
+    grid = default_grid()
+    wall = _wall_4m(grid)
+    layer = layer_with_geometry(walls={"w4": wall})
+    view = HexMapView()
+    ms = MapState(grid=grid, layers=[layer], active_layer_id="ground")
+    view.set_map_state(ms)
+    view.set_editable(True)
+    view._set_category(view._category.OBJECTS)
+    view._set_mode(EditMode.GEO_WALL)
+    x, y = axial_to_pixel(2, 2, grid)
+    sx, sy = snap_geo_point(x - 12.0, y - 6.0, layer, grid)
+    assert abs(sx * 100.0 - round(sx * 100.0)) < 1e-6
+    assert abs(sy * 100.0 - round(sy * 100.0)) < 1e-6
+    view._geo_wall_click(x - 12.0, y - 6.0, shift=False)
+    view._geo_wall_click(x + 12.0, y + 6.0, shift=False)
+    view._finish_geo_wall()
+    live = view.get_map_state().get_active_layer()
+    assert live is not None
+    wid = next(k for k in live.geometry["walls"] if k != "w4")
+    placed = live.geometry["walls"][wid]
+    placed.points = [(px + 0.001, py - 0.001) for px, py in placed.points]
+    assert view._undo_geo()
+    assert wid not in (live.geometry.get("walls") or {})
+    view.deleteLater()
+
+
 def test_hover_does_not_rebuild_scene() -> None:
     _ = QApplication.instance() or QApplication([])
     view = HexMapView()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from phoenix_command.geometry.primitives import quantize_px
 from phoenix_command.session.domains.map_state import (
     GeoBody,
     GeoMaterialRef,
@@ -93,9 +94,13 @@ def snap_geo_point(
     """Snap to nearby wall endpoints, hex edges, then a 0.25 m grid."""
     from phoenix_command.gui.utils.hex_geometry import nearest_edge, pixel_to_axial
 
+    def _q(pt: tuple[float, float]) -> tuple[float, float]:
+        # Match GeoWall.to_dict so 0.001 px jitter stays inside one quantum.
+        return quantize_px(pt[0]), quantize_px(pt[1])
+
     sx, sy = snap_to_nearby_endpoint(x, y, layer)
     if (sx, sy) != (x, y):
-        return sx, sy
+        return _q((sx, sy))
     q, r = pixel_to_axial(x, y, grid)
     edge = nearest_edge(x, y, q, r, grid)
     if edge is not None:
@@ -111,16 +116,16 @@ def snap_geo_point(
             t = max(0.0, min(1.0, ((x - ax) * abx + (y - ay) * aby) / L2))
             px, py = ax + abx * t, ay + aby * t
             if math.hypot(x - px, y - py) <= 8.0:
-                return px, py
+                return _q((px, py))
     mpp = meters_per_px(grid)
     if mpp <= 0 or step_m <= 0:
-        return x, y
+        return _q((x, y))
     ox = float(grid.origin_x)
     oy = float(grid.origin_y)
     step_px = step_m / mpp
     qx = ox + round((x - ox) / step_px) * step_px
     qy = oy + round((y - oy) / step_px) * step_px
-    return qx, qy
+    return _q((qx, qy))
 
 
 def commit_wall_draft(

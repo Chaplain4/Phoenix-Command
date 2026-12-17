@@ -290,6 +290,17 @@ def _remap_stale_probe_source(raw: str) -> str:
         'filter_ids_by_los(s, ["t"], tokens, ms, {}, _ammo(), ctx=ctx)',
         'filter_ids_by_los(s, ["t"], tokens, ms, {}, _ammo(), ctx=ctx, weapon=None)',
     )
+    # Chunk 8 probe still asserts geo doors are not offered. Chunk 10 offers
+    # Open/Kick/Crack for a closed geo door within reach. Remap the throw-away
+    # copy only; the rest of the Z9 probe (closed blocks, open cut) stays.
+    text = text.replace(
+        'chk("Z9 geo door not offered by Open (_find_adjacent_door None)", eng._find_adjacent_door(tok) is None)',
+        'chk("Z9 geo door offered by Open", eng._find_adjacent_door(tok) is not None)',
+    )
+    text = text.replace(
+        'chk("Z9 geo door: no open_door/kick in action menu", "open_door" not in acts and "kick_open_door" not in acts, acts)',
+        'chk("Z9 geo door: open_door/kick in action menu", "open_door" in acts and "kick_open_door" in acts, acts)',
+    )
     return text
 
 
