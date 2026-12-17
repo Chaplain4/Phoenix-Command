@@ -43,7 +43,7 @@ Root: `game_state.py` — `schema_version`, `revision`, domain aggregation.
 
 ### House rules (chunk 1)
 
-- Keys: `geometry.los` (default `on`), `hr.weapon_sweep` (`block`), `hr.token_obstacles` (`all`), `hr.ready_positions` (`on`), `hr.lateral_occlusion` (`on`). Chunk 7: `hr.aim_point` (`off`), `hr.aim_drift` (`off` / `tables`), `hr.aim_drift_sigma` (`rho` or `fixed:<σ>`), `hr.aim_drift_bins` (`geometric` / `table1`), `hr.stray_rounds` (`off` / `simple`). Chunk 8: `hr.body_footprint` (`off`/`on`), `hr.hex_capacity` (`off`/`geometric`); last key remains `hr.lateral_occlusion`. Missing keys merge to defaults. Token `offset_x`/`offset_y` travel in token placements (`full_state` and session save). GUI Options → Free-geometry LOS writes `meta.house_rules` and syncs; combat LOS/cover requires `house_rules`+`revision` kwargs (`los_call_kwargs`). Session JSON may store `drift_schema` / `drift_model`; mismatch forces `hr.aim_drift=off`.
+- Keys: `geometry.los` (default `on`), `hr.weapon_sweep` (`block`), `hr.token_obstacles` (`all`), `hr.ready_positions` (`on`), `hr.lateral_occlusion` (`on`). Chunk 7: `hr.aim_point` (`off`), `hr.aim_drift` (`off` / `tables`), `hr.aim_drift_sigma` (`rho` or `fixed:<σ>`), `hr.aim_drift_bins` (`geometric` / `table1`), `hr.stray_rounds` (`off` / `simple`). Chunk 8: `hr.body_footprint` (`off`/`on`), `hr.hex_capacity` (`off`/`geometric`). Chunk 9: `hr.friendly_fire` (`off`/`confirm`, default `confirm`); last key remains `hr.lateral_occlusion`. Missing keys merge to defaults. Token `offset_x`/`offset_y` travel in token placements (`full_state` and session save). GUI Options → Free-geometry LOS writes `meta.house_rules` and syncs; combat LOS/cover requires `house_rules`+`revision` kwargs (`los_call_kwargs`). Session JSON may store `drift_schema` / `drift_model`; mismatch forces `hr.aim_drift=off`.
 - Live in `SessionMeta` / session JSON / `full_state` only — **never** in map files.
 - Host values in `full_state` win; guests apply host payload and do not re-apply local defaults over host keys.
 - `MapLayer.geometry` rides with `map` in the same snapshot; `GameState.revision` invalidates `GeoWorld` caches (callers pass revision into `GeoWorld.from_layer`).
@@ -82,6 +82,8 @@ Full host+guest combat scenarios **S1–S20** (Controlled-by precondition, guest
 Assign `controlled_by` in Map **Edit** before Combat — guest cannot edit tokens.
 
 Guest `open_shot_preview` / `confirm_shot` intents run on the host **without** host-side gear/blast modals (`interactive=False`). Guest Declare Shot may show **Fire with** locally and send `fire_with` / `gear_name` in intent args; host honors them without a host-side dialog. Failed confirm sends `intent_nack`; guest keeps the shot dialog open via `reject_confirm_keep_open`.
+
+Friendly fire (chunk 9): host enrich writes `PendingShotPreview.intervening` and syncs it in `full_state`. The guest warns from that list and does not recompute the line as authority. Confirm with friendlies and `hr.friendly_fire=confirm` needs `friendly_fire_ack: true`. Missing ack NACKs `friendly_fire_unconfirmed` before AC spend and before preview clear (`muzzle_blocked` still wins first). TOF impact recomputes the line and does not open a second dialog.
 
 ### Load Session while hosting
 

@@ -150,6 +150,8 @@ See [session-networking.md](session-networking.md) for connect flow and agent ti
 | `map_fire_targets.py` | Arc / shotgun pattern / blast token candidates from map |
 | `map_blast.py` | Scatter hex centers + Table 5B `derive_blast_modifiers` |
 | `map_fire_dispatch.py` | `PendingShotPreview` → `CombatSimulator` multi-target routes |
+| `map_intervening_targets.py` | 3D fire-line bodies for friendly fire (chunk 9) |
+| `map_stray.py` | Simple stray past the target when `hr.stray_rounds=simple` |
 | `map_knockdown.py` | Map KD / recoil / second-shot aim onto `TokenCombatRuntime` |
 | `map_wounds.py` | Map incap, disables, CTP survival, HT/20 CA (§2.7–2.10 / §5.13) |
 | `map_fire_ac.py` | Confirm-shot AC gate; hip from firing stance (not aim AC) |
@@ -258,6 +260,8 @@ pytest tests/gui/               # hex geometry, token presets, offscreen widget 
 | `tests/session/test_qa_auto_hello.py` | QA auto-hello default off |
 | `tests/session/test_bridge.py` | Capture/apply; clear tokens when None |
 | `tests/simulations/test_map_blast_modifiers.py` | Scatter hexes, Table 5B auto modifiers |
+| `tests/simulations/test_chunk9_z18_friendly_fire.py` | Z18 intervening friendly fire |
+| `tests/simulations/test_chunk9_z30_stray.py` | Z30 simple stray channels and EAL |
 | `tests/gui/` | Offscreen PyQt6 widget tests (`QT_QPA_PLATFORM=offscreen`): fire/cover PF dialogs, map dialogs, combat log/zone, HexMapView state; plus hex geometry and token presets |
 
 **Gap:** No `CombatSimulator` end-to-end dice tests, no mouse/paint/DnD E2E GUI, no live P2P/ICE. Map brush/gizmo still manual: [manual-test-map-combat.md](manual-test-map-combat.md). QA bot inbox: [qa-bridge.md](qa-bridge.md). Free-geometry chunk tracker: [geo-scope-progress.md](geo-scope-progress.md) (`tools/qa_bridge_notify_chunk.py` → READY + webhook).
@@ -285,7 +289,7 @@ pytest tests/gui/               # hex geometry, token presets, offscreen widget 
 | `AmmoType` | `gear.py` | `ballistic_data`, `get_pen()`, `get_dc()` |
 | `Armor` | `gear.py` | Layered protection per `(AdvancedHitLocation, is_front)`, `process_hit()` |
 | `ShotParameters` | `hit_result_advanced.py` | Stance, visibility, orientation, movement modifiers; called `aim_region` / house-rule stamps |
-| `ShotResult` | `hit_result_advanced.py` | `hit`, `eal`, `odds`, `damage_result`, `log` |
+| `ShotResult` | `hit_result_advanced.py` | `hit`, `eal`, `odds`, `damage_result`, `log`; map `token_id`; stray `stray_candidate` / `near_band` / centroids |
 | `GameState` | `session/game_state.py` | `combat`, `map`, `tokens`, `impulse_combat`, `meta`, `revision` |
 
 ## Agent Navigation Tips
