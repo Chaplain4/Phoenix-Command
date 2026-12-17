@@ -156,7 +156,7 @@ See [session-networking.md](session-networking.md) for connect flow and agent ti
 | `map_knockdown.py` | Map KD / recoil / second-shot aim onto `TokenCombatRuntime` |
 | `map_wounds.py` | Map incap, disables, CTP survival, HT/20 CA (§2.7–2.10 / §5.13) |
 | `map_fire_ac.py` | Confirm-shot AC gate; hip from firing stance (not aim AC) |
-| `map_route.py` | Multi-impulse route chain + A*; passability cache `(q,r,stance,facing)` + revision |
+| `map_route.py` | Multi-impulse route chain + A*; optional `step_extra` adds climb +2 from the simulated pose; passability cache `(q,r,stance,facing)` + revision |
 | `shot_timing.py` | §5.7 MPC + §9.1 non-fire free actions |
 | `impulse_fire_queue.py` | §5.7 same-impulse deferred fire queue (MPC order) |
 | `grenade_fuse.py` | Cook-off / fuse remaining / consume gear |
@@ -266,6 +266,7 @@ pytest tests/gui/               # hex geometry, token presets, offscreen widget 
 | `tests/simulations/test_chunk10_doors.py` | Geo door leaf PF, Z8 swing, Z9 passage, 30° |
 | `tests/simulations/test_chunk10_windows_furniture.py` | Geo windows, furniture collision, climb +2 AC |
 | `tests/simulations/test_chunk10_blast.py` | Geo enclosure rays, open door, live fuse state |
+| `tests/simulations/test_chunk10_route_climb.py` | Route preview/pathfind climb +2 AC and estimate refresh |
 | `tests/gui/` | Offscreen PyQt6 widget tests (`QT_QPA_PLATFORM=offscreen`): fire/cover PF dialogs, map dialogs, combat log/zone, HexMapView state; plus hex geometry and token presets |
 
 **Gap:** No `CombatSimulator` end-to-end dice tests, no mouse/paint/DnD E2E GUI, no live P2P/ICE. Map brush/gizmo still manual: [manual-test-map-combat.md](manual-test-map-combat.md). QA bot inbox: [qa-bridge.md](qa-bridge.md). Free-geometry chunk tracker: [geo-scope-progress.md](geo-scope-progress.md) (`tools/qa_bridge_notify_chunk.py` → READY + webhook).
