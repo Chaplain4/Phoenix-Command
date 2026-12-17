@@ -1181,8 +1181,11 @@ class MainWindow(QMainWindow):
                 player_id, intent_id, result, token_id=token_id
             )
         else:
-            self.statusBar().showMessage(result.message)
-            self.combat_log.append_system(result.message)
+            msg = result.message if result.message else "Action applied"
+            if getattr(result, "warnings", None) and "[WARN]" not in msg:
+                msg = f"{msg} [WARN] {result.warnings[0]}"
+            self.statusBar().showMessage(msg)
+            self.combat_log.append_system(msg)
             self._notify_game_state_changed(domain="impulse_combat", immediate=True)
 
     def _on_host_answer_submitted(self, slot_id: str, answer: str) -> None:

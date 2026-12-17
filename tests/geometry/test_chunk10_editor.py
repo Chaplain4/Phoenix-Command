@@ -65,6 +65,27 @@ def test_split_keeps_door_on_first_piece() -> None:
     assert abs(m1 - 1.9) < 0.05
 
 
+def test_drag_shorten_past_opening_rejected() -> None:
+    grid = default_grid()
+    wall = _wall_4m(grid)
+    m0, m1 = opening_meters(wall, wall.openings[0], grid)
+    mpp = meters_per_px(grid)
+    short_px = 1.5 / mpp
+    with temporary_edit_depth():
+        ok = apply_wall_points(wall, [(10.0, 40.0), (10.0 + short_px, 40.0)], grid)
+    assert ok is False
+    n0, n1 = opening_meters(wall, wall.openings[0], grid)
+    assert abs(n0 - m0) < 1e-6
+    assert abs(n1 - m1) < 1e-6
+    assert abs(polyline_len(wall, grid) - 4.0) < 1e-6
+
+
+def polyline_len(wall, grid) -> float:
+    from phoenix_command.gui.widgets.geo_edit import polyline_length_m
+
+    return polyline_length_m(wall, grid)
+
+
 def test_split_through_opening_rejected() -> None:
     grid = default_grid()
     wall = _wall_4m(grid)

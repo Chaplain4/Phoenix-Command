@@ -130,6 +130,31 @@ def test_crack_leaf_blocks_move_and_muzzle() -> None:
     _ = stand, opening
 
 
+def test_z8_refuse_does_not_materialize_legacy_door() -> None:
+    grid = default_grid()
+    layer, opening = _door_layer(grid)
+    opening.door = None
+    engine, _tok, _ms = _engine(
+        layer, grid, rules={"hr.door_swing": "block", "hr.body_footprint": "on"}
+    )
+    engine.tokens.placements["t2"] = TokenPlacement(
+        token_id="t2",
+        character_name="Ally",
+        q=2,
+        r=2,
+        layer_id="ground",
+        offset_x=0.35,
+        offset_y=0.15,
+    )
+    engine.impulse_combat.token_runtime["t2"] = TokenCombatRuntime(stance="standing")
+    ac = engine.get_runtime("t1").ac_remaining
+    blocked = engine.apply_action("t1", "open_door", {})
+    assert blocked.success is False
+    assert blocked.reason_code == "door_swing_blocked"
+    assert engine.get_runtime("t1").ac_remaining == ac
+    assert opening.door is None
+
+
 def test_z8_block_warn_off() -> None:
     grid = default_grid()
     layer, opening = _door_layer(grid)

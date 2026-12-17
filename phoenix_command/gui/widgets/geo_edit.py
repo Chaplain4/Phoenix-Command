@@ -73,9 +73,16 @@ def restore_opening_meters(
     captured: list[tuple[GeoOpening, float, float]],
     grid: HexGridConfig,
 ) -> bool:
+    """Write captured meters onto the current length. No slide. False if they no longer fit."""
+    length = polyline_length_m(wall, grid)
+    if length <= 1e-12:
+        return False
     for op, m0, m1 in captured:
-        if not set_opening_meters(wall, op, m0, m1, grid):
+        lo, hi = (float(m0), float(m1)) if m0 <= m1 else (float(m1), float(m0))
+        if lo < -1e-9 or hi > length + 1e-9:
             return False
+        op.s0 = lo / length
+        op.s1 = hi / length
     return True
 
 

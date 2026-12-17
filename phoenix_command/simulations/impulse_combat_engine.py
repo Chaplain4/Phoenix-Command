@@ -2357,10 +2357,13 @@ class ImpulseCombatEngine:
             opening = geo.opening
             from phoenix_command.simulations.map_doors import (
                 CRACK_ANGLE_DEG,
+                effective_leaf,
                 ensure_opening_leaf,
             )
 
-            leaf = ensure_opening_leaf(opening, geo.wall)
+            leaf = effective_leaf(opening, geo.wall)
+            if leaf is None:
+                return ActionResult(False, "No closed door on an adjacent edge")
             if action_id == "crack_door":
                 if opening.state == "locked":
                     return ActionResult(False, "Door is locked — kick it open")
@@ -2371,10 +2374,16 @@ class ImpulseCombatEngine:
                 if action_id == "open_door" and opening.state == "locked":
                     return ActionResult(False, "Door is locked — kick it open")
                 target = float(leaf.open_angle_deg)
+            had_door = opening.door is not None
+            # Swing samples read opening.door; keep a throwaway leaf only for the check.
+            leaf = ensure_opening_leaf(opening, geo.wall)
             blocked = self._swing_block(placement, geo, target)
             if blocked is not None and not blocked.success:
+                if not had_door:
+                    opening.door = None
                 return blocked
             warn = blocked.warnings if blocked is not None else []
+            leaf = ensure_opening_leaf(opening, geo.wall)
             cost = float(BUILTIN_ACTIONS[action_id].cost)
             name = placement.label or placement.character_name or placement.token_id
             action_label = {

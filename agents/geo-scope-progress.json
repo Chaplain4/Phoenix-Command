@@ -1,7 +1,7 @@
 {
   "scope": "free-geometry + aim-drift",
   "plan": ".cursor/plans/geo_slice1_chunks_19ee02f3.plan.md",
-  "updated_at": "2026-12-17T13:58:40Z",
+  "updated_at": "2026-12-17T18:52:12Z",
   "notes": "C1+C2+C3 done. TECHDEBT (id 11) done. C4 / chunk 10 in_progress.",
   "chunks": [
     {
@@ -185,8 +185,9 @@
       "done_when": "Z8 / later editor phases",
       "days": "later",
       "completed_at": null,
-      "retest_id": null,
-      "pytest": null
+      "retest_id": "chunk10-2026-12-17T17-09-05Z",
+      "pytest": "1916 passed, 7 deselected; GATES all_green=true rev=c9f0999df944",
+      "last_summary": "Chunk 10 QA FAIL: fixing BUG-2026-12-17-02/03/04"
     },
     {
       "id": 11,
