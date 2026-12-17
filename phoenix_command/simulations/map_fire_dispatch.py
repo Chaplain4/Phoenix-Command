@@ -652,6 +652,12 @@ def enrich_preview_targets(
             "los_clear": True,
             "notes": list(preview.notes),
         }
+    if kind == "single":
+        _stamp_intervening_preview(
+            preview, shooter, tokens, map_state, runtime, weapon, ctx=ctx
+        )
+    else:
+        preview.intervening = []
     return attach_called_preview(
         preview,
         shooter,
@@ -662,6 +668,56 @@ def enrich_preview_targets(
         characters,
         ctx=ctx,
     )
+
+
+def _stamp_intervening_preview(
+    preview: PendingShotPreview,
+    shooter: TokenPlacement,
+    tokens: TokenState,
+    map_state: MapState | None,
+    runtime: dict,
+    weapon: Weapon | Grenade | None,
+    *,
+    ctx: LosContext,
+) -> None:
+    from phoenix_command.simulations.map_intervening_targets import (
+        friendly_fire_mode,
+        tokens_on_fire_line,
+    )
+
+    rules = dict(ctx.house_rules or {})
+    preview.intervening = []
+    preview.notes = [n for n in (preview.notes or []) if not str(n).startswith("Friendly fire:")]
+    if friendly_fire_mode(rules) == "off":
+        return
+    tid = preview.target_token_id or (preview.primary_ids()[0] if preview.primary_ids() else "")
+    target = tokens.placements.get(tid) if tid else None
+    if target is None:
+        return
+    s_rt = runtime.get(shooter.token_id)
+    hits = tokens_on_fire_line(
+        shooter,
+        target,
+        tokens.placements,
+        map_state=map_state,
+        runtime=runtime,
+        weapon=weapon if isinstance(weapon, Weapon) else None,
+        shooter_stance=str(getattr(s_rt, "stance", None) or "standing"),
+        shooter_ready=str(getattr(s_rt, "weapon_ready", None) or "holstered"),
+    )
+    preview.intervening = [
+        {
+            "token_id": h.token_id,
+            "name": h.name,
+            "is_friendly": h.is_friendly,
+        }
+        for h in hits
+    ]
+    friends = [h.name for h in hits if h.is_friendly]
+    if friends:
+        preview.notes = list(preview.notes or []) + [
+            "Friendly fire: " + ", ".join(friends)
+        ]
 
 
 def _enum_or(enum_cls, name: str, default):
@@ -1432,6 +1488,21 @@ def dispatch_map_fire(
             outcome.miss_reasons.append(reason)
             outcome.messages.append("aim_unavailable")
             return _done(outcome)
+    blocked = _resolve_intervening_before_target(
+        preview,
+        shooter,
+        weapon,
+        ammo,
+        tokens,
+        characters,
+        map_state,
+        runtime,
+        shooter_tok,
+        ctx=ctx,
+        outcome=outcome,
+    )
+    if blocked:
+        return _done(outcome)
     result = CombatSimulator.single_shot(
         shooter,
         chars[0],
@@ -1442,8 +1513,111 @@ def dispatch_map_fire(
         params,
         bool(per.get("is_front", preview.is_front)),
     )
-    outcome.shot_results = [result]
+    result.token_id = tid
+    outcome.shot_results = list(outcome.shot_results) + [result]
     return _done(outcome)
+
+
+def _center_mass_params(params: ShotParameters) -> ShotParameters:
+    params.aim_region = "CENTER_MASS"
+    params.force_hit_region = None
+    params.hr_aim_point = "off"
+    params.hr_aim_drift = "off"
+    return params
+
+
+def _resolve_intervening_before_target(
+    preview: PendingShotPreview,
+    shooter: Character,
+    weapon: Weapon | Grenade,
+    ammo: AmmoType | Grenade,
+    tokens: TokenState,
+    characters: dict[str, Character],
+    map_state: MapState | None,
+    runtime: dict,
+    shooter_tok: TokenPlacement | None,
+    *,
+    ctx: LosContext,
+    outcome: MapFireOutcome,
+) -> bool:
+    """Roll intervening bodies. True if a hit stopped the shot."""
+    from phoenix_command.simulations.map_intervening_targets import (
+        friendly_fire_mode,
+        tokens_on_fire_line,
+    )
+    from phoenix_command.simulations.map_shot_context import build_map_shot_context
+
+    rules = dict(ctx.house_rules or {})
+    if friendly_fire_mode(rules) == "off" or shooter_tok is None:
+        return False
+    if not isinstance(weapon, Weapon) or not isinstance(ammo, AmmoType):
+        return False
+    tid = preview.primary_ids()[0] if preview.primary_ids() else ""
+    target_tok = tokens.placements.get(tid) if tid else None
+    if target_tok is None:
+        return False
+    s_rt = runtime.get(shooter_tok.token_id) or TokenCombatRuntime()
+    hits = tokens_on_fire_line(
+        shooter_tok,
+        target_tok,
+        tokens.placements,
+        map_state=map_state,
+        runtime=runtime,
+        weapon=weapon,
+        shooter_stance=str(getattr(s_rt, "stance", None) or "standing"),
+        shooter_ready=str(getattr(s_rt, "weapon_ready", None) or "holstered"),
+    )
+    outcome.messages.append(
+        "intervening: " + (", ".join(h.token_id for h in hits) if hits else "none")
+    )
+    for hit in hits:
+        tok = tokens.placements.get(hit.token_id)
+        if tok is None or not tok.character_name:
+            continue
+        victim = characters.get(tok.character_name)
+        if victim is None:
+            continue
+        t_rt = runtime.get(hit.token_id) or TokenCombatRuntime()
+        shot_ctx = build_map_shot_context(
+            shooter_tok,
+            s_rt,
+            tok,
+            t_rt,
+            map_state,
+            weapon=weapon,
+            ctx=ctx,
+        )
+        params = _params_for_target(
+            preview,
+            {},
+            map_state=map_state,
+            shooter_tok=shooter_tok,
+            target_tok=tok,
+            token_runtime=runtime,
+            weapon=weapon,
+            ctx=ctx,
+        )
+        params = _center_mass_params(params)
+        rolled = CombatSimulator.single_shot(
+            shooter,
+            victim,
+            weapon,
+            ammo,
+            int(shot_ctx.range_rule_hexes),
+            shot_ctx.target_exposure,
+            params,
+            bool(shot_ctx.is_front_shot),
+        )
+        rolled.token_id = hit.token_id
+        rolled.log = (rolled.log or "") + f"\n[Intervening] {hit.name} ({hit.token_id})"
+        outcome.shot_results.append(rolled)
+        outcome.messages.append(
+            f"intervening roll {hit.name}: {'HIT' if rolled.hit else 'MISS'} roll={rolled.roll}"
+        )
+        if rolled.hit:
+            outcome.messages.append(f"shot stopped by {hit.name}")
+            return True
+    return False
 
 
 def _build_target_group(

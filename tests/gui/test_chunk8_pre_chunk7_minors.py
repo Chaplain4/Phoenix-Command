@@ -123,7 +123,7 @@ def test_bug04_host_nack_has_aim_unavailable_code(qapp) -> None:
     win, rt = _prone_window()
     ac_before = rt.ac_remaining
     win._re_enrich_shot_preview(win._game_bridge.state.impulse_combat.shot_preview)
-    ok, msg = win._host_confirm_shot("host")
+    ok, msg, _code = win._host_confirm_shot("host")
     assert ok is False
     assert "aim_unavailable" in str(msg)
     rt_after = win._game_bridge.state.impulse_combat.token_runtime["t1"]
@@ -140,7 +140,7 @@ def test_bug04_guest_confirm_same_code(qapp) -> None:
     ac_before = rt.ac_remaining
     preview = win._game_bridge.state.impulse_combat.shot_preview
     win._game_bridge.state.impulse_combat.shot_preview = win._re_enrich_shot_preview(preview)
-    ok, msg = win._host_confirm_shot("guest-0")
+    ok, msg, _code = win._host_confirm_shot("guest-0")
     assert ok is False
     assert "aim_unavailable" in str(msg)
     rt_after = win._game_bridge.state.impulse_combat.token_runtime["t1"]

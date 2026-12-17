@@ -67,12 +67,23 @@ def apply_shot_knockdowns(
     runtime: dict[str, TokenCombatRuntime],
 ) -> None:
     by_name: dict[str, list[KnockDownEffect]] = {}
+    by_token: dict[str, list[KnockDownEffect]] = {}
     for result in shot_results:
         kd = getattr(result, "knock_down", None)
         if kd is None or kd.is_none():
             continue
+        tid = str(getattr(result, "token_id", "") or "")
+        if tid:
+            by_token.setdefault(tid, []).append(kd)
+            continue
         name = result.target.name
         by_name.setdefault(name, []).append(kd)
+    for tid, effects in by_token.items():
+        rt = runtime.get(tid)
+        if rt is None:
+            rt = TokenCombatRuntime()
+            runtime[tid] = rt
+        apply_knock_down_effects(rt, effects)
     for name, effects in by_name.items():
         for tid in tokens_for_character(tokens, name):
             rt = runtime.get(tid)

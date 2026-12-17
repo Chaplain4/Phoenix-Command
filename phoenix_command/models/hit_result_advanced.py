@@ -76,6 +76,8 @@ class ShotResult:
     knock_down: Optional[KnockDownEffect] = None
     # "blast" / "shrapnel" for explosion Combat Log; None = ballistic / other
     damage_source: Optional[str] = None
+    # Map token that took this result. Empty → knockdown/wounds match by name.
+    token_id: str = ""
 
 
 @dataclass

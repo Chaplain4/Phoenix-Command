@@ -402,6 +402,7 @@ def apply_shot_wounds(
 ) -> None:
     """Apply disable / incap / CTP from map fire ShotResults onto token runtimes."""
     by_name: dict[str, list[ShotResult]] = {}
+    by_token: dict[str, list[ShotResult]] = {}
     for result in shot_results:
         if (
             result.damage_result is None
@@ -409,8 +410,29 @@ def apply_shot_wounds(
             and result.recovery is None
         ):
             continue
+        tid = str(getattr(result, "token_id", "") or "")
+        if tid:
+            by_token.setdefault(tid, []).append(result)
+            continue
         name = result.target.name
         by_name.setdefault(name, []).append(result)
+
+    for tid, results in by_token.items():
+        tok = tokens.placements.get(tid)
+        name = (tok.character_name if tok is not None else "") or results[0].target.name
+        char = characters.get(name)
+        rt = runtime.get(tid)
+        if rt is None:
+            rt = TokenCombatRuntime()
+            runtime[tid] = rt
+        for result in results:
+            apply_shot_result_to_runtime(
+                rt, result, abs_impulse, event_mpc=event_mpc
+            )
+        if char is not None and char.physical_damage_total > 0 and result_has_wound(results):
+            refresh_recovery_clock(rt, char, abs_impulse)
+            if rt.is_dead and rt.lethal_mpc_this_impulse is None:
+                rt.lethal_mpc_this_impulse = 0.0 if event_mpc is None else float(event_mpc)
 
     for name, results in by_name.items():
         char = characters.get(name)

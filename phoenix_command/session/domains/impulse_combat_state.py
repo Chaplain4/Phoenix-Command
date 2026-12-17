@@ -405,6 +405,7 @@ class PendingShotPreview:
     free_action: bool = False  # §9.1 free snap / toss
     aim_region: str = "CENTER_MASS"
     called: dict = field(default_factory=dict)
+    intervening: list[dict] = field(default_factory=list)
     drift_schema: int | None = None
     drift_model: str = ""
 
@@ -456,6 +457,7 @@ class PendingShotPreview:
             "free_action": self.free_action,
             "aim_region": self.aim_region,
             "called": dict(self.called or {}),
+            "intervening": [dict(row) for row in (self.intervening or [])],
             "drift_schema": self.drift_schema,
             "drift_model": self.drift_model,
         }
@@ -510,6 +512,7 @@ class PendingShotPreview:
             free_action=bool(data.get("free_action", False)),
             aim_region=str(data.get("aim_region", "CENTER_MASS") or "CENTER_MASS"),
             called=dict(data.get("called") or {}),
+            intervening=[dict(row) for row in (data.get("intervening") or [])],
             drift_schema=(
                 int(data["drift_schema"])
                 if data.get("drift_schema") is not None

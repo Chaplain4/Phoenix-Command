@@ -283,6 +283,21 @@ class MainWindow(QMainWindow):
             )
             self._hex_capacity_actions[mode] = act
 
+        ff_menu = options_menu.addMenu("Friendly &fire (hr.friendly_fire)")
+        self._friendly_fire_actions: dict[str, object] = {}
+        ff_group = QActionGroup(self)
+        ff_group.setExclusive(True)
+        for mode in ("off", "confirm"):
+            act = ff_menu.addAction(mode)
+            act.setCheckable(True)
+            act.setData(mode)
+            ff_group.addAction(act)
+            act.triggered.connect(
+                lambda checked, m=mode: checked
+                and self._on_house_rule_mode("hr.friendly_fire", m)
+            )
+            self._friendly_fire_actions[mode] = act
+
         self._sync_weapon_sweep_actions()
         self._sync_ready_positions_actions()
         self._sync_lateral_occlusion_actions()
@@ -414,6 +429,8 @@ class MainWindow(QMainWindow):
         for act in getattr(self, "_body_footprint_actions", {}).values():
             act.setEnabled(not guest)
         for act in getattr(self, "_hex_capacity_actions", {}).values():
+            act.setEnabled(not guest)
+        for act in getattr(self, "_friendly_fire_actions", {}).values():
             act.setEnabled(not guest)
         if getattr(self, "_geo_los_action", None) is not None:
             self._geo_los_action.setEnabled(not guest)
@@ -1105,9 +1122,9 @@ class MainWindow(QMainWindow):
                 self._notify_game_state_changed(domain="impulse_combat", immediate=True)
             return
         if action == "confirm_shot":
-            ok, msg = self._host_confirm_shot(player_id)
+            ok, msg, code = self._host_confirm_shot(player_id, args)
             if not ok:
-                self._send_nack(player_id, intent_id, msg)
+                self._send_nack(player_id, intent_id, msg, reason_code=code or None)
             else:
                 self._notify_game_state_changed(immediate=True)
             return
@@ -2182,16 +2199,20 @@ class MainWindow(QMainWindow):
         )
         return True, ""
 
-    def _host_confirm_shot(self, player_id: str):
+    def _host_confirm_shot(self, player_id: str, args: dict | None = None):
         if not self._can_edit_preview(player_id):
-            return False, "Cannot confirm shot"
+            return False, "Cannot confirm shot", ""
         preview = self._game_bridge.state.impulse_combat.shot_preview
         if not preview or preview.status != "open":
-            return False, "No open preview"
+            return False, "No open preview", ""
         preview = self._re_enrich_shot_preview(preview)
         self._game_bridge.state.impulse_combat.shot_preview = preview
+        ack = bool((args or {}).get("friendly_fire_ack"))
         # Guest confirm must not open MapBlastReviewDialog on the host machine.
-        return self._execute_confirmed_preview(preview, interactive=False)
+        ok, msg = self._execute_confirmed_preview(
+            preview, interactive=False, friendly_fire_ack=ack
+        )
+        return ok, msg, getattr(self, "_last_confirm_reason", "") or ""
 
     def _resolve_weapon_ammo(self, shooter, preview):
         from phoenix_command.models.gear import AmmoType, Grenade, Weapon
@@ -2234,9 +2255,31 @@ class MainWindow(QMainWindow):
             return weapon, None, "No ammo"
         return weapon, ammo, ""
 
+    def _friendly_names_on_line(self, preview) -> list[str]:
+        rows = list(getattr(preview, "intervening", None) or [])
+        return [
+            str(row.get("name") or row.get("token_id") or "")
+            for row in rows
+            if row.get("is_friendly")
+        ]
+
+    def _ask_friendly_fire(self, names: list[str]) -> bool:
+        from PyQt6.QtWidgets import QMessageBox
+
+        text = "Выстрел может поразить " + ", ".join(names) + ". Продолжить?"
+        answer = QMessageBox.question(
+            self,
+            "Friendly fire",
+            text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
     def _execute_confirmed_preview(
-        self, preview, *, interactive: bool = True
+        self, preview, *, interactive: bool = True, friendly_fire_ack: bool = False
     ) -> tuple[bool, str]:
+        self._last_confirm_reason = ""
         from phoenix_command.simulations.map_fire_dispatch import build_snapshot, explosive_result_to_dict
         from phoenix_command.simulations.map_fire_targets import infer_fire_kind
         from phoenix_command.simulations.map_fire_ac import (
@@ -2309,7 +2352,22 @@ class MainWindow(QMainWindow):
             ignore_token_ids=ignore_ids or None,
         )
         if not ok:
+            if "muzzle" in str(msg).lower() or "Muzzle" in str(msg):
+                self._last_confirm_reason = "muzzle_blocked"
             return False, msg
+        rules_ff = dict(self._game_bridge.state.meta.house_rules)
+        if (
+            fire_kind == "single"
+            and str(rules_ff.get("hr.friendly_fire", "confirm")) == "confirm"
+        ):
+            preview = self._re_enrich_shot_preview(preview)
+            friends = self._friendly_names_on_line(preview)
+            if friends and not friendly_fire_ack:
+                if interactive and self._ask_friendly_fire(friends):
+                    friendly_fire_ack = True
+                else:
+                    self._last_confirm_reason = "friendly_fire_unconfirmed"
+                    return False, "friendly_fire_unconfirmed"
         fire_warn_tagged = ""
         if fire_warns:
             # One [WARN] prefix; do not duplicate if message already tagged.
@@ -2666,6 +2724,7 @@ class MainWindow(QMainWindow):
             ("_stray_rounds_actions", "hr.stray_rounds", "off"),
             ("_body_footprint_actions", "hr.body_footprint", "off"),
             ("_hex_capacity_actions", "hr.hex_capacity", "off"),
+            ("_friendly_fire_actions", "hr.friendly_fire", "confirm"),
         )
         for attr, key, default in mapping:
             actions = getattr(self, attr, None)
@@ -3073,6 +3132,14 @@ class MainWindow(QMainWindow):
         self._notify_game_state_changed(domain="impulse_combat", immediate=True)
 
     def _on_preview_confirmed(self, preview) -> None:
+        ff_ack = False
+        rules = dict(self._game_bridge.state.meta.house_rules)
+        if str(rules.get("hr.friendly_fire", "confirm")) == "confirm":
+            friends = self._friendly_names_on_line(preview)
+            if friends:
+                if not self._ask_friendly_fire(friends):
+                    return
+                ff_ack = True
         if self._session_role == "guest":
             # Keep dialog open until host sync clears or updates the preview.
             intent_u = make_player_intent(
@@ -3087,7 +3154,7 @@ class MainWindow(QMainWindow):
                 str(uuid.uuid4()),
                 preview.shooter_token_id,
                 "confirm_shot",
-                {},
+                {"friendly_fire_ack": True} if ff_ack else {},
             )
             if self._p2p_guest:
                 self._p2p_guest.send_message(intent_u)
@@ -3096,7 +3163,9 @@ class MainWindow(QMainWindow):
             return
         self._game_bridge.state.impulse_combat.shot_preview = preview
         preview = self._re_enrich_shot_preview(preview)
-        ok, msg = self._execute_confirmed_preview(preview)
+        ok, msg = self._execute_confirmed_preview(
+            preview, friendly_fire_ack=ff_ack
+        )
         if not ok:
             fail = f"Shot failed: {msg}"
             self.statusBar().showMessage(fail)
