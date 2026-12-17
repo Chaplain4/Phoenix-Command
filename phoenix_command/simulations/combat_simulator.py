@@ -99,7 +99,19 @@ class CombatSimulator:
         log.append(f"  Result: {'HIT!' if hit else 'MISS'}")
 
         if not hit:
-            return ShotResult(hit=False, eal=eal, odds=odds, roll=roll, target=target, log="\n".join(log))
+            near = (
+                threshold is not None
+                and 1 <= (int(roll) - int(threshold)) <= 15
+            )
+            return ShotResult(
+                hit=False,
+                eal=eal,
+                odds=odds,
+                roll=roll,
+                target=target,
+                log="\n".join(log),
+                near_band=near,
+            )
         
         damage_result, incap_effect, recovery, incap_time, knock_down = CombatSimulatorUtils.process_hit(
             target, ammo, range_hexes, target_exposure, shot_params, is_front_shot, log,
@@ -154,7 +166,14 @@ class CombatSimulator:
             f"T_body={t_body if t_body is not None else '—'} roll={roll}"
         )
 
-        def _miss(*, stray_candidate: bool = False, near_band: bool = False, extra: str = "") -> ShotResult:
+        def _miss(
+            *,
+            stray_candidate: bool = False,
+            near_band: bool = False,
+            extra: str = "",
+            miss_centroid_m=None,
+            aim_point_m=None,
+        ) -> ShotResult:
             if extra:
                 log.append(extra)
             if stray_candidate:
@@ -169,12 +188,24 @@ class CombatSimulator:
                 log.append("  Miss (near-band stray not applied in this slice unless Z50)")
             log.append("  Result: MISS")
             return ShotResult(
-                hit=False, eal=eal, odds=odds, roll=roll, target=target, log="\n".join(log)
+                hit=False,
+                eal=eal,
+                odds=odds,
+                roll=roll,
+                target=target,
+                log="\n".join(log),
+                stray_candidate=stray_candidate,
+                near_band=near_band and not stray_candidate,
+                miss_centroid_m=miss_centroid_m,
+                aim_point_m=aim_point_m,
             )
 
-        if t_body is None or roll > t_body:
+        if t_body is None:
             # A12: T_body None → miss, no near-band stray.
-            return _miss(near_band=t_body is not None)
+            return _miss()
+        if roll > t_body:
+            n = int(roll) - int(t_body)
+            return _miss(near_band=1 <= n <= 15)
 
         hit_region = region
         if roll <= t_part_eff:
@@ -198,7 +229,11 @@ class CombatSimulator:
             if outcome.kind == "miss":
                 return _miss()
             if outcome.kind == "silhouette_miss":
-                return _miss(stray_candidate=True)
+                return _miss(
+                    stray_candidate=True,
+                    miss_centroid_m=outcome.miss_centroid_m,
+                    aim_point_m=outcome.aim_point_m,
+                )
             hit_region = outcome.region or region
 
         shot_params.force_hit_region = hit_region

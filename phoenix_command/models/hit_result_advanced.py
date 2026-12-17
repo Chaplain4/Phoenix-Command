@@ -78,6 +78,10 @@ class ShotResult:
     damage_source: Optional[str] = None
     # Map token that took this result. Empty → knockdown/wounds match by name.
     token_id: str = ""
+    stray_candidate: bool = False
+    near_band: bool = False
+    miss_centroid_m: Optional[list] = None
+    aim_point_m: Optional[list] = None
 
 
 @dataclass

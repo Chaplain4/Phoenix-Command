@@ -1515,7 +1515,162 @@ def dispatch_map_fire(
     )
     result.token_id = tid
     outcome.shot_results = list(outcome.shot_results) + [result]
+    if not result.hit:
+        _resolve_simple_stray(
+            preview,
+            shooter,
+            weapon,
+            ammo,
+            tokens,
+            characters,
+            map_state,
+            runtime,
+            shooter_tok,
+            tokens.placements.get(tid),
+            result,
+            ctx=ctx,
+            outcome=outcome,
+        )
     return _done(outcome)
+
+
+def _resolve_simple_stray(
+    preview: PendingShotPreview,
+    shooter: Character,
+    weapon: Weapon | Grenade,
+    ammo: AmmoType | Grenade,
+    tokens: TokenState,
+    characters: dict[str, Character],
+    map_state: MapState | None,
+    runtime: dict,
+    shooter_tok: TokenPlacement | None,
+    target_tok: TokenPlacement | None,
+    primary: ShotResult,
+    *,
+    ctx: LosContext,
+    outcome: MapFireOutcome,
+) -> None:
+    from phoenix_command.simulations.map_cover import gather_barrier_crossings
+    from phoenix_command.simulations.map_fire_ac import ready_position_alm_mods
+    from phoenix_command.simulations.map_shot_context import build_map_shot_context
+    from phoenix_command.simulations.map_stray import (
+        apply_stray_penalties,
+        first_stopping_barrier,
+        point_height_m,
+        range_hexes_to,
+        stray_candidates,
+        stray_line,
+        stray_mode,
+    )
+
+    rules = dict(ctx.house_rules or {})
+    if stray_mode(rules) != "simple":
+        return
+    if not (primary.stray_candidate or primary.near_band):
+        return
+    if shooter_tok is None or target_tok is None:
+        return
+    if not isinstance(weapon, Weapon) or not isinstance(ammo, AmmoType):
+        return
+    end_z = None
+    if primary.stray_candidate:
+        end_z = point_height_m(primary.aim_point_m)
+        if end_z is None:
+            end_z = point_height_m(primary.miss_centroid_m)
+    line = stray_line(
+        shooter_tok,
+        target_tok,
+        map_state=map_state,
+        runtime=runtime,
+        weapon=weapon,
+        ammo=ammo,
+        end_z=end_z,
+    )
+    cands = stray_candidates(
+        shooter_tok,
+        target_tok,
+        tokens.placements,
+        map_state=map_state,
+        runtime=runtime,
+        weapon=weapon,
+        ammo=ammo,
+        end_z=end_z,
+    )
+    if line is None or not cands:
+        outcome.messages.append("stray: lost")
+        return
+    _start, _end, z0, z1, target_t = line
+    s_rt = runtime.get(shooter_tok.token_id) or TokenCombatRuntime()
+    for tid, gap, z_m, cand_t in cands:
+        tok = tokens.placements.get(tid)
+        if tok is None or not tok.character_name:
+            continue
+        victim = characters.get(tok.character_name)
+        if victim is None:
+            continue
+        rng = range_hexes_to(shooter_tok, tok, map_state)
+        pen = float(ammo.get_pen(rng))
+        crossings = gather_barrier_crossings(
+            map_state,
+            shooter_tok,
+            tok,
+            ctx=ctx,
+            shooter_stance=str(getattr(s_rt, "stance", None) or "standing"),
+            target_stance=str(getattr(runtime.get(tid), "stance", None) or "standing"),
+            shooter_ready=str(getattr(s_rt, "weapon_ready", None) or "holstered"),
+            shooter_weapon=weapon,
+        )
+        stopped = first_stopping_barrier(
+            crossings,
+            z0=z0,
+            z1=z1,
+            cand_t=cand_t,
+            target_t=target_t,
+            pen=pen,
+        )
+        if stopped:
+            outcome.messages.append(f"stray: wall {stopped}")
+            return
+        t_rt = runtime.get(tid) or TokenCombatRuntime()
+        shot_ctx = build_map_shot_context(
+            shooter_tok, s_rt, tok, t_rt, map_state, weapon=weapon, ctx=ctx
+        )
+        params = _params_for_target(
+            preview,
+            {},
+            map_state=map_state,
+            shooter_tok=shooter_tok,
+            target_tok=tok,
+            token_runtime=runtime,
+            weapon=weapon,
+            ctx=ctx,
+        )
+        params = _center_mass_params(params)
+        mods = list(params.situation_stance_modifiers or [])
+        for ready_mod in ready_position_alm_mods(s_rt, weapon, rules=rules):
+            if ready_mod not in mods:
+                mods.append(ready_mod)
+        params.situation_stance_modifiers = mods
+        apply_stray_penalties(params, gap)
+        rolled = CombatSimulator.single_shot(
+            shooter,
+            victim,
+            weapon,
+            ammo,
+            int(shot_ctx.range_rule_hexes),
+            shot_ctx.target_exposure,
+            params,
+            bool(shot_ctx.is_front_shot),
+        )
+        rolled.token_id = tid
+        rolled.log = (rolled.log or "") + f"\n[Stray] {tok.character_name} lateral={gap:.2f} z={z_m:.2f}"
+        outcome.shot_results.append(rolled)
+        outcome.messages.append(
+            f"stray roll {tok.character_name}: {'HIT' if rolled.hit else 'MISS'} eal={rolled.eal}"
+        )
+        if rolled.hit:
+            return
+    outcome.messages.append("stray: lost")
 
 
 def _center_mass_params(params: ShotParameters) -> ShotParameters:
