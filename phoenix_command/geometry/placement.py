@@ -517,7 +517,27 @@ def why_not_rotate(
     delta = shortest_facing_delta(start, dest)
     steps = abs(delta)
     sign = 1 if delta >= 0 else -1
-    for i in range(steps + 1):
+    start_hit = why_not_stand(
+        placement,
+        map_state,
+        stance=stance,
+        facing=start,
+        tokens=tokens,
+        runtimes=runtimes,
+        rules=rules,
+        revision=revision,
+    )
+    # A pose that is already invalid (old save) may turn out; the start sample
+    # itself does not block. Same-facing "rotate" still requires a valid pose.
+    first = 1 if (steps > 0 and not start_hit.ok) else 0
+    if steps == 0 and not start_hit.ok:
+        return PlaceResult(
+            False,
+            "body_rotate_blocked",
+            start_hit.blocked_by,
+            start_hit.message or "body rotate blocked",
+        )
+    for i in range(first, steps + 1):
         face = (start + sign * i) % 12
         hit = why_not_stand(
             placement,

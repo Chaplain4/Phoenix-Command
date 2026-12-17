@@ -109,6 +109,30 @@ def test_footprint_on_prone_along_corridor_ok() -> None:
     assert can_stand(tok, ms, stance="prone", rules=rules)
 
 
+def test_invalid_start_pose_may_rotate_into_valid_pose() -> None:
+    grid = default_grid()
+    mpp = meters_per_px(grid)
+    cx, cy = axial_to_pixel(Q0, R0, grid)
+    wall = GeoWall(
+        id="nub",
+        points=[(cx + 0.8 / mpp, cy - 0.12 / mpp), (cx + 0.8 / mpp, cy + 0.12 / mpp)],
+        mat=GeoMaterialRef(),
+    )
+    ms = map_with_layer(layer_with_geometry(walls={"nub": wall}), grid)
+    tok = _tok("a", facing=0)
+    rules = {"hr.body_footprint": "on", "hr.hex_capacity": "off"}
+    assert why_not_stand(tok, ms, stance="prone", facing=0, rules=rules).ok is False
+    dest = None
+    for face in range(1, 12):
+        if why_not_stand(tok, ms, stance="prone", facing=face, rules=rules).ok:
+            trial = why_not_rotate(tok, ms, new_facing=face, stance="prone", rules=rules)
+            if trial.ok:
+                dest = face
+                break
+    assert dest is not None
+    assert why_not_rotate(tok, ms, new_facing=0, stance="prone", rules=rules).ok is False
+
+
 def test_rotate_from_along_to_across_blocked() -> None:
     ms = _corridor_map(along_x=True)
     tok = _tok("a", facing=0)

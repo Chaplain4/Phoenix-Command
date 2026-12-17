@@ -1197,27 +1197,14 @@ class ImpulseCombatEngine:
 
         # Book: free ≤60° on enter — cost uses facing after gate (actual, not proposed).
         desired_facing = direction_index_to_facing(dir_idx, orientation)
-        proposed_free = apply_free_facing(
-            placement.facing, desired_facing, free_steps=2
+        entry = self._choose_entry_pose(
+            placement, target_q, target_r, rt.stance, desired_facing
         )
-        free_delta_preview = ((proposed_free - placement.facing + 6) % 12) - 6
-        facing_after_free = placement.facing
-        if free_delta_preview:
-            char_m = self.characters.get(placement.character_name or "")
-            weapon_m = self._held_weapon(char_m, rt) if char_m else None
-            gate_m = check_facing_sweep(
-                placement,
-                rt,
-                weapon_m,
-                self.map_state,
-                free_delta_preview,
-                rules=self._house_rules(),
-                **self._token_sweep_kwargs(),
+        if entry is None:
+            return self._entry_pose_nack(
+                placement, rt, target_q, target_r, spent=0.0
             )
-            if gate_m.allowed:
-                facing_after_free = proposed_free
-        else:
-            facing_after_free = proposed_free
+        facing_after_free, dest_ox, dest_oy, _entry_note, _entry_warns = entry
         base_id = classify_movement_base(facing_after_free, dir_idx, orientation)
         terrain_cost, modifier_ids = self._terrain_modifiers(layer, target_q, target_r, rt.stance)
         if rt.disabled_leg and "injury_below_waist" not in modifier_ids:
@@ -1233,27 +1220,7 @@ class ImpulseCombatEngine:
         if ac_available <= 0 and rt.move_progress <= 0:
             return ActionResult(False, "No AC remaining")
 
-        dest_ox, dest_oy, dest_hit = self._resolve_dest_pose(
-            placement, target_q, target_r, rt.stance, facing_after_free
-        )
-        if dest_ox is None:
-            if rt.move_progress > 0:
-                rt.move_progress = 0.0
-                rt.move_target_q = None
-                rt.move_target_r = None
-                rt.pending_action_id = None
-                rt.pending_progress_ac = 0.0
-                rt.pending_total_cost_ac = 0.0
-                rt.pending_args = {}
-            code = dest_hit.reason_code or "no_room_in_hex"
-            return ActionResult(
-                False,
-                dest_hit.message or "no room in hex",
-                0.0,
-                reason_code=code,
-                blocked_by=[f"{target_q},{target_r}"],
-                token_id=placement.token_id,
-            )
+        # Dest pose already chosen with the accepted facing, before AC spend.
 
         if rt.move_target_q != target_q or rt.move_target_r != target_r:
             if rt.move_progress > 0:
@@ -1294,93 +1261,20 @@ class ImpulseCombatEngine:
 
         shot_timing.record_ac_spend(rt, spend)
         if rt.move_progress >= 1.0 - 1e-9:
-            dest_ox, dest_oy, dest_hit = self._resolve_dest_pose(
-                placement, target_q, target_r, rt.stance, facing_after_free
+            entry = self._choose_entry_pose(
+                placement, target_q, target_r, rt.stance, desired_facing
             )
-            if dest_ox is None:
-                rt.move_progress = 0.0
-                rt.move_target_q = None
-                rt.move_target_r = None
-                rt.pending_action_id = None
-                rt.pending_progress_ac = 0.0
-                rt.pending_total_cost_ac = 0.0
-                rt.pending_args = {}
-                code = dest_hit.reason_code or "no_room_in_hex"
-                return ActionResult(
-                    False,
-                    dest_hit.message or "no room in hex",
-                    spend,
-                    reason_code=code,
-                    blocked_by=[f"{target_q},{target_r}"],
-                    token_id=placement.token_id,
+            if entry is None:
+                return self._entry_pose_nack(
+                    placement, rt, target_q, target_r, spent=spend
                 )
-            placement.offset_x = 0.0
-            placement.offset_y = 0.0
+            facing_after_free, dest_ox, dest_oy, block_note, warn_notes = entry
             placement.q = target_q
             placement.r = target_r
             placement.offset_x = float(dest_ox)
             placement.offset_y = float(dest_oy)
+            placement.facing = int(facing_after_free) % 12
             map_route.bump_passability_revision()
-            # Book §2.3: up to 60° (2 facing steps) free per entered hex.
-            # Sweep-check free turn before applying (0 AC — never spend on block).
-            proposed = apply_free_facing(
-                placement.facing, desired_facing, free_steps=2
-            )
-            free_delta = ((proposed - placement.facing + 6) % 12) - 6
-            block_note = ""
-            warn_notes: list[str] = []
-            if free_delta:
-                char = self.characters.get(placement.character_name or "")
-                weapon = self._held_weapon(char, rt) if char else None
-                gate = check_facing_sweep(
-                    placement,
-                    rt,
-                    weapon,
-                    self.map_state,
-                    free_delta,
-                    rules=self._house_rules(),
-                    **self._token_sweep_kwargs(),
-                )
-                body_ok = True
-                if gate.allowed:
-                    from phoenix_command.geometry.placement import why_not_rotate
-
-                    body = why_not_rotate(
-                        placement,
-                        self.map_state,
-                        new_facing=proposed,
-                        stance=rt.stance,
-                        tokens=self._place_tokens(),
-                        runtimes=self.impulse_combat.token_runtime,
-                        rules=self._house_rules(),
-                        revision=map_route.passability_revision(),
-                    )
-                    body_ok = body.ok
-                    if not body_ok:
-                        block_note = body.message or "Free facing blocked"
-                if gate.allowed and body_ok:
-                    placement.facing = proposed
-                    if gate.warnings:
-                        warn_notes.extend(gate.warnings)
-                elif not gate.allowed:
-                    block_note = gate.message or "Free facing blocked"
-            else:
-                from phoenix_command.geometry.placement import why_not_rotate
-
-                body = why_not_rotate(
-                    placement,
-                    self.map_state,
-                    new_facing=proposed,
-                    stance=rt.stance,
-                    tokens=self._place_tokens(),
-                    runtimes=self.impulse_combat.token_runtime,
-                    rules=self._house_rules(),
-                    revision=map_route.passability_revision(),
-                )
-                if body.ok:
-                    placement.facing = proposed
-                else:
-                    block_note = body.message or "Free facing blocked"
             shot_timing.note_hex_entered(rt)
             rt.move_progress = 0.0
             rt.move_target_q = None
@@ -1612,6 +1506,138 @@ class ImpulseCombatEngine:
             )
 
         return _ok
+
+    def _choose_entry_pose(
+        self,
+        placement: TokenPlacement,
+        target_q: int,
+        target_r: int,
+        stance: str,
+        desired_facing: int,
+    ):
+        """Pick facing and dest offset before the token is written into the hex.
+
+        Returns ``(facing, ox, oy, block_note, warnings)`` or ``None`` when
+        neither the free-turned pose nor the old facing can stand at dest.
+        """
+        from phoenix_command.geometry.placement import (
+            body_footprint_on,
+            hex_capacity_geometric,
+            why_not_rotate,
+        )
+
+        rt = self.get_runtime(placement.token_id)
+        old = int(placement.facing) % 12
+        proposed = apply_free_facing(old, desired_facing, free_steps=2)
+        delta = ((proposed - old + 6) % 12) - 6
+        candidate = proposed
+        sweep_note = ""
+        warnings: list[str] = []
+        if delta:
+            char = self.characters.get(placement.character_name or "")
+            weapon = self._held_weapon(char, rt) if char else None
+            gate = check_facing_sweep(
+                placement,
+                rt,
+                weapon,
+                self.map_state,
+                delta,
+                rules=self._house_rules(),
+                **self._token_sweep_kwargs(),
+            )
+            if gate.allowed:
+                warnings.extend(list(gate.warnings or []))
+            else:
+                candidate = old
+                sweep_note = gate.message or "Free facing blocked"
+
+        def _try(face: int):
+            ox, oy, hit = self._resolve_dest_pose(
+                placement, target_q, target_r, stance, face
+            )
+            if ox is None:
+                return None, hit
+            rules = self._house_rules()
+            if (
+                int(face) % 12 != old
+                and (body_footprint_on(rules) or hex_capacity_geometric(rules))
+            ):
+                probe = TokenPlacement(
+                    token_id=placement.token_id,
+                    layer_id=placement.layer_id,
+                    q=int(target_q),
+                    r=int(target_r),
+                    facing=old,
+                    offset_x=float(ox),
+                    offset_y=float(oy),
+                )
+                body = why_not_rotate(
+                    probe,
+                    self.map_state,
+                    new_facing=int(face) % 12,
+                    stance=stance,
+                    tokens=self._place_tokens(),
+                    runtimes=self.impulse_combat.token_runtime,
+                    rules=rules,
+                    revision=map_route.passability_revision(),
+                )
+                if not body.ok:
+                    return None, body
+            return (float(ox), float(oy)), hit
+
+        picked, hit = _try(candidate)
+        note = sweep_note
+        if picked is None and int(candidate) % 12 != old:
+            picked_old, hit_old = _try(old)
+            if picked_old is not None:
+                note = hit.message or "Free facing blocked"
+                self._last_entry_fail = None
+                return old, picked_old[0], picked_old[1], note, warnings
+            fail = hit if getattr(hit, "reason_code", "") else hit_old
+            self._last_entry_fail = fail
+            return None
+        if picked is None:
+            self._last_entry_fail = hit
+            return None
+        self._last_entry_fail = None
+        if int(candidate) % 12 != old:
+            note = ""
+        return int(candidate) % 12, picked[0], picked[1], note, warnings
+
+    def _entry_pose_nack(
+        self,
+        placement: TokenPlacement,
+        rt,
+        target_q: int,
+        target_r: int,
+        *,
+        spent: float,
+    ) -> ActionResult:
+        if rt.move_progress > 0 or spent > 0:
+            rt.move_progress = 0.0
+            rt.move_target_q = None
+            rt.move_target_r = None
+            rt.pending_action_id = None
+            rt.pending_progress_ac = 0.0
+            rt.pending_total_cost_ac = 0.0
+            rt.pending_args = {}
+        fail = getattr(self, "_last_entry_fail", None)
+        code = "body_rotate_blocked"
+        message = "body rotate blocked"
+        blocked = [f"{target_q},{target_r}"]
+        if fail is not None:
+            code = fail.reason_code or code
+            message = fail.message or message
+            if fail.blocked_by:
+                blocked = [str(fail.blocked_by)]
+        return ActionResult(
+            False,
+            message,
+            spent,
+            reason_code=code,
+            blocked_by=blocked,
+            token_id=placement.token_id,
+        )
 
     def _resolve_dest_pose(
         self,
@@ -2134,6 +2160,28 @@ class ImpulseCombatEngine:
                     )
                     if body.ok:
                         placement.facing = snapped
+                    else:
+                        from phoenix_command.geometry.placement import why_not_stand
+
+                        stand = why_not_stand(
+                            placement,
+                            self.map_state,
+                            stance=rt.stance,
+                            tokens=self._place_tokens(),
+                            runtimes=self.impulse_combat.token_runtime,
+                            rules=self._house_rules(),
+                            revision=map_route.passability_revision(),
+                        )
+                        if not stand.ok:
+                            return ActionResult(
+                                False,
+                                stand.message or "Body pose invalid",
+                                total_spent,
+                                reason_code=stand.reason_code or "body_blocked",
+                                blocked_by=[stand.blocked_by] if stand.blocked_by else [],
+                                token_id=placement.token_id,
+                            )
+                        # Snap refused, current facing still valid: keep it.
                 rt.route_cursor += 1
                 continue
 

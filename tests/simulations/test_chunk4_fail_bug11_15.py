@@ -245,11 +245,12 @@ def test_k7_route_and_facing_into_neighbor_unchanged() -> None:
     assert rt_a.ac_remaining == ac0
     assert res.reason_code == "sweep_blocked"
 
-    # Source guard: route free-facing passes token kwargs into check_facing_sweep
+    # Source guard: free-facing on hex enter still passes token kwargs into sweep.
     from phoenix_command.simulations import impulse_combat_engine as ice
 
     src = open(ice.__file__, encoding="utf-8").read().replace("\r\n", "\n")
-    assert "**self._token_sweep_kwargs(),\n            )\n            if gate_m.allowed:" in src
+    assert "def _choose_entry_pose(" in src
+    assert "**self._token_sweep_kwargs(),\n            )\n            if gate.allowed:" in src
 
 
 def test_k1_stance_into_neighbor_zero_ac() -> None:
