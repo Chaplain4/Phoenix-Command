@@ -2497,6 +2497,7 @@ class MainWindow(QMainWindow):
                     preview.weapon_name,
                     preview.ammo_name,
                     blast_mod_overrides=outcome.blast_mod_overrides,
+                    blast_mod_derived=outcome.blast_mod_derived,
                 )
                 self.hex_map_view.set_impulse_combat_state(ic, rebuild=False)
             _finish_grenade_hand()
@@ -2623,6 +2624,7 @@ class MainWindow(QMainWindow):
                 preview.weapon_name,
                 preview.ammo_name,
                 blast_mod_overrides=outcome.blast_mod_overrides,
+                blast_mod_derived=outcome.blast_mod_derived,
             )
         self._apply_map_fire_outcome(outcome)
 
@@ -2826,6 +2828,14 @@ class MainWindow(QMainWindow):
                 if fuse_deferred:
                     # Defer PD until fuse due; keep reviewed mods for resolve.
                     outcome.blast_mod_overrides = serialize_blast_mod_overrides(mods)
+                    derived: dict[str, list[str]] = {}
+                    for blast_pass in package.passes:
+                        for spec in blast_pass.victims:
+                            derived.setdefault(
+                                spec.token_id,
+                                [m.name for m in spec.derived_mods],
+                            )
+                    outcome.blast_mod_derived = derived
                     outcome.messages.append(
                         "Blast modifiers saved; damage deferred until fuse expires"
                     )

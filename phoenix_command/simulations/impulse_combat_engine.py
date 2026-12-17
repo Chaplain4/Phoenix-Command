@@ -387,6 +387,7 @@ class ImpulseCombatEngine:
         weapon_name: str,
         ammo_name: str,
         blast_mod_overrides: dict[str, list[str]] | None = None,
+        blast_mod_derived: dict[str, list[str]] | None = None,
     ):
         from phoenix_command.session.domains.impulse_combat_state import PendingGrenadeExplosion
         import uuid
@@ -405,6 +406,7 @@ class ImpulseCombatEngine:
             weapon_name=weapon_name,
             ammo_name=ammo_name,
             blast_mod_overrides=dict(blast_mod_overrides or {}),
+            blast_mod_derived=dict(blast_mod_derived or {}),
         )
         self.impulse_combat.pending_grenade_explosions.append(expl)
         return expl

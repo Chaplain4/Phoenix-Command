@@ -145,7 +145,11 @@ def resolve_pending_grenade_explosion(
         ctx=ctx,
     )
     outcome.pending_blast = package
-    mod_overrides = _deserialize_blast_mod_overrides(pending.blast_mod_overrides)
+    chosen = _name_lists(pending.blast_mod_overrides)
+    snapshot = _name_lists(getattr(pending, "blast_mod_derived", None))
+    merged, env_changed = _merge_fuse_blast_mods(package, chosen, snapshot)
+    if env_changed:
+        outcome.messages.append("Blast modifiers re-derived at detonation")
     outcome.shot_results.extend(
         apply_pending_blast_damage(
             package,
@@ -155,7 +159,7 @@ def resolve_pending_grenade_explosion(
             characters,
             map_state,
             token_runtime,
-            mod_overrides or None,
+            merged or None,
             abs_impulse=abs_impulse,
             ctx=ctx,
         )
@@ -181,6 +185,92 @@ def serialize_blast_mod_overrides(
     return out
 
 
+_ENV_MOD_NAMES = frozenset(
+    {
+        BlastModifier.UNDERWATER.name,
+        BlastModifier.IN_SMALL_ROOM.name,
+        BlastModifier.IN_OPEN_TRENCH.name,
+        BlastModifier.IN_THE_OPEN.name,
+    }
+)
+
+
+def _name_lists(raw: dict[str, list[str]] | None) -> dict[str, list[str]]:
+    if not raw:
+        return {}
+    out: dict[str, list[str]] = {}
+    for tid, names in raw.items():
+        out[str(tid)] = [str(x) for x in (names or [])]
+    return out
+
+
+def _env_names(names: list[str]) -> list[str]:
+    return [n for n in names if n in _ENV_MOD_NAMES]
+
+
+def _mods_from_names(names: list[str]) -> list[BlastModifier]:
+    mods: list[BlastModifier] = []
+    for name in names:
+        try:
+            mods.append(BlastModifier[str(name)])
+        except KeyError:
+            continue
+    return mods
+
+
+def _merge_fuse_blast_mods(
+    package: PendingBlastPackage,
+    chosen: dict[str, list[str]],
+    snapshot: dict[str, list[str]],
+) -> tuple[dict[str, list[BlastModifier]], bool]:
+    """Live environment unless the GM changed it; keep non-environment edits."""
+    merged: dict[str, list[BlastModifier]] = {}
+    env_changed = False
+    seen: set[str] = set()
+    for blast_pass in package.passes:
+        for spec in blast_pass.victims:
+            tid = spec.token_id
+            if tid in seen:
+                continue
+            seen.add(tid)
+            live = [m.name for m in spec.derived_mods]
+            if tid not in chosen:
+                continue
+            pick = list(chosen.get(tid) or [])
+            live_env = _env_names(live)
+            live_other = [n for n in live if n not in _ENV_MOD_NAMES]
+            if tid in snapshot:
+                throw = list(snapshot.get(tid) or [])
+                throw_set = set(throw)
+                pick_set = set(pick)
+                removed = {
+                    n for n in throw if n not in pick_set and n not in _ENV_MOD_NAMES
+                }
+                manual = [
+                    n for n in pick if n not in throw_set and n not in _ENV_MOD_NAMES
+                ]
+                other = [n for n in live_other if n not in removed]
+                for name in manual:
+                    if name not in other:
+                        other.append(name)
+                if _env_names(pick) != _env_names(throw):
+                    env = _env_names(pick)
+                else:
+                    env = live_env
+                    if env != _env_names(throw):
+                        env_changed = True
+            else:
+                other = list(live_other)
+                for name in pick:
+                    if name not in _ENV_MOD_NAMES and name not in other:
+                        other.append(name)
+                env = live_env
+                if env != _env_names(pick):
+                    env_changed = True
+            merged[tid] = _mods_from_names(env + other)
+    return merged, env_changed
+
+
 def _deserialize_blast_mod_overrides(
     raw: dict[str, list[str]] | None,
 ) -> dict[str, list[BlastModifier]]:
@@ -188,14 +278,7 @@ def _deserialize_blast_mod_overrides(
         return {}
     out: dict[str, list[BlastModifier]] = {}
     for tid, names in raw.items():
-        mods: list[BlastModifier] = []
-        for name in names or []:
-            try:
-                mods.append(BlastModifier[str(name)])
-            except KeyError:
-                continue
-        if mods:
-            out[str(tid)] = mods
+        out[str(tid)] = _mods_from_names([str(x) for x in (names or [])])
     return out
 
 
@@ -213,6 +296,8 @@ class MapFireOutcome:
     fuse_impulses: int = 0
     # Serialized review mods (token_id -> BlastModifier names); used when fuse defers blast
     blast_mod_overrides: dict[str, list[str]] = field(default_factory=dict)
+    # Throw-time derived modifier names; fuse resolve uses this to keep GM edits.
+    blast_mod_derived: dict[str, list[str]] = field(default_factory=dict)
     blast_cancelled: bool = False
 
 

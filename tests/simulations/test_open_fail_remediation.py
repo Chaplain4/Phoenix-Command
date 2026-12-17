@@ -122,6 +122,8 @@ def test_fuse_blast_mod_overrides_roundtrip() -> None:
     )
     back = PendingGrenadeExplosion.from_dict(pending.to_dict())
     assert back.blast_mod_overrides == raw
+    empty = _deserialize_blast_mod_overrides({"t2": []})
+    assert empty == {"t2": []}
 
 
 def test_map_fire_outcome_fuse_cancel_fields() -> None:

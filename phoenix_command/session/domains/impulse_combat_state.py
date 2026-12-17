@@ -600,6 +600,7 @@ class PendingGrenadeExplosion:
     ammo_name: str = ""
     # token_id -> list of BlastModifier.name from optional review at throw time
     blast_mod_overrides: dict[str, list[str]] = field(default_factory=dict)
+    blast_mod_derived: dict[str, list[str]] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -614,6 +615,9 @@ class PendingGrenadeExplosion:
             "blast_mod_overrides": {
                 k: list(v) for k, v in self.blast_mod_overrides.items()
             },
+            "blast_mod_derived": {
+                k: list(v) for k, v in self.blast_mod_derived.items()
+            },
         }
 
     @classmethod
@@ -623,6 +627,11 @@ class PendingGrenadeExplosion:
         if isinstance(raw_mods, dict):
             for k, v in raw_mods.items():
                 mods[str(k)] = [str(x) for x in (v or [])]
+        raw_derived = data.get("blast_mod_derived") or {}
+        derived: dict[str, list[str]] = {}
+        if isinstance(raw_derived, dict):
+            for k, v in raw_derived.items():
+                derived[str(k)] = [str(x) for x in (v or [])]
         return cls(
             explosion_id=data.get("explosion_id", ""),
             resolve_phase=int(data.get("resolve_phase", 1)),
@@ -633,6 +642,7 @@ class PendingGrenadeExplosion:
             weapon_name=data.get("weapon_name", ""),
             ammo_name=data.get("ammo_name", ""),
             blast_mod_overrides=mods,
+            blast_mod_derived=derived,
         )
 
 
