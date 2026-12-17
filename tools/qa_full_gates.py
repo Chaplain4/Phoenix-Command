@@ -89,13 +89,17 @@ def _tail_summary(text: str, *, max_len: int = 240) -> str:
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     if not lines:
         return ""
-    # Prefer pytest / SUMMARY / RESULT lines
+    # Prefer the probe SUMMARY / pytest line. Trailing "BAD: name" rows sit
+    # after SUMMARY and must not hide bad=N from the gate.
     for ln in reversed(lines):
         if re.search(
-            r"passed|failed|ERROR|SUMMARY|RESULT|BAD|All checks",
+            r"passed|failed|ERROR|SUMMARY|RESULT|All checks",
             ln,
             re.I,
         ):
+            return ln[:max_len]
+    for ln in reversed(lines):
+        if re.search(r"\bBAD\b", ln, re.I):
             return ln[:max_len]
     return lines[-1][:max_len]
 
@@ -220,6 +224,9 @@ def _summary_is_bad(summary: str) -> bool:
         return False
     if re.search(r"\bbad\s*=\s*0\b", summ, re.I):
         return False
+    # A single failed check line, e.g. "BAD: P2d warn mode: ..."
+    if re.match(r"BAD\b", summ.strip(), re.I):
+        return True
     # Non-empty BAD: […] or SUMMARY N/M BAD: [x]
     if re.search(r"BAD:\s*\[.+\]", summ, re.I):
         return True

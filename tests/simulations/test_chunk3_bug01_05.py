@@ -579,6 +579,69 @@ def test_route_free_facing_blocked_keeps_facing_and_block_msg(monkeypatch) -> No
     assert "[BLOCK]" in (res.message or "")
 
 
+def _wide_corridor_map() -> MapState:
+    """P2b: walls at x=-0.45 m and x=+1.12 m, start hex clear, dest turn hits R."""
+    grid = HexGridConfig(size=60.0, meters_per_hex=1.0, origin_x=0.0, origin_y=0.0)
+    mpp = 1.0 / (60.0 * math.sqrt(3.0))
+    geo = empty_layer_geometry()
+    geo["walls"] = {
+        "L": GeoWall(
+            id="L",
+            points=[(-0.45 / mpp, -300.0), (-0.45 / mpp, 300.0)],
+            mat=GeoMaterialRef(material="wall_cinder_block", thickness=8.0),
+            blocks_movement=True,
+        ),
+        "R": GeoWall(
+            id="R",
+            points=[(1.12 / mpp, -300.0), (1.12 / mpp, 300.0)],
+            mat=GeoMaterialRef(material="wall_cinder_block", thickness=8.0),
+            blocks_movement=True,
+        ),
+    }
+    return MapState(
+        grid=grid,
+        layers=[MapLayer(id="ground", name="G", geometry=geo)],
+        active_layer_id="ground",
+    )
+
+
+def _along_corridor_facing() -> int:
+    from phoenix_command.simulations.hex_frame import facing_to_radians
+
+    along = [f for f in range(12) if abs(math.cos(facing_to_radians(f))) < 1e-6]
+    return along[0]
+
+
+def test_free_facing_sweep_uses_destination_hex() -> None:
+    """Free turn on hex enter is gated at the destination, not the start hex."""
+    weapon = _find("M4A1")
+    facing0 = _along_corridor_facing()
+    outcomes = {}
+    for mode in ("block", "warn", "off"):
+        engine, tok, rt = _engine(
+            weapon,
+            ready=WeaponReady.SHOULDERED.value,
+            rules={"hr.weapon_sweep": mode},
+            facing=facing0,
+            ac=6.0,
+        )
+        engine.map_state = _wide_corridor_map()
+        res = engine.apply_action(
+            "t1", "move", {"target_q": 1, "target_r": 0}, "host", True
+        )
+        outcomes[mode] = (res, tok.facing, rt.ac_remaining)
+    block_res, block_facing, block_ac = outcomes["block"]
+    warn_res, warn_facing, _warn_ac = outcomes["warn"]
+    _off_res, _off_facing, off_ac = outcomes["off"]
+    assert block_res.success
+    assert block_facing == facing0
+    assert "[BLOCK]" in (block_res.message or "")
+    assert block_ac == off_ac
+    assert warn_res.success
+    assert warn_facing != facing0
+    assert warn_res.warnings
+
+
 def test_change_weapon_ready_cost_is_one() -> None:
     from phoenix_command.tables.catalogs.action_catalog import BUILTIN_ACTIONS
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
 from phoenix_command.models.character import Character
@@ -1195,8 +1195,30 @@ class ImpulseCombatEngine:
             ):
                 return ActionResult(False, "Hex blocked by wall")
 
-        # Book: free ≤60° on enter — cost uses facing after gate (actual, not proposed).
+        # Book: free ≤60° on enter — cost uses facing after the start-hex gate.
+        # The facing actually applied is chosen again at the destination pose.
         desired_facing = direction_index_to_facing(dir_idx, orientation)
+        proposed_free = apply_free_facing(
+            placement.facing, desired_facing, free_steps=2
+        )
+        free_delta_preview = ((proposed_free - placement.facing + 6) % 12) - 6
+        facing_after_free = placement.facing
+        if free_delta_preview:
+            char_m = self.characters.get(placement.character_name or "")
+            weapon_m = self._held_weapon(char_m, rt) if char_m else None
+            gate_m = check_facing_sweep(
+                placement,
+                rt,
+                weapon_m,
+                self.map_state,
+                free_delta_preview,
+                rules=self._house_rules(),
+                **self._token_sweep_kwargs(),
+            )
+            if gate_m.allowed:
+                facing_after_free = proposed_free
+        else:
+            facing_after_free = proposed_free
         entry = self._choose_entry_pose(
             placement, target_q, target_r, rt.stance, desired_facing
         )
@@ -1204,7 +1226,7 @@ class ImpulseCombatEngine:
             return self._entry_pose_nack(
                 placement, rt, target_q, target_r, spent=0.0
             )
-        facing_after_free, dest_ox, dest_oy, _entry_note, _entry_warns = entry
+        _accepted_facing, dest_ox, dest_oy, _entry_note, _entry_warns = entry
         base_id = classify_movement_base(facing_after_free, dir_idx, orientation)
         terrain_cost, modifier_ids = self._terrain_modifiers(layer, target_q, target_r, rt.stance)
         if rt.disabled_leg and "injury_below_waist" not in modifier_ids:
@@ -1507,6 +1529,29 @@ class ImpulseCombatEngine:
 
         return _ok
 
+    def _entry_sweep_placement(
+        self,
+        placement: TokenPlacement,
+        target_q: int,
+        target_r: int,
+        stance: str,
+        facing: int,
+    ) -> TokenPlacement:
+        """Pose used for the free-facing sweep: destination hex, current facing."""
+        ox, oy, _hit = self._resolve_dest_pose(
+            placement, target_q, target_r, stance, facing
+        )
+        if ox is None:
+            ox, oy = 0.0, 0.0
+        return replace(
+            placement,
+            q=int(target_q),
+            r=int(target_r),
+            facing=int(facing) % 12,
+            offset_x=float(ox),
+            offset_y=float(oy),
+        )
+
     def _choose_entry_pose(
         self,
         placement: TokenPlacement,
@@ -1536,8 +1581,11 @@ class ImpulseCombatEngine:
         if delta:
             char = self.characters.get(placement.character_name or "")
             weapon = self._held_weapon(char, rt) if char else None
+            sweep_at = self._entry_sweep_placement(
+                placement, target_q, target_r, stance, old
+            )
             gate = check_facing_sweep(
-                placement,
+                sweep_at,
                 rt,
                 weapon,
                 self.map_state,

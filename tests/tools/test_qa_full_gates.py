@@ -98,6 +98,15 @@ def test_summary_is_bad_formats():
     assert gates._summary_is_bad("SUMMARY OK=27 BAD=2") is True
     assert gates._summary_is_bad("SUMMARY 28 / 30 BAD: [x]") is True
     assert gates._summary_is_bad("RESULT: match") is False
+    assert gates._summary_is_bad("BAD: P2d warn mode: route free turn proceeds with warning") is True
+    assert gates._summary_is_bad("BAD3: []") is False
+    tail = (
+        "BAD P2b route free turn blocked\n"
+        "SUMMARY ok=82 bad=3\n"
+        "  BAD: P2d warn mode: route free turn proceeds with warning\n"
+    )
+    assert gates._tail_summary(tail) == "SUMMARY ok=82 bad=3"
+    assert gates._summary_is_bad(gates._tail_summary(tail)) is True
 
 
 def test_count_mutation_outcomes_allows_r5b_survived():
