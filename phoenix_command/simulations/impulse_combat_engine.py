@@ -1295,19 +1295,14 @@ class ImpulseCombatEngine:
         hex_cost = rule_cost * map_route.hex_movement_scale(mph)
         if braced:
             hex_cost += 1.0  # brace while moving
-        from phoenix_command.geometry.placement import climb_surcharge_ac
-
-        hex_cost += climb_surcharge_ac(
+        hex_cost += self._climb_surcharge_for_step(
             placement,
-            self.map_state,
             dest_q=target_q,
             dest_r=target_r,
             dest_offset_x=float(dest_ox),
             dest_offset_y=float(dest_oy),
             stance=rt.stance,
             facing=int(_accepted_facing),
-            rules=self._house_rules(),
-            revision=map_route.passability_revision(),
         )
 
         ac_available = rt.ac_remaining
@@ -1545,6 +1540,7 @@ class ImpulseCombatEngine:
     def _set_house_rules(self, rules: dict[str, Any] | None) -> None:
         self._session_house_rules = dict(rules or {})
         map_route.bump_passability_revision()
+        self.refresh_planned_routes()
 
     def _place_tokens(self) -> dict[str, TokenPlacement]:
         return self.tokens.placements
@@ -2053,6 +2049,183 @@ class ImpulseCombatEngine:
             q, r = nq, nr
         return None
 
+    def _pose_dict(self, placement: TokenPlacement) -> dict:
+        return {
+            "q": int(placement.q),
+            "r": int(placement.r),
+            "offset_x": float(placement.offset_x),
+            "offset_y": float(placement.offset_y),
+            "facing": int(placement.facing) % 12,
+        }
+
+    def _climb_surcharge_for_step(
+        self,
+        placement: TokenPlacement,
+        *,
+        dest_q: int,
+        dest_r: int,
+        dest_offset_x: float,
+        dest_offset_y: float,
+        stance: str,
+        facing: int,
+    ) -> float:
+        from phoenix_command.geometry.placement import climb_surcharge_ac
+
+        return climb_surcharge_ac(
+            placement,
+            self.map_state,
+            dest_q=dest_q,
+            dest_r=dest_r,
+            dest_offset_x=float(dest_offset_x),
+            dest_offset_y=float(dest_offset_y),
+            stance=stance,
+            facing=int(facing),
+            rules=self._house_rules(),
+            revision=map_route.passability_revision(),
+        )
+
+    def _route_step_extra(self, placement: TokenPlacement):
+        def _extra(pose: dict, to_q: int, to_r: int, facing_after_free: int, stance: str):
+            probe = TokenPlacement(
+                token_id=placement.token_id,
+                layer_id=placement.layer_id,
+                q=int(pose["q"]),
+                r=int(pose["r"]),
+                facing=int(pose["facing"]) % 12,
+                offset_x=float(pose["offset_x"]),
+                offset_y=float(pose["offset_y"]),
+            )
+            orientation = (
+                self.map_state.grid.orientation if self.map_state else "flat"
+            )
+            dir_idx = neighbor_direction_index(
+                probe.q, probe.r, int(to_q), int(to_r), orientation
+            )
+            desired = (
+                direction_index_to_facing(dir_idx, orientation)
+                if dir_idx is not None
+                else int(facing_after_free) % 12
+            )
+            entry = self._choose_entry_pose(
+                probe, int(to_q), int(to_r), stance, desired
+            )
+            if entry is None:
+                return None
+            face, ox, oy, _note, _warns = entry
+            add = self._climb_surcharge_for_step(
+                probe,
+                dest_q=int(to_q),
+                dest_r=int(to_r),
+                dest_offset_x=float(ox),
+                dest_offset_y=float(oy),
+                stance=stance,
+                facing=int(face),
+            )
+            return add, {
+                "q": int(to_q),
+                "r": int(to_r),
+                "offset_x": float(ox),
+                "offset_y": float(oy),
+                "facing": int(face) % 12,
+            }
+
+        return _extra
+
+    def _replay_route_pose(
+        self, placement: TokenPlacement, steps: list[dict], stance: str
+    ) -> dict:
+        pose = self._pose_dict(placement)
+        extra = self._route_step_extra(placement)
+        for step in steps:
+            kind = step.get("kind")
+            if kind == "face":
+                pose["facing"] = (int(pose["facing"]) + int(step.get("delta", 0))) % 12
+            elif kind == "hex":
+                got = extra(
+                    pose,
+                    int(step["q"]),
+                    int(step["r"]),
+                    int(pose["facing"]),
+                    stance,
+                )
+                if got is None:
+                    pose["q"] = int(step["q"])
+                    pose["r"] = int(step["r"])
+                    if "desired_facing" in step:
+                        pose["facing"] = int(step["desired_facing"]) % 12
+                else:
+                    pose = got[1]
+        return pose
+
+    def refresh_planned_routes(self) -> None:
+        """Recompute remaining route step costs after furniture or house-rule changes."""
+        for token_id, placement in self.tokens.placements.items():
+            rt = self.impulse_combat.token_runtime.get(token_id)
+            if rt is not None and rt.route_steps:
+                self._refresh_route_costs(placement, rt)
+
+    def _refresh_route_costs(self, placement: TokenPlacement, rt: TokenCombatRuntime) -> None:
+        if not rt.route_steps:
+            return
+        extra = self._route_step_extra(placement)
+        pose = self._pose_dict(placement)
+        # Remaining steps start from the live pose; completed prefix is already walked.
+        for step in rt.route_steps[rt.route_cursor :]:
+            if step.get("kind") != "hex":
+                if step.get("kind") == "face":
+                    pose["facing"] = (
+                        int(pose["facing"]) + int(step.get("delta", 0))
+                    ) % 12
+                continue
+            orientation = (
+                self.map_state.grid.orientation if self.map_state else "flat"
+            )
+            dir_idx = neighbor_direction_index(
+                int(pose["q"]),
+                int(pose["r"]),
+                int(step["q"]),
+                int(step["r"]),
+                orientation,
+            )
+            if dir_idx is None:
+                continue
+            facing_after = int(pose["facing"])
+            desired = direction_index_to_facing(dir_idx, orientation)
+            free = max(
+                -map_route.FREE_FACING_STEPS,
+                min(
+                    map_route.FREE_FACING_STEPS,
+                    map_route.shortest_facing_delta(facing_after, desired),
+                ),
+            )
+            facing_after_free = (facing_after + free) % 12
+            layer = self._get_layer(placement.layer_id)
+            base = map_route.step_cost(
+                facing_after,
+                dir_idx,
+                rt.stance,
+                layer,
+                int(step["q"]),
+                int(step["r"]),
+                bool(rt.route_braced),
+                self._terrain_modifiers,
+                orientation=orientation,
+                meters_per_hex=(
+                    self.map_state.grid.meters_per_hex if self.map_state else 1.0
+                ),
+            )
+            got = extra(
+                pose,
+                int(step["q"]),
+                int(step["r"]),
+                facing_after_free,
+                rt.stance,
+            )
+            if base is None or got is None:
+                continue
+            add, pose = got
+            step["cost"] = float(base) + float(add)
+
     def _apply_plan_route_chain(
         self,
         placement: TokenPlacement,
@@ -2064,10 +2237,12 @@ class ImpulseCombatEngine:
         layer = self._get_layer(placement.layer_id)
         # Append from end of planned route (or current position).
         if rt.route_steps:
-            q, r, facing = map_route.simulate_route_end(
-                placement.q, placement.r, placement.facing % 12, rt.route_steps
+            pose = self._replay_route_pose(
+                placement, rt.route_steps[rt.route_cursor :], rt.stance
             )
+            q, r, facing = int(pose["q"]), int(pose["r"]), int(pose["facing"])
         else:
+            pose = self._pose_dict(placement)
             q, r, facing = placement.q, placement.r, placement.facing % 12
             rt.route_cursor = 0
         orientation = (
@@ -2091,6 +2266,8 @@ class ImpulseCombatEngine:
             grid=grid,
             stand_ok=self._stand_ok_for(placement, rt.stance),
             cache_tag=placement.token_id,
+            step_extra=self._route_step_extra(placement),
+            pose=pose,
         )
         if err:
             return ActionResult(False, err)
@@ -2101,6 +2278,7 @@ class ImpulseCombatEngine:
             return ActionResult(False, closing)
         rt.route_steps = new_route
         rt.route_braced = braced
+        self._refresh_route_costs(placement, rt)
         est = map_route.estimate_route(
             rt, self.characters.get(placement.character_name or ""),
             current_impulse=self.impulse_combat.impulse,
@@ -2118,12 +2296,8 @@ class ImpulseCombatEngine:
         layer = self._get_layer(placement.layer_id)
         # Replace from cursor: keep completed prefix, replan suffix from current pos.
         prefix = list(rt.route_steps[: rt.route_cursor])
-        q, r, facing = map_route.simulate_route_end(
-            placement.q, placement.r, placement.facing % 12, prefix
-        )
-        # If mid-route edit with empty cursor, pathfind from live position.
-        if not prefix:
-            q, r, facing = placement.q, placement.r, placement.facing % 12
+        pose = self._pose_dict(placement)
+        q, r, facing = placement.q, placement.r, placement.facing % 12
         orientation = (
             self.map_state.grid.orientation if self.map_state else "flat"
         )
@@ -2160,6 +2334,8 @@ class ImpulseCombatEngine:
             edge_ok=edge_ok,
             stand_ok=self._stand_ok_for(placement, rt.stance),
             cache_tag=placement.token_id,
+            step_extra=self._route_step_extra(placement),
+            start_pose=pose,
         )
         if err:
             if (
@@ -2179,6 +2355,7 @@ class ImpulseCombatEngine:
         rt.route_braced = braced
         if not prefix:
             rt.route_cursor = 0
+        self._refresh_route_costs(placement, rt)
         est = map_route.estimate_route(
             rt, self.characters.get(placement.character_name or ""),
             current_impulse=self.impulse_combat.impulse,

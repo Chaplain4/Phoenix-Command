@@ -219,6 +219,9 @@ def append_adjacent_hex(
     grid: HexGridConfig | None = None,
     stand_ok: Callable[[int, int, str, int], bool] | None = None,
     cache_tag: str = "",
+    step_extra: Callable[[dict, int, int, int, str], tuple[float, dict] | None]
+    | None = None,
+    pose: dict | None = None,
 ) -> tuple[list[dict], int, str | None]:
     """
     Append facing + hex step for one adjacent move.
@@ -262,6 +265,14 @@ def append_adjacent_hex(
     )
     if cost is None:
         return route, from_facing, "Impassable terrain"
+    if step_extra is not None and pose is not None:
+        extra = step_extra(pose, to_q, to_r, facing_after_free, stance)
+        if extra is None:
+            return route, from_facing, "Hex blocked"
+        add, pose_next = extra
+        cost = float(cost) + float(add)
+        pose.clear()
+        pose.update(pose_next)
     new_route = list(route)
     new_route.extend(paid)
     new_route.append(
@@ -316,6 +327,9 @@ def pathfind_to(
     edge_ok: Callable[[int, int, int, int], bool] | None = None,
     stand_ok: Callable[[int, int, str, int], bool] | None = None,
     cache_tag: str = "",
+    step_extra: Callable[[dict, int, int, int, str], tuple[float, dict] | None]
+    | None = None,
+    start_pose: dict | None = None,
 ) -> tuple[list[dict], str | None]:
     """A* pathfind; returns route steps (with facing) or error.
 
@@ -361,6 +375,9 @@ def pathfind_to(
     heapq.heappush(open_heap, (heuristic(*start[:2]), 0.0, start))
     came_from: dict[tuple[int, int, int], tuple[tuple[int, int, int], list[dict]]] = {}
     g_score: dict[tuple[int, int, int], float] = {start: 0.0}
+    pose_at: dict[tuple[int, int, int], dict] = {}
+    if start_pose is not None:
+        pose_at[start] = dict(start_pose)
     visited = 0
 
     while open_heap and visited < max_nodes:
@@ -420,6 +437,20 @@ def pathfind_to(
             )
             if cost is None:
                 continue
+            next_pose = None
+            if step_extra is not None:
+                parent_pose = pose_at.get(state) or {
+                    "q": q,
+                    "r": r,
+                    "offset_x": 0.0,
+                    "offset_y": 0.0,
+                    "facing": facing,
+                }
+                extra = step_extra(parent_pose, nq, nr, facing_after_free, stance)
+                if extra is None:
+                    continue
+                add, next_pose = extra
+                cost = float(cost) + float(add)
             segs.append(
                 {
                     "kind": "hex",
@@ -441,6 +472,8 @@ def pathfind_to(
                 continue
             g_score[nxt] = tentative
             came_from[nxt] = (state, segs)
+            if next_pose is not None:
+                pose_at[nxt] = dict(next_pose)
             heapq.heappush(open_heap, (tentative + heuristic(nq, nr), tentative, nxt))
 
     return [], "No path found"
