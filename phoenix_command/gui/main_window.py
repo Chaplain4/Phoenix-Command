@@ -1181,9 +1181,7 @@ class MainWindow(QMainWindow):
                 player_id, intent_id, result, token_id=token_id
             )
         else:
-            msg = result.message if result.message else "Action applied"
-            if getattr(result, "warnings", None) and "[WARN]" not in msg:
-                msg = f"{msg} [WARN] {result.warnings[0]}"
+            msg = self._combat_message_with_warn(result)
             self.statusBar().showMessage(msg)
             self.combat_log.append_system(msg)
             self._notify_game_state_changed(domain="impulse_combat", immediate=True)
@@ -1613,6 +1611,15 @@ class MainWindow(QMainWindow):
             self.body_diagram.set_character(char)
             return
 
+    @staticmethod
+    def _combat_message_with_warn(result) -> str:
+        """Status/log text: append one [WARN] unless the engine already tagged it."""
+        msg = result.message if result.message else "Action applied"
+        # Avoid doubling [WARN] when engine already tagged the message.
+        if getattr(result, "warnings", None) and "[WARN]" not in msg:
+            msg = f"{msg} [WARN] {result.warnings[0]}"
+        return msg
+
     def _on_combat_action_requested(self, token_id: str, action: str, args: dict) -> None:
         from PyQt6.QtWidgets import QMessageBox
 
@@ -1700,10 +1707,7 @@ class MainWindow(QMainWindow):
                     result = self._apply_combat_action(
                         token_id, action, args, self._player_id, is_host=True
                     )
-        msg = result.message if result.message else "Action applied"
-        # Avoid doubling [WARN] when engine already tagged the message.
-        if getattr(result, "warnings", None) and "[WARN]" not in msg:
-            msg = f"{msg} [WARN] {result.warnings[0]}"
+        msg = self._combat_message_with_warn(result)
         if not result.success and getattr(result, "reason_code", None):
             if f"[{result.reason_code}]" not in msg:
                 msg = f"[{result.reason_code}] {msg}"
