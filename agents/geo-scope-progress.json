@@ -1,7 +1,7 @@
 {
   "scope": "free-geometry + aim-drift",
   "plan": ".cursor/plans/geo_slice1_chunks_19ee02f3.plan.md",
-  "updated_at": "2026-12-16T22:09:18Z",
+  "updated_at": "2026-12-17T13:56:43Z",
   "notes": "C1+C2 done. TECHDEBT (id 11) tracks MapInteractionController refactor (W1 overlays/gizmo in_qa; W2 pending). C3 in_progress.",
   "chunks": [
     {
@@ -144,7 +144,7 @@
       "id": 8,
       "slice": 3,
       "title": "offset + hex capacity",
-      "status": "in_qa",
+      "status": "done",
       "z_ids": [
         "Z6",
         "Z7",
@@ -153,31 +153,32 @@
       ],
       "done_when": "Z6–Z7, Z9–Z10",
       "days": "5–9",
-      "completed_at": null,
+      "completed_at": "2026-12-17T13:56:32Z",
       "retest_id": "chunk8-2026-12-16T22-09-18Z",
       "pytest": "1815 passed, 7 deselected; GATES all_green=true rev=b0235ebb70ce",
-      "last_summary": "[QA-FULL] Offset + hex capacity; defaults hr.body_footprint=off hr.hex_capacity=off. Pre BUG-02..07 closed as verify, not checklist ids. No --mark-done. Chunk8 mutations 22/23 KILLED; SURVIVED leave_hex_keeps_offset equivalent because dest pose rewrite zeros offset when capacity off. QA mutations SURVIVED allowlisted C8,C9,G2,R5b. NOT_APPLIED F4,F12,QA-N2. K15 KILLED. GATES-retest-chunk8-2026-12-16T21-20-00Z.json all_green rev=b0235ebb70ce. Perf A/B vs edb1e11 within 20%. A3 clean venv numpy 2.5.5: test_chunk7_aim_drift 12 passed. gui_chunk7 BAD=[]."
+      "last_summary": "QA approved via DONE-2026-12-17T13-48-32Z-chunk8.json"
     },
     {
       "id": 9,
       "slice": 3,
       "title": "friendly fire + stray simple",
-      "status": "pending",
+      "status": "done",
       "z_ids": [
         "Z18",
         "Z30"
       ],
       "done_when": "Z18, Z30 (not Z50)",
       "days": "6–9",
-      "completed_at": null,
-      "retest_id": null,
-      "pytest": null
+      "completed_at": "2026-12-17T13:56:43Z",
+      "retest_id": "chunk9-2026-12-17T13-31-17Z",
+      "pytest": "1878 passed, 7 deselected; GATES all_green=true rev=bb79b55811bf",
+      "last_summary": "QA approved via DONE-2026-12-17T13-48-32Z-chunk9.json"
     },
     {
       "id": 10,
       "slice": 4,
       "title": "Phase 4/5 editor/doors/blast",
-      "status": "pending",
+      "status": "in_progress",
       "z_ids": [
         "Z8"
       ],
