@@ -342,3 +342,277 @@ def test_thirty_degree_move_hits_leaf() -> None:
     )
     assert hit.ok is False
     _ = opening
+
+
+def _wall_door(grid, dist_m: float, *, swing: int = 1, hinge: str = "s0", angle: float = 0.0):
+    cx, cy = axial_to_pixel(2, 2, grid)
+    mpp = meters_per_px(grid)
+    from phoenix_command.session.domains.map_state import GeoDoorLeaf
+
+    opening = GeoOpening(
+        kind="door",
+        s0=0.35,
+        s1=0.65,
+        state="closed",
+        door=GeoDoorLeaf(hinge_at=hinge, swing=swing, angle_deg=angle),
+    )
+    wall = GeoWall(
+        id="gd",
+        points=[
+            (cx + dist_m / mpp, cy - 1.2 / mpp),
+            (cx + dist_m / mpp, cy + 1.2 / mpp),
+        ],
+        openings=[opening],
+    )
+    return layer_with_geometry(walls={"gd": wall}), opening
+
+
+def _crack_engine(layer, grid, *, rules, ac=8.0, ox=0.0, facing=0, stance="standing"):
+    engine, tok, ms = _engine(layer, grid, rules=rules, ac=ac)
+    tok.offset_x = ox
+    tok.facing = facing
+    engine.impulse_combat.token_runtime["t1"].stance = stance
+    return engine, tok, ms
+
+
+def test_crack_refuses_when_leaf_hits_opener() -> None:
+    grid = default_grid()
+    rules_off = {"hr.body_footprint": "on", "hr.door_swing": "off"}
+    rules_block = {"hr.body_footprint": "on", "hr.door_swing": "block"}
+    for rules in (rules_off, rules_block):
+        layer, opening = _wall_door(grid, 0.5, swing=1)
+        engine, tok, ms = _crack_engine(layer, grid, rules=rules)
+        ac = engine.get_runtime("t1").ac_remaining
+        angle = float(opening.door.angle_deg)
+        refused = engine.apply_action("t1", "crack_door", {})
+        assert refused.success is False
+        assert refused.reason_code == "door_swing_blocked"
+        assert engine.get_runtime("t1").ac_remaining == ac
+        assert abs(float(opening.door.angle_deg) - angle) < 1e-9
+        stand = why_not_stand(tok, ms, stance="standing", rules=rules)
+        assert stand.ok
+
+
+def test_crack_ok_when_opener_clear() -> None:
+    from phoenix_command.simulations import map_route
+
+    grid = default_grid()
+    rules = {"hr.body_footprint": "on", "hr.door_swing": "off"}
+    for dist, swing in ((0.5, -1), (0.6, 1)):
+        layer, opening = _wall_door(grid, dist, swing=swing)
+        engine, tok, ms = _crack_engine(layer, grid, rules=rules)
+        done = engine.apply_action("t1", "crack_door", {})
+        assert done.success, done.message
+        map_route.bump_passability_revision()
+        stand = why_not_stand(tok, ms, stance="standing", rules=rules)
+        assert stand.ok
+        assert abs(float(opening.door.angle_deg) - 30.0) < 1e-6
+
+
+def test_crack_edges_hinge_stance_offset_and_walls() -> None:
+    from phoenix_command.simulations import map_route
+
+    grid = default_grid()
+    rules = {"hr.body_footprint": "on", "hr.door_swing": "off"}
+    cases = [
+        (0.45, 1, "s0", 0.0, 0, "standing", False),
+        (0.45, -1, "s0", 0.0, 0, "standing", True),
+        (0.5, 1, "s1", 0.0, 0, "standing", True),
+        (0.5, -1, "s1", 0.0, 0, "standing", False),
+        (0.5, 1, "s0", -0.2, 0, "standing", True),
+        (0.5, 1, "s0", 0.0, 3, "prone", False),
+        (0.5, 1, "s0", 0.0, 0, "kneeling", False),
+        (0.6, 1, "s0", 0.0, 0, "standing", True),
+    ]
+    for dist, swing, hinge, ox, facing, stance, expect_ok in cases:
+        layer, opening = _wall_door(grid, dist, swing=swing, hinge=hinge)
+        engine, tok, ms = _crack_engine(
+            layer, grid, rules=rules, ox=ox, facing=facing, stance=stance
+        )
+        ac = engine.get_runtime("t1").ac_remaining
+        angle = float(opening.door.angle_deg)
+        res = engine.apply_action("t1", "crack_door", {})
+        if expect_ok:
+            assert res.success, (dist, swing, hinge, ox, stance, res.message)
+            map_route.bump_passability_revision()
+            assert why_not_stand(tok, ms, stance=stance, rules=rules).ok
+        else:
+            assert res.success is False
+            assert res.reason_code == "door_swing_blocked"
+            assert engine.get_runtime("t1").ac_remaining == ac
+            assert abs(float(opening.door.angle_deg) - angle) < 1e-9
+
+
+def test_successful_door_actions_keep_opener_standable() -> None:
+    from phoenix_command.simulations import map_route
+
+    grid = default_grid()
+    rules = {"hr.body_footprint": "on", "hr.door_swing": "off"}
+    for action in ("crack_door", "open_door", "kick_open_door"):
+        layer, opening = _wall_door(grid, 0.6, swing=1)
+        engine, tok, ms = _crack_engine(layer, grid, rules=rules, ac=12.0)
+        res = engine.apply_action("t1", action, {})
+        assert res.success, (action, res.message)
+        if action != "crack_door" and opening.state != "open":
+            engine.refill_impulse_ac()
+            res = engine.apply_action("t1", action, {})
+            assert res.success, (action, res.message)
+        map_route.bump_passability_revision()
+        assert why_not_stand(tok, ms, stance="standing", rules=rules).ok
+
+
+def test_open_kick_from_thirty_ignore_opener_leaf() -> None:
+    grid = default_grid()
+    rules = {"hr.body_footprint": "on", "hr.door_swing": "off"}
+    for action in ("open_door", "kick_open_door"):
+        layer, opening = _wall_door(grid, 0.5, swing=1, angle=30.0)
+        engine, tok, ms = _crack_engine(layer, grid, rules=rules, ac=12.0)
+        # Force the 30 deg leaf onto the opener, then finish the door.
+        opening.door.angle_deg = 30.0
+        res = engine.apply_action("t1", action, {})
+        assert res.success, (action, res.message)
+        if opening.state != "open":
+            engine.refill_impulse_ac()
+            res = engine.apply_action("t1", action, {})
+            assert res.success, (action, res.message)
+        assert opening.state == "open"
+
+
+def test_crack_footprint_off_keeps_old_behavior() -> None:
+    grid = default_grid()
+    layer, opening = _wall_door(grid, 0.5, swing=1)
+    engine, _tok, _ms = _crack_engine(
+        layer, grid, rules={"hr.body_footprint": "off", "hr.door_swing": "off"}
+    )
+    res = engine.apply_action("t1", "crack_door", {})
+    assert res.success
+    assert abs(float(opening.door.angle_deg) - 30.0) < 1e-6
+
+
+def test_crack_blocked_by_lists_opener_and_ally() -> None:
+    grid = default_grid()
+    layer, opening = _wall_door(grid, 0.5, swing=1)
+    engine, _tok, _ms = _crack_engine(
+        layer, grid, rules={"hr.body_footprint": "on", "hr.door_swing": "block"}
+    )
+    engine.tokens.placements["t2"] = TokenPlacement(
+        token_id="t2",
+        character_name="Ally",
+        q=2,
+        r=2,
+        layer_id="ground",
+        offset_x=0.35,
+        offset_y=0.15,
+    )
+    engine.characters["Ally"] = _fighter()
+    engine.impulse_combat.token_runtime["t2"] = TokenCombatRuntime(stance="standing")
+    res = engine.apply_action("t1", "crack_door", {})
+    assert res.success is False
+    assert res.reason_code == "door_swing_blocked"
+    assert "t1" in res.blocked_by
+    assert "t2" in res.blocked_by
+    assert abs(float(opening.door.angle_deg)) < 1e-9
+
+
+def test_pending_crack_rechecks_and_refunds_progress() -> None:
+    grid = default_grid()
+    rules = {"hr.body_footprint": "on", "hr.door_swing": "off"}
+    layer, opening = _wall_door(grid, 0.5, swing=1)
+    engine, tok, _ms = _crack_engine(layer, grid, rules=rules, ac=0.5, ox=-0.2)
+    first = engine.apply_action("t1", "crack_door", {})
+    assert first.success
+    rt = engine.get_runtime("t1")
+    assert rt.pending_action_id == "crack_door"
+    progress = float(rt.pending_progress_ac)
+    assert progress > 0
+    tok.offset_x = 0.0
+    engine.refill_impulse_ac()
+    ac_before = float(rt.ac_remaining)
+    done = engine.apply_action("t1", "crack_door", {})
+    assert done.success is False
+    assert done.reason_code == "door_swing_blocked"
+    assert abs(float(opening.door.angle_deg)) < 1e-9
+    # Refund only the AC already sitting in pending_progress_ac.
+    assert abs(float(rt.ac_remaining) - (ac_before + progress)) < 1e-6
+    assert rt.pending_action_id is None
+
+
+def test_crack_complete_recheck_refunds_current_progress(monkeypatch) -> None:
+    from phoenix_command.simulations import map_doors
+
+    grid = default_grid()
+    rules = {"hr.body_footprint": "on", "hr.door_swing": "off"}
+    layer, opening = _wall_door(grid, 0.5, swing=1)
+    engine, tok, _ms = _crack_engine(layer, grid, rules=rules, ac=8.0, ox=-0.2)
+    calls = {"n": 0}
+    real = map_doors.leaf_hits_placement
+
+    def _flip(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return False
+        return True
+
+    monkeypatch.setattr(map_doors, "leaf_hits_placement", _flip)
+    ac = float(engine.get_runtime("t1").ac_remaining)
+    done = engine.apply_action("t1", "crack_door", {})
+    assert done.success is False
+    assert done.reason_code == "door_swing_blocked"
+    assert abs(float(opening.door.angle_deg)) < 1e-9
+    assert abs(float(engine.get_runtime("t1").ac_remaining) - ac) < 1e-6
+    assert engine.get_runtime("t1").pending_action_id is None
+    _ = tok, real
+
+
+def test_leaf_stuck_pose_can_step_clear() -> None:
+    from phoenix_command.geometry.placement import why_not_enter
+    from phoenix_command.simulations import map_route
+    from phoenix_command.simulations.hex_frame import axial_neighbors
+
+    grid = default_grid()
+    rules = {"hr.body_footprint": "on", "hr.door_swing": "off"}
+    layer, opening = _wall_door(grid, 0.5, swing=1)
+    engine, tok, ms = _crack_engine(
+        layer,
+        grid,
+        rules={"hr.body_footprint": "off", "hr.door_swing": "off"},
+    )
+    cracked = engine.apply_action("t1", "crack_door", {})
+    assert cracked.success
+    engine._set_house_rules(rules)
+    map_route.bump_passability_revision()
+    stuck = why_not_stand(tok, ms, stance="standing", rules=rules)
+    assert stuck.ok is False
+    cleared = False
+    for nq, nr, _edge in axial_neighbors(2, 2, "flat"):
+        step = why_not_enter(
+            tok,
+            ms,
+            dest_q=nq,
+            dest_r=nr,
+            dest_offset_x=0.0,
+            dest_offset_y=0.0,
+            stance="standing",
+            rules=rules,
+            revision=map_route.passability_revision(),
+        )
+        if step.ok:
+            cleared = True
+            break
+    assert cleared
+    # A solid wall on the far side still blocks.
+    layer2, _op2 = _wall_door(grid, 0.5, swing=1, angle=30.0)
+    engine2, tok2, ms2 = _crack_engine(layer2, grid, rules=rules)
+    into_wall = why_not_enter(
+        tok2,
+        ms2,
+        dest_q=3,
+        dest_r=2,
+        dest_offset_x=0.0,
+        dest_offset_y=0.0,
+        stance="standing",
+        rules=rules,
+        revision=map_route.passability_revision(),
+    )
+    assert into_wall.ok is False
+    _ = opening

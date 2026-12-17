@@ -203,32 +203,19 @@ def _rotate(vec: Vec2, ang: float) -> Vec2:
     return Vec2(vec.x * ca - vec.y * sa, vec.x * sa + vec.y * ca)
 
 
-def swing_hits_token(
+def _leaf_samples(
     wall: GeoWall,
     opening: GeoOpening,
     map_state: MapState,
-    mover: TokenPlacement,
-    tokens: dict[str, TokenPlacement],
-    runtimes: dict[str, Any] | None,
-    *,
     target_angle: float,
-) -> str | None:
-    """Return token_id of a body inside the swing sector, else None."""
-    from phoenix_command.geometry.body import footprint_polygon_m
-    from phoenix_command.geometry.placement import token_world_position_m
-    from phoenix_command.geometry.primitives import (
-        Polygon,
-        point_in_polygon,
-        segment_intersection,
-    )
-
+) -> list[Segment]:
     leaf = effective_leaf(opening, wall)
     if leaf is None:
-        return None
+        return []
     start = float(leaf.angle_deg)
     end = float(target_angle)
     if abs(end - start) <= 1e-6:
-        return None
+        return []
     steps = max(2, int(math.ceil(abs(end - start) / 5.0)))
     saved = float(leaf.angle_deg)
     samples: list[Segment] = []
@@ -240,10 +227,41 @@ def swing_hits_token(
                 samples.append(seg)
     finally:
         leaf.angle_deg = saved
-        if opening.door is None:
-            # effective_leaf may have returned a throwaway default; nothing to restore
-            pass
+    return samples
 
+
+def _token_hits_segments(
+    tok: TokenPlacement,
+    map_state: MapState,
+    stance: str,
+    samples: list[Segment],
+) -> bool:
+    from phoenix_command.geometry.placement import (
+        _exact_then_eps_hit_segment,
+        _footprint_at,
+        token_world_position_m,
+    )
+
+    if not samples:
+        return False
+    center = token_world_position_m(tok, map_state)
+    poly = _footprint_at(center, int(tok.facing), stance)
+    return any(_exact_then_eps_hit_segment(poly, seg, 1e-4) for seg in samples)
+
+
+def swing_hits_tokens(
+    wall: GeoWall,
+    opening: GeoOpening,
+    map_state: MapState,
+    mover: TokenPlacement,
+    tokens: dict[str, TokenPlacement],
+    runtimes: dict[str, Any] | None,
+    *,
+    target_angle: float,
+) -> list[str]:
+    """Token ids of other bodies inside the swing sector, stable insertion order."""
+    samples = _leaf_samples(wall, opening, map_state, target_angle)
+    hits: list[str] = []
     for tid, tok in tokens.items():
         if tid == mover.token_id:
             continue
@@ -252,23 +270,56 @@ def swing_hits_token(
         stance = "standing"
         if runtimes and tid in runtimes:
             stance = str(getattr(runtimes[tid], "stance", "standing") or "standing")
-        center = token_world_position_m(tok, map_state)
-        from phoenix_command.simulations.hex_frame import facing_to_radians
+        if _token_hits_segments(tok, map_state, stance, samples):
+            hits.append(tid)
+    return hits
 
-        poly = footprint_polygon_m(center, facing_to_radians(int(tok.facing)), stance)
-        polygon = Polygon(tuple(poly))
-        for seg in samples:
-            if segment_intersection(seg, Segment(poly[0], poly[1]), eps=1e-4):
-                return tid
-            for i in range(len(poly)):
-                edge = Segment(poly[i], poly[(i + 1) % len(poly)])
-                if segment_intersection(seg, edge, eps=1e-4) is not None:
-                    return tid
-            if point_in_polygon(seg.a, polygon, eps=1e-4) or point_in_polygon(
-                seg.b, polygon, eps=1e-4
-            ):
-                return tid
-    return None
+
+def swing_hits_token(
+    wall: GeoWall,
+    opening: GeoOpening,
+    map_state: MapState,
+    mover: TokenPlacement,
+    tokens: dict[str, TokenPlacement],
+    runtimes: dict[str, Any] | None,
+    *,
+    target_angle: float,
+) -> str | None:
+    """Return token_id of a body inside the swing sector, else None."""
+    hits = swing_hits_tokens(
+        wall,
+        opening,
+        map_state,
+        mover,
+        tokens,
+        runtimes,
+        target_angle=target_angle,
+    )
+    return hits[0] if hits else None
+
+
+def leaf_hits_placement(
+    wall: GeoWall,
+    opening: GeoOpening,
+    map_state: MapState,
+    placement: TokenPlacement,
+    *,
+    target_angle: float,
+    stance: str,
+) -> bool:
+    """True when the leaf at ``target_angle`` intersects this token's footprint."""
+    leaf = effective_leaf(opening, wall)
+    if leaf is None:
+        return False
+    saved = float(leaf.angle_deg)
+    try:
+        leaf.angle_deg = float(target_angle)
+        seg = leaf_segment_m(wall, opening, map_state)
+    finally:
+        leaf.angle_deg = saved
+    if seg is None:
+        return False
+    return _token_hits_segments(placement, map_state, stance, [seg])
 
 
 def ensure_opening_leaf(opening: GeoOpening, wall: GeoWall) -> GeoDoorLeaf:

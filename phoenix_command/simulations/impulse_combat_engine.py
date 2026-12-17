@@ -657,7 +657,7 @@ class ImpulseCombatEngine:
         total_cost: float,
         args: dict[str, Any],
         *,
-        on_complete: Callable[[TokenCombatRuntime], None],
+        on_complete: Callable[[TokenCombatRuntime], ActionResult | None],
         label: str,
         interrupt_aim: bool = True,
         complete_label: str | None = None,
@@ -677,7 +677,9 @@ class ImpulseCombatEngine:
         if total_cost <= 0:
             if interrupt_aim:
                 self._interrupt_aim_if_needed(rt, action_id)
-            on_complete(rt)
+            failed = self._finish_pending_complete(rt, on_complete(rt))
+            if failed is not None:
+                return failed
             return ActionResult(True, _done_message(0.0), 0.0)
 
         starting = rt.pending_action_id != action_id
@@ -688,7 +690,9 @@ class ImpulseCombatEngine:
 
         remaining = rt.pending_total_cost_ac - rt.pending_progress_ac
         if remaining <= 1e-9:
-            on_complete(rt)
+            failed = self._finish_pending_complete(rt, on_complete(rt))
+            if failed is not None:
+                return failed
             rt.pending_action_id = None
             rt.pending_progress_ac = 0.0
             rt.pending_total_cost_ac = 0.0
@@ -702,7 +706,9 @@ class ImpulseCombatEngine:
         shot_timing.record_ac_spend(rt, spend)
         rt.pending_progress_ac += spend
         if rt.pending_progress_ac + 1e-9 >= rt.pending_total_cost_ac:
-            on_complete(rt)
+            failed = self._finish_pending_complete(rt, on_complete(rt))
+            if failed is not None:
+                return failed
             done_cost = rt.pending_total_cost_ac
             rt.pending_action_id = None
             rt.pending_progress_ac = 0.0
@@ -713,6 +719,27 @@ class ImpulseCombatEngine:
             True,
             f"{label} {rt.pending_progress_ac:.0f}/{rt.pending_total_cost_ac:.0f} AC",
             spend,
+        )
+
+    def _finish_pending_complete(
+        self, rt: TokenCombatRuntime, outcome: ActionResult | None
+    ) -> ActionResult | None:
+        """Abort a completed pending action. Refund pending_progress_ac once."""
+        if outcome is None or outcome.success:
+            return None
+        refund = float(rt.pending_progress_ac)
+        rt.ac_remaining += refund
+        rt.pending_action_id = None
+        rt.pending_progress_ac = 0.0
+        rt.pending_total_cost_ac = 0.0
+        rt.pending_args = {}
+        return ActionResult(
+            False,
+            outcome.message,
+            0.0,
+            warnings=list(outcome.warnings),
+            reason_code=outcome.reason_code,
+            blocked_by=list(outcome.blocked_by),
         )
 
     def _apply_catalog_action(
@@ -2316,12 +2343,12 @@ class ImpulseCombatEngine:
     def _swing_block(
         self, placement: TokenPlacement, geo, target_angle: float
     ) -> ActionResult | None:
-        from phoenix_command.simulations.map_doors import swing_hits_token
+        from phoenix_command.simulations.map_doors import swing_hits_tokens
 
         mode = str(self._house_rules().get("hr.door_swing", "off")).lower()
         if mode not in ("warn", "block"):
             return None
-        hit = swing_hits_token(
+        hits = swing_hits_tokens(
             geo.wall,
             geo.opening,
             self.map_state,
@@ -2330,18 +2357,74 @@ class ImpulseCombatEngine:
             self.impulse_combat.token_runtime,
             target_angle=target_angle,
         )
-        if hit is None:
+        if not hits:
             return None
-        msg = f"Door swing blocked by {hit}"
+        msg = f"Door swing blocked by {', '.join(hits)}"
         if mode == "block":
             return ActionResult(
                 False,
                 msg,
                 0.0,
                 reason_code="door_swing_blocked",
-                blocked_by=[hit, geo.wall_id],
+                blocked_by=[*hits, geo.wall_id],
             )
-        return ActionResult(True, msg, 0.0, warnings=[msg], blocked_by=[hit])
+        return ActionResult(True, msg, 0.0, warnings=[msg], blocked_by=list(hits))
+
+    def _opener_leaf_block(
+        self, placement: TokenPlacement, geo, action_id: str, target_angle: float
+    ) -> ActionResult | None:
+        """Refuse Crack when the final leaf intersects the opener. Open/Kick remove the leaf."""
+        from phoenix_command.geometry.placement import body_footprint_on
+        from phoenix_command.simulations.map_doors import leaf_hits_placement
+
+        if action_id != "crack_door":
+            return None
+        if not body_footprint_on(self._house_rules()):
+            return None
+        rt = self.get_runtime(placement.token_id)
+        if not leaf_hits_placement(
+            geo.wall,
+            geo.opening,
+            self.map_state,
+            placement,
+            target_angle=target_angle,
+            stance=rt.stance,
+        ):
+            return None
+        return ActionResult(
+            False,
+            f"Door swing blocked by {placement.token_id}",
+            0.0,
+            reason_code="door_swing_blocked",
+            blocked_by=[placement.token_id, geo.wall_id],
+        )
+
+    def _door_motion_block(
+        self, placement: TokenPlacement, geo, action_id: str, target_angle: float
+    ) -> tuple[ActionResult | None, list[str]]:
+        body = self._opener_leaf_block(placement, geo, action_id, target_angle)
+        swing = self._swing_block(placement, geo, target_angle)
+        ids: list[str] = []
+        if body is not None:
+            ids.extend(body.blocked_by)
+        if swing is not None and not swing.success:
+            for item in swing.blocked_by:
+                if item not in ids:
+                    ids.append(item)
+        if body is not None or (swing is not None and not swing.success):
+            who = [i for i in ids if i != geo.wall_id]
+            return (
+                ActionResult(
+                    False,
+                    f"Door swing blocked by {', '.join(who)}",
+                    0.0,
+                    reason_code="door_swing_blocked",
+                    blocked_by=ids,
+                ),
+                [],
+            )
+        warn = list(swing.warnings) if swing is not None else []
+        return None, warn
 
     def _apply_open_door(
         self, placement: TokenPlacement, action_id: str
@@ -2377,12 +2460,16 @@ class ImpulseCombatEngine:
             had_door = opening.door is not None
             # Swing samples read opening.door; keep a throwaway leaf only for the check.
             leaf = ensure_opening_leaf(opening, geo.wall)
-            blocked = self._swing_block(placement, geo, target)
-            if blocked is not None and not blocked.success:
+            blocked, warn = self._door_motion_block(
+                placement, geo, action_id, target
+            )
+            if blocked is not None:
                 if not had_door:
                     opening.door = None
+                rt_pending = self.get_runtime(placement.token_id)
+                if rt_pending.pending_action_id == action_id:
+                    return self._finish_pending_complete(rt_pending, blocked) or blocked
                 return blocked
-            warn = blocked.warnings if blocked is not None else []
             leaf = ensure_opening_leaf(opening, geo.wall)
             cost = float(BUILTIN_ACTIONS[action_id].cost)
             name = placement.label or placement.character_name or placement.token_id
@@ -2391,13 +2478,19 @@ class ImpulseCombatEngine:
                 "crack_door": f"{name}: Crack Door",
             }.get(action_id, f"{name}: Open Door")
 
-            def _complete_geo(_rt: TokenCombatRuntime) -> None:
+            def _complete_geo(_rt: TokenCombatRuntime) -> ActionResult | None:
+                again, _warn = self._door_motion_block(
+                    placement, geo, action_id, target
+                )
+                if again is not None:
+                    return again
                 leaf.angle_deg = target
                 if action_id == "crack_door":
                     opening.state = "closed"
                 else:
                     opening.state = "open"
                 map_route.bump_passability_revision()
+                return None
 
             result = self._partial_spend(
                 placement,

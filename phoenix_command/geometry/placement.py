@@ -588,12 +588,33 @@ def why_not_enter(
         return PlaceResult(True)
     world = _world_for(map_state, layer, revision)
     walls = movement_wall_segments(map_state, layer, revision=revision)
+    start_poly = _footprint_at(start, face, stance)
+    start_leaves = {
+        eid
+        for eid, seg in walls
+        if ":leaf:" in eid and _exact_then_eps_hit_segment(start_poly, seg, world.eps_m)
+    }
+    escaping = bool(start_leaves)
     for i in range(steps + 1):
         t = i / steps
         c = Vec2(start.x + (end.x - start.x) * t, start.y + (end.y - start.y) * t)
         poly = _footprint_at(c, face, stance)
-        for eid, seg in walls:
-            if _exact_then_eps_hit_segment(poly, seg, world.eps_m):
+        hits = [
+            eid
+            for eid, seg in walls
+            if _exact_then_eps_hit_segment(poly, seg, world.eps_m)
+        ]
+        if escaping:
+            foreign = [eid for eid in hits if eid not in start_leaves]
+            if foreign:
+                eid = foreign[0]
+                return PlaceResult(
+                    False, "blocked_by_wall", eid, f"blocked by wall {eid}"
+                )
+            if not hits:
+                escaping = False
+        else:
+            for eid in hits:
                 return PlaceResult(
                     False, "blocked_by_wall", eid, f"blocked by wall {eid}"
                 )
