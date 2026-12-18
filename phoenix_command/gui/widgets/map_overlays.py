@@ -63,8 +63,13 @@ class OverlayManager:
         h.route_overlay_items().clear()
         h.target_overlay_items().clear()
         h.geo_draft_items().clear()
-        h.geo_hover_items().clear()
-        h.sweep_overlay_items().clear()
+        # Optional on older OverlayHost stubs (qa-probes-add-tdw5 B8).
+        hover = getattr(h, "geo_hover_items", None)
+        if hover is not None:
+            hover().clear()
+        sweep = getattr(h, "sweep_overlay_items", None)
+        if sweep is not None:
+            sweep().clear()
         h.ruler().drop_scene_refs()
         h.annotations().drop_scene_refs()
         h.clear_gizmo_ref()
@@ -81,8 +86,11 @@ class OverlayManager:
         if h.annotations().painting:
             h.annotations().refresh_preview()
         h.refresh_geo_draft_overlay()
-        if h.should_refresh_geo_hover():
-            h.refresh_geo_hover_overlay()
+        # Optional on older OverlayHost stubs (qa-probes-add-tdw5 B8).
+        should = getattr(h, "should_refresh_geo_hover", None)
+        refresh = getattr(h, "refresh_geo_hover_overlay", None)
+        if should is not None and refresh is not None and should():
+            refresh()
         h.restore_rubber_band()
         if h.in_combat():
             h.refresh_route_overlay()
