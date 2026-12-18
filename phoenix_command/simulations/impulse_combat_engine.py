@@ -731,6 +731,9 @@ class ImpulseCombatEngine:
             return None
         refund = float(rt.pending_progress_ac)
         rt.ac_remaining += refund
+        # Abort must not leave current-impulse spend (MPC timing / r2 probe).
+        spent_now = max(0.0, float(rt.ac_spent_this_impulse))
+        rt.ac_spent_this_impulse = spent_now - min(refund, spent_now)
         rt.pending_action_id = None
         rt.pending_progress_ac = 0.0
         rt.pending_total_cost_ac = 0.0

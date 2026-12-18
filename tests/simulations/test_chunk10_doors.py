@@ -566,13 +566,16 @@ def test_crack_complete_recheck_refunds_current_progress(monkeypatch) -> None:
         return True
 
     monkeypatch.setattr(map_doors, "leaf_hits_placement", _flip)
-    ac = float(engine.get_runtime("t1").ac_remaining)
+    rt = engine.get_runtime("t1")
+    ac = float(rt.ac_remaining)
+    spent0 = float(rt.ac_spent_this_impulse)
     done = engine.apply_action("t1", "crack_door", {})
     assert done.success is False
     assert done.reason_code == "door_swing_blocked"
     assert abs(float(opening.door.angle_deg)) < 1e-9
-    assert abs(float(engine.get_runtime("t1").ac_remaining) - ac) < 1e-6
-    assert engine.get_runtime("t1").pending_action_id is None
+    assert abs(float(rt.ac_remaining) - ac) < 1e-6
+    assert abs(float(rt.ac_spent_this_impulse) - spent0) < 1e-6
+    assert rt.pending_action_id is None
     _ = tok, real
 
 
