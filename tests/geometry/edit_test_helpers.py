@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import Iterator
+from typing import TYPE_CHECKING, Iterator
 
 from phoenix_command.gui.widgets import edit_history as eh
 from phoenix_command.gui.widgets.edit_history import snapshot_layer_dicts
 from phoenix_command.session.domains.map_state import (
+    GeoWall,
     HexCondition,
     LayerStair,
     MapLayer,
+    MapState,
     Obstacle,
     WallSegment,
     geometry_from_dict,
 )
+
+if TYPE_CHECKING:
+    from phoenix_command.gui.widgets.hex_map_view import HexMapView
 
 
 @contextmanager
@@ -60,9 +65,46 @@ def restore_layer_edit(layer: MapLayer, snap: dict) -> None:
         }
 
 
+def geo_edit_view(wall: GeoWall | None = None) -> tuple[HexMapView, MapState]:
+    """Editable HexMapView in GEO_EDIT (keep returned view ref alive for sip)."""
+    from PyQt6.QtWidgets import QApplication
+
+    from phoenix_command.geometry.world import meters_per_px
+    from phoenix_command.gui.widgets.hex_map_modes import EditMode
+    from phoenix_command.gui.widgets.hex_map_view import HexMapView
+    from phoenix_command.session.domains.map_state import GeoOpening
+    from tests.geometry.builders import default_grid, layer_with_geometry
+
+    _ = QApplication.instance() or QApplication([])
+    grid = default_grid()
+    if wall is None:
+        mpp = meters_per_px(grid)
+        length_px = 4.0 / mpp
+        wall = GeoWall(
+            id="w4",
+            points=[(10.0, 40.0), (10.0 + length_px, 40.0)],
+            openings=[
+                GeoOpening(kind="door", s0=1.0 / 4.0, s1=1.9 / 4.0, state="closed")
+            ],
+        )
+    layer = layer_with_geometry(walls={wall.id: wall})
+    ms = MapState(grid=grid, layers=[layer], active_layer_id="ground")
+    from PyQt6 import sip
+
+    view = HexMapView()
+    view.set_map_state(ms)
+    view.set_editable(True)
+    view._set_category(view._category.OBJECTS)
+    view._set_mode(EditMode.GEO_EDIT)
+    # Keep C++ alive after factory return (pytest/sip can drop pyowned otherwise).
+    sip.transferto(view, view)
+    return view, ms
+
+
 __all__ = [
     "temporary_edit_depth",
     "restore_layer_geometry",
     "restore_layer_edit",
     "snapshot_layer_dicts",
+    "geo_edit_view",
 ]

@@ -408,13 +408,13 @@ class HexMapView(QWidget):
                 EditMode.GEO_DOOR,
             ):
                 self._geo_cursor = (pos.x(), pos.y())
+                if (
+                    self._mode == EditMode.GEO_EDIT
+                    and self._geo_edit_vertex is not None
+                    and self._geo_edit_live_points is not None
+                ):
+                    self._geo_edit_drag_to(pos.x(), pos.y())
                 self._refresh_geo_hover_overlay()
-            if (
-                self._mode == EditMode.GEO_EDIT
-                and self._geo_edit_vertex is not None
-                and self._geo_edit_live_points is not None
-            ):
-                self._geo_edit_drag_to(pos.x(), pos.y())
             if (
                 self._mode == EditMode.RULER
                 or self._combat_ruler_armed
@@ -1004,10 +1004,16 @@ class HexMapView(QWidget):
         return self._apply_history_step(DIR_REDO)
 
     def _clear_geo_draft_items(self) -> None:
-        for item in self._geo_draft_items:
-            if item.scene() is self._scene:
-                self._scene.removeItem(item)
-        self._geo_draft_items.clear()
+        from PyQt6 import sip
+
+        try:
+            for item in self._geo_draft_items:
+                if sip.isdeleted(item):
+                    continue
+                if item.scene() is self._scene:
+                    self._scene.removeItem(item)
+        finally:
+            self._geo_draft_items.clear()
 
     def _refresh_geo_draft_overlay(self) -> None:
         self._clear_geo_draft_items()
@@ -1088,10 +1094,16 @@ class HexMapView(QWidget):
             self.map_changed.emit()
 
     def _clear_geo_hover_items(self) -> None:
-        for item in self._geo_hover_items:
-            if item.scene() is self._scene:
-                self._scene.removeItem(item)
-        self._geo_hover_items.clear()
+        from PyQt6 import sip
+
+        try:
+            for item in self._geo_hover_items:
+                if sip.isdeleted(item):
+                    continue
+                if item.scene() is self._scene:
+                    self._scene.removeItem(item)
+        finally:
+            self._geo_hover_items.clear()
 
     def _refresh_geo_hover_overlay(self) -> None:
         """Hover preview for geo tools. Must not call _rebuild_scene."""
@@ -1731,6 +1743,12 @@ class HexMapView(QWidget):
             def geo_draft_items(self):
                 return view._geo_draft_items
 
+            def geo_hover_items(self):
+                return view._geo_hover_items
+
+            def sweep_overlay_items(self):
+                return view._sweep_overlay_items
+
             def ruler(self):
                 return view._ruler
 
@@ -1745,6 +1763,17 @@ class HexMapView(QWidget):
 
             def refresh_geo_draft_overlay(self) -> None:
                 view._refresh_geo_draft_overlay()
+
+            def should_refresh_geo_hover(self) -> bool:
+                return view._mode in (
+                    EditMode.GEO_EDIT,
+                    EditMode.GEO_DOOR,
+                    EditMode.GEO_POLY,
+                    EditMode.GEO_PRESET,
+                ) and view._geo_cursor is not None
+
+            def refresh_geo_hover_overlay(self) -> None:
+                view._refresh_geo_hover_overlay()
 
             def restore_rubber_band(self) -> None:
                 view._ix.restore_rubber_band()

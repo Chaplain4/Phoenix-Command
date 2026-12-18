@@ -16,6 +16,10 @@ class OverlayHost(Protocol):
 
     def geo_draft_items(self) -> list: ...
 
+    def geo_hover_items(self) -> list: ...
+
+    def sweep_overlay_items(self) -> list: ...
+
     def ruler(self) -> Any: ...
 
     def annotations(self) -> Any: ...
@@ -25,6 +29,10 @@ class OverlayHost(Protocol):
     def on_scene_rebuilt_ix(self) -> None: ...
 
     def refresh_geo_draft_overlay(self) -> None: ...
+
+    def should_refresh_geo_hover(self) -> bool: ...
+
+    def refresh_geo_hover_overlay(self) -> None: ...
 
     def restore_rubber_band(self) -> None: ...
 
@@ -55,6 +63,8 @@ class OverlayManager:
         h.route_overlay_items().clear()
         h.target_overlay_items().clear()
         h.geo_draft_items().clear()
+        h.geo_hover_items().clear()
+        h.sweep_overlay_items().clear()
         h.ruler().drop_scene_refs()
         h.annotations().drop_scene_refs()
         h.clear_gizmo_ref()
@@ -71,6 +81,8 @@ class OverlayManager:
         if h.annotations().painting:
             h.annotations().refresh_preview()
         h.refresh_geo_draft_overlay()
+        if h.should_refresh_geo_hover():
+            h.refresh_geo_hover_overlay()
         h.restore_rubber_band()
         if h.in_combat():
             h.refresh_route_overlay()
