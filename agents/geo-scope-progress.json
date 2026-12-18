@@ -1,7 +1,7 @@
 {
   "scope": "free-geometry + aim-drift",
   "plan": ".cursor/plans/geo_slice1_chunks_19ee02f3.plan.md",
-  "updated_at": "2026-12-18T11:19:23Z",
+  "updated_at": "2026-12-18T13:13:16Z",
   "notes": "C1+C2+C3 done. TECHDEBT (id 11) done. C4 / chunk 10 in_qa.",
   "chunks": [
     {
@@ -178,7 +178,7 @@
       "id": 10,
       "slice": 4,
       "title": "Phase 4/5 editor/doors/blast",
-      "status": "in_qa",
+      "status": "in_progress",
       "z_ids": [
         "Z8"
       ],
@@ -187,7 +187,7 @@
       "completed_at": null,
       "retest_id": "chunk10-2026-12-18T11-19-23Z",
       "pytest": "1953 passed, 7 deselected; GATES all_green=true rev=e47a6fe10d8c",
-      "last_summary": "[QA-FULL] FAIL Z8 r2 closed: BUG-2026-12-18-01 editor geo hover after rebuild. OverlayManager.drop_refs clears _geo_hover_items; redraw gated to GEO_EDIT/DOOR/POLY/PRESET; sip-safe hover/draft clear; MouseMove cursor then drag then hover. Poly/undo/redo tests send QKeyEvent then MouseMove via eventFilter; live sip hover count. Pre/GATES: OverlayManager hover hooks optional for TDW5 Stub; pending abort restores ac_spent_this_impulse so auto-discovered probe_chunk10_r2 is bad=0. GATES-retest-chunk10-2026-12-18T12-21-57Z.json all_green=true rev=e47a6fe10d8c. pytest 1953 passed, 7 deselected. probe_chunk10 ok=87 bad=0. probe_chunk10_r2 ok=50 bad=0. repro_hover RESULT errors: 0. Hover mutations 4/4 KILLED. QA mutations killed=87 survived=0 not_applied=3. Perf A/B vs 084919b: rebuild +5.7%, erase30 +10.4%, undo +2.4%, brush25 +8.3%. No --mark-done."
+      "last_summary": "BUG-2026-12-18-02 guest impulse_combat frozen on full_state"
     },
     {
       "id": 11,

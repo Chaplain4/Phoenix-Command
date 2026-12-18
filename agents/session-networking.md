@@ -21,6 +21,8 @@ MainWindow (guest)
   └── GameStateBridge.apply_to_window() (read-only characters/combat menu; map combat for owned tokens)
 ```
 
+`MainWindow._combat_engine()` builds the impulse engine from **view** tokens and `impulse_combat` only. It does not write `bridge.state`. Guest `apply_to_window` can therefore apply host `impulse_combat` after `set_token_state` refreshes the combat bar (providers used to copy the guest’s old IC over the incoming snapshot). Host/solo mutate paths copy view → bridge with `_sync_combat_bridge_from_view()` before reading `bridge.state.impulse_combat` / `tokens`. Guest UI providers and hint/preview reads never sync. Host publish still uses `capture_from_window`.
+
 **Signaling** (kilobytes SDP via Discord) is separate from **game data** (JSON `GameState` over P2P data channel).
 
 **Threading rule:** aiortc callbacks run on the WebRTC worker thread. They must only `emit` Qt signals; handlers that touch widgets are connected with `QueuedConnection` (see `message_received` on host/guest).

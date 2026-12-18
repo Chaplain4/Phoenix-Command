@@ -87,7 +87,7 @@ PhoenixCommand/
 
 | File | Description |
 |------|-------------|
-| `main_window.py` | Shell UI; session host/guest; character CRUD (add/edit/remove); `_notify_game_state_changed()` |
+| `main_window.py` | Shell UI; session host/guest; character CRUD (add/edit/remove); `_notify_game_state_changed()`. `_combat_engine()` reads view tokens/IC only; host/solo mutate paths sync view→bridge via `_sync_combat_bridge_from_view()` |
 | `dialogs/session_dialog.py` | Host/Join session — Discord invite/answer; host multi-guest slots |
 | `dialogs/character_dialog.py` | Create/edit character (manual, random, template) |
 | `dialogs/equipment_dialog.py` | Browse `item_database`, add/remove gear |

@@ -1147,12 +1147,16 @@ class MainWindow(QMainWindow):
             return
         if action == "cancel_shot":
             # Idempotent: Confirm / prior cancel already cleared preview — do not nack.
+            self._sync_combat_bridge_from_view()
             if not self._game_bridge.state.impulse_combat.shot_preview:
                 return
             if not self._can_edit_preview(player_id):
                 self._send_nack(player_id, intent_id, "Cannot cancel this shot preview")
                 return
             self._game_bridge.state.impulse_combat.shot_preview = None
+            self.hex_map_view.set_impulse_combat_state(
+                self._game_bridge.state.impulse_combat, rebuild=False
+            )
             self._notify_game_state_changed(domain="impulse_combat", immediate=True)
             return
         if action == "abandon_pending":
@@ -1534,10 +1538,9 @@ class MainWindow(QMainWindow):
         return live
 
     def _combat_engine(self) -> ImpulseCombatEngine:
+        """Build the combat engine from live view tokens/IC. Does not write the bridge."""
         tokens = self.hex_map_view.get_token_state()
         ic = self.hex_map_view.get_impulse_combat_state()
-        self._game_bridge.state.tokens = tokens
-        self._game_bridge.state.impulse_combat = ic
         engine = ImpulseCombatEngine(
             ic,
             tokens,
@@ -1546,6 +1549,19 @@ class MainWindow(QMainWindow):
         )
         engine._set_house_rules(dict(self._game_bridge.state.meta.house_rules))
         return engine
+
+    def _sync_combat_bridge_from_view(self) -> None:
+        """Copy live view tokens/IC onto the bridge (host/solo mutate paths)."""
+        try:
+            view = self.hex_map_view
+        except (RuntimeError, AttributeError):
+            return
+        get_tokens = getattr(view, "get_token_state", None)
+        get_ic = getattr(view, "get_impulse_combat_state", None)
+        if not callable(get_tokens) or not callable(get_ic):
+            return
+        self._game_bridge.state.tokens = get_tokens()
+        self._game_bridge.state.impulse_combat = get_ic()
 
     def _token_available_actions(self, token_id: str):
         actions = self._combat_engine().available_actions(token_id)
@@ -1571,9 +1587,11 @@ class MainWindow(QMainWindow):
         player_id: str,
         is_host: bool,
     ):
+        self._sync_combat_bridge_from_view()
         engine = self._combat_engine()
         result = engine.apply_action(token_id, action, args, player_id, is_host)
         if result.success:
+            self._sync_combat_bridge_from_view()
             self.hex_map_view.set_impulse_combat_state(
                 self._game_bridge.state.impulse_combat, rebuild=False
             )
@@ -1940,10 +1958,12 @@ class MainWindow(QMainWindow):
     def _on_advance_impulse(self) -> None:
         if not self._is_combat_authority():
             return
+        self._sync_combat_bridge_from_view()
         # §5.7: resolve all same-impulse queued fires in ascending MPC order at end of impulse.
         self._drain_impulse_fire_queue(interactive=True)
         engine = self._combat_engine()
         due_proj, due_grenades, wound_logs = engine.advance_impulse()
+        self._sync_combat_bridge_from_view()
         ic = self._game_bridge.state.impulse_combat
         self.hex_map_view.set_impulse_combat_state(ic, rebuild=False)
         for line in wound_logs:
@@ -2190,7 +2210,7 @@ class MainWindow(QMainWindow):
         )
         if not preview:
             return False, err
-        self._game_bridge.state.impulse_combat = self.hex_map_view.get_impulse_combat_state()
+        self._sync_combat_bridge_from_view()
         self._game_bridge.state.impulse_combat.shot_preview = preview
         self.hex_map_view.set_impulse_combat_state(
             self._game_bridge.state.impulse_combat, rebuild=False
@@ -2209,6 +2229,7 @@ class MainWindow(QMainWindow):
 
     def _host_update_shot_preview(self, preview_data: dict, player_id: str):
         from phoenix_command.session.domains.impulse_combat_state import PendingShotPreview
+        self._sync_combat_bridge_from_view()
         if not self._can_edit_preview(player_id):
             return False, "Cannot edit preview"
         if isinstance(preview_data, PendingShotPreview):
@@ -2224,6 +2245,7 @@ class MainWindow(QMainWindow):
         return True, ""
 
     def _host_confirm_shot(self, player_id: str, args: dict | None = None):
+        self._sync_combat_bridge_from_view()
         if not self._can_edit_preview(player_id):
             return False, "Cannot confirm shot", ""
         preview = self._game_bridge.state.impulse_combat.shot_preview
@@ -2329,6 +2351,7 @@ class MainWindow(QMainWindow):
         if err:
             return False, err
 
+        self._sync_combat_bridge_from_view()
         ic = self._game_bridge.state.impulse_combat
         shooter_rt = ic.token_runtime.get(preview.shooter_token_id, TokenCombatRuntime())
         from phoenix_command.simulations.map_wounds import can_fire_weapon
@@ -2541,6 +2564,7 @@ class MainWindow(QMainWindow):
         from phoenix_command.simulations.map_fire_dispatch import explosive_result_to_dict
 
         preview = PendingShotPreview.from_dict(pf.preview_snapshot)
+        self._sync_combat_bridge_from_view()
         ic = self._game_bridge.state.impulse_combat
         shooter_rt = ic.token_runtime.get(pf.shooter_token_id)
         cancel, reason, alm_penalty = impulse_fire_queue.resolve_mpc_fire_gate(
@@ -3196,6 +3220,7 @@ class MainWindow(QMainWindow):
                 self._p2p_guest.send_message(intent_c)
             self.statusBar().showMessage("Guest: shot submitted — waiting for host")
             return
+        self._sync_combat_bridge_from_view()
         self._game_bridge.state.impulse_combat.shot_preview = preview
         preview = self._re_enrich_shot_preview(preview)
         ok, msg = self._execute_confirmed_preview(
@@ -3206,6 +3231,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(fail)
             self.combat_log.append_system(fail)
             preview.status = "open"
+            self._sync_combat_bridge_from_view()
             self._game_bridge.state.impulse_combat.shot_preview = preview
             if self._shot_preview_dialog is not None:
                 self._shot_preview_dialog.reject_confirm_keep_open(msg)
@@ -3230,6 +3256,7 @@ class MainWindow(QMainWindow):
                 self._p2p_guest.send_message(intent)
             self._shot_preview_dialog = None
             return
+        self._sync_combat_bridge_from_view()
         self._game_bridge.state.impulse_combat.shot_preview = None
         self.hex_map_view.set_impulse_combat_state(
             self._game_bridge.state.impulse_combat, rebuild=False
@@ -3241,6 +3268,7 @@ class MainWindow(QMainWindow):
         if not self._is_combat_authority():
             return
         # Sync bridge ← view first so refill mutates the same ImpulseCombatState
+        self._sync_combat_bridge_from_view()
         engine = self._combat_engine()
         ic = self._game_bridge.state.impulse_combat
         ic.map_mode = mode
