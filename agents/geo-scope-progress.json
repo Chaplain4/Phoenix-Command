@@ -1,7 +1,7 @@
 {
   "scope": "free-geometry + aim-drift",
   "plan": ".cursor/plans/geo_slice1_chunks_19ee02f3.plan.md",
-  "updated_at": "2026-12-17T21:13:16Z",
+  "updated_at": "2026-12-18T11:19:23Z",
   "notes": "C1+C2+C3 done. TECHDEBT (id 11) done. C4 / chunk 10 in_qa.",
   "chunks": [
     {
@@ -185,9 +185,9 @@
       "done_when": "Z8 / later editor phases",
       "days": "later",
       "completed_at": null,
-      "retest_id": "chunk10-2026-12-17T21-13-16Z",
-      "pytest": "1945 passed, 7 deselected; GATES all_green=true rev=084919b43557",
-      "last_summary": "[QA-FULL] FAIL Z8 closed: BUG-02 Crack leaf vs opener (pending refund + NACK), BUG-03 fuse review live environment unless GM changed it, BUG-04 route climb +2 from simulated pose. Pre: legacy door not materialized, guest warn log, shorten-past-opening reject. GATES-retest-chunk10-2026-12-17T19-19-11Z.json all_green=true rev=084919b43557. pytest 1945 passed, 7 deselected. probe_chunk10 ok=87 bad=0. FAIL Z8 mutations 16/16 KILLED. QA mutations killed=88 survived=0 (allowlisted C8,C9,G2,R5b) not_applied=3 (F4,F12,QA-N2). Perf A/B vs c9f0999: rebuild -4.6%, erase30 +0.6%, undo -1.6%, brush25 +7.7%. SYNC-chunk10-2026-12-17T19-19-11Z.{bundle,tar.gz,sha256}. No --mark-done."
+      "retest_id": "chunk10-2026-12-18T11-19-23Z",
+      "pytest": "1953 passed, 7 deselected; GATES all_green=true rev=e47a6fe10d8c",
+      "last_summary": "[QA-FULL] FAIL Z8 r2 closed: BUG-2026-12-18-01 editor geo hover after rebuild. OverlayManager.drop_refs clears _geo_hover_items; redraw gated to GEO_EDIT/DOOR/POLY/PRESET; sip-safe hover/draft clear; MouseMove cursor then drag then hover. Poly/undo/redo tests send QKeyEvent then MouseMove via eventFilter; live sip hover count. Pre/GATES: OverlayManager hover hooks optional for TDW5 Stub; pending abort restores ac_spent_this_impulse so auto-discovered probe_chunk10_r2 is bad=0. GATES-retest-chunk10-2026-12-18T12-21-57Z.json all_green=true rev=e47a6fe10d8c. pytest 1953 passed, 7 deselected. probe_chunk10 ok=87 bad=0. probe_chunk10_r2 ok=50 bad=0. repro_hover RESULT errors: 0. Hover mutations 4/4 KILLED. QA mutations killed=87 survived=0 not_applied=3. Perf A/B vs 084919b: rebuild +5.7%, erase30 +10.4%, undo +2.4%, brush25 +8.3%. No --mark-done."
     },
     {
       "id": 11,
