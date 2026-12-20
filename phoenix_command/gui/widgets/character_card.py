@@ -5,6 +5,8 @@ from PyQt6.QtCore import Qt, QMimeData
 from PyQt6.QtGui import QDrag
 from phoenix_command.models.character import Character
 
+from phoenix_command.gui.i18n import tr
+
 
 class CharacterCard(QFrame):
     """Compact character card with drag support."""
@@ -26,13 +28,13 @@ class CharacterCard(QFrame):
         name_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(name_label)
         
-        pd_label = QLabel(f"PD: {self.character.physical_damage_total}")
+        pd_label = QLabel(tr('PD: {v1}', v1=self.character.physical_damage_total))
         pd_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(pd_label)
         
-        status = "Healthy"
+        status = tr("Healthy")
         if self.character.physical_damage_total > 0:
-            status = "Wounded"
+            status = tr("Wounded")
         status_label = QLabel(status)
         status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(status_label)

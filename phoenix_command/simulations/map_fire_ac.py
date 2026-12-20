@@ -182,10 +182,24 @@ def sync_preview_from_plan(
         if SituationStanceModifier4B.FIRING_PISTOL_WITH_ONE_HAND in plan.ready_alm_mods:
             note = "Pistol one-hand ready (Table 4B)"
         if note not in " ".join(preview.notes):
-            preview.notes = list(preview.notes) + [note]
+            from phoenix_command.simulations.note_keys import append_keyed_note
+
+            notes = list(preview.notes)
+            keys = list(preview.note_keys or [])
+            append_keyed_note(notes, keys, note)
+            preview.notes = notes
+            preview.note_keys = keys
     aim_note = f"Aim time {plan.effective_aim_time}"
     if aim_note not in " ".join(preview.notes):
-        preview.notes = list(preview.notes) + [aim_note]
+        from phoenix_command.simulations.note_keys import append_keyed_note
+
+        notes = list(preview.notes)
+        keys = list(preview.note_keys or [])
+        append_keyed_note(
+            notes, keys, "Aim time {aim_ac}", aim_ac=plan.effective_aim_time
+        )
+        preview.notes = notes
+        preview.note_keys = keys
 
 
 def _owed_ac(rt: TokenCombatRuntime) -> float:

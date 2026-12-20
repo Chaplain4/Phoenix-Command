@@ -6,6 +6,8 @@ from phoenix_command.models.character import Character
 from phoenix_command.gui.widgets.character_card import CharacterCard
 
 
+from phoenix_command.gui.i18n import tr
+
 class DropZone(QWidget):
     """Drop zone for character cards."""
     
@@ -19,7 +21,7 @@ class DropZone(QWidget):
         self.setStyleSheet("background-color: #f0f0f0; border: 2px dashed #999;")
         
         self.layout = QVBoxLayout(self)
-        self.placeholder = QLabel("Drop character here")
+        self.placeholder = QLabel(tr("Drop character here"))
         self.placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.layout.addWidget(self.placeholder)
     
@@ -91,16 +93,16 @@ class CombatZoneWidget(QWidget):
     def _setup_ui(self):
         layout = QVBoxLayout(self)
         
-        shooter_label = QLabel("Shooter:")
-        shooter_label.setStyleSheet("font-weight: bold; font-size: 12px;")
-        layout.addWidget(shooter_label)
+        self._shooter_label = QLabel(tr("Shooter:"))
+        self._shooter_label.setStyleSheet("font-weight: bold; font-size: 12px;")
+        layout.addWidget(self._shooter_label)
         
         self.shooter_zone = DropZone()
         layout.addWidget(self.shooter_zone)
         
-        targets_label = QLabel("Targets:")
-        targets_label.setStyleSheet("font-weight: bold; font-size: 12px;")
-        layout.addWidget(targets_label)
+        self._targets_label = QLabel(tr("Targets:"))
+        self._targets_label.setStyleSheet("font-weight: bold; font-size: 12px;")
+        layout.addWidget(self._targets_label)
         
         self.targets_layout = QHBoxLayout()
         self.target_zones = []
@@ -109,16 +111,25 @@ class CombatZoneWidget(QWidget):
         layout.addLayout(self.targets_layout)
         
         buttons_layout = QHBoxLayout()
-        self.simulate_btn = QPushButton("Simulate")
+        self.simulate_btn = QPushButton(tr("Simulate"))
         self.simulate_btn.clicked.connect(self._simulate)
         buttons_layout.addWidget(self.simulate_btn)
-        self.clear_btn = QPushButton("Clear All")
+        self.clear_btn = QPushButton(tr("Clear All"))
         self.clear_btn.clicked.connect(self.clear_all)
         buttons_layout.addWidget(self.clear_btn)
         buttons_layout.addStretch()
         layout.addLayout(buttons_layout)
         
         layout.addStretch()
+
+    def retranslate(self) -> None:
+        self._shooter_label.setText(tr("Shooter:"))
+        self._targets_label.setText(tr("Targets:"))
+        self.simulate_btn.setText(tr("Simulate"))
+        self.clear_btn.setText(tr("Clear All"))
+        self.shooter_zone.placeholder.setText(tr("Drop character here"))
+        for zone in self.target_zones:
+            zone.placeholder.setText(tr("Drop character here"))
 
     def set_actions_enabled(self, enabled: bool) -> None:
         """Gate Simulate/Clear when running as a network guest."""
@@ -134,15 +145,16 @@ class CombatZoneWidget(QWidget):
         targets = self.get_targets()
         
         if not shooter:
-            QMessageBox.warning(self, "No Shooter", "Please select a shooter")
+            QMessageBox.warning(self, tr("No Shooter"), tr("Please select a shooter"))
             return
         
         if not targets:
-            QMessageBox.warning(self, "No Targets", "Please select at least one target")
+            QMessageBox.warning(self, tr("No Targets"), tr("Please select at least one target"))
             return
         
         menu = QMenu(self)
-        menu.addAction("Single Shot")
+        single = menu.addAction(tr("Single Shot"))
+        single.setData("single_shot")
         
         has_3rb = False
         has_burst = False
@@ -157,25 +169,29 @@ class CombatZoneWidget(QWidget):
                 has_grenade = True
 
         if has_3rb:
-            menu.addAction("Three Round Burst")
+            three = menu.addAction(tr("Three Round Burst"))
+            three.setData("three_round_burst")
         if has_burst:
-            menu.addAction("Burst Fire")
+            burst = menu.addAction(tr("Burst Fire"))
+            burst.setData("burst_fire")
         if has_grenade:
             menu.addSeparator()
-            menu.addAction("Thrown Grenade")
+            grenade = menu.addAction(tr("Thrown Grenade"))
+            grenade.setData("thrown_grenade")
 
         action = menu.exec(QCursor.pos())
         if not action:
             return
         
         main_window = self.window()
-        if action.text() == "Single Shot" and hasattr(main_window, '_single_shot'):
+        kind = action.data()
+        if kind == "single_shot" and hasattr(main_window, '_single_shot'):
             main_window._single_shot()
-        elif action.text() == "Three Round Burst" and hasattr(main_window, '_three_round_burst'):
+        elif kind == "three_round_burst" and hasattr(main_window, '_three_round_burst'):
             main_window._three_round_burst()
-        elif action.text() == "Burst Fire" and hasattr(main_window, '_burst_fire'):
+        elif kind == "burst_fire" and hasattr(main_window, '_burst_fire'):
             main_window._burst_fire()
-        elif action.text() == "Thrown Grenade" and hasattr(main_window, '_thrown_grenade'):
+        elif kind == "thrown_grenade" and hasattr(main_window, '_thrown_grenade'):
             main_window._thrown_grenade()
 
     def remove_character(self, name: str) -> None:

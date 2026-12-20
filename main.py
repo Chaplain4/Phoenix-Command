@@ -67,6 +67,9 @@ def main():
     if not icon.isNull():
         app.setWindowIcon(icon)
     _apply_light_theme(app)
+    from phoenix_command.gui.app_settings import apply_saved_ui_language
+
+    apply_saved_ui_language()
 
     window = MainWindow()
     window.show()

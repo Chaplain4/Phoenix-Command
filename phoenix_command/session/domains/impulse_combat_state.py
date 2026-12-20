@@ -386,6 +386,7 @@ class PendingShotPreview:
     selected_exposure: str = "STANDING_EXPOSED"
     tof_impulses: int = 0
     notes: list[str] = field(default_factory=list)
+    note_keys: list[dict] = field(default_factory=list)
     shooter_speed: float = 0.0
     target_speed: float = 0.0
     is_front: bool = True
@@ -400,6 +401,7 @@ class PendingShotPreview:
     per_target: dict[str, dict] = field(default_factory=dict)
     fire_kind: str = "single"  # single|burst|shotgun|shotgun_burst|3rb|grenade|agl|explosive
     cover_notes: list[str] = field(default_factory=list)
+    cover_note_keys: list[dict] = field(default_factory=list)
     manual_cover_pf: float | None = None
     estimated_cover_pf: float = 0.0
     free_action: bool = False  # §9.1 free snap / toss
@@ -437,6 +439,7 @@ class PendingShotPreview:
             "selected_exposure": self.selected_exposure,
             "tof_impulses": self.tof_impulses,
             "notes": list(self.notes),
+            **({"note_keys": [dict(row) for row in self.note_keys]} if self.note_keys else {}),
             "shooter_speed": self.shooter_speed,
             "target_speed": self.target_speed,
             "is_front": self.is_front,
@@ -452,6 +455,11 @@ class PendingShotPreview:
             "per_target": dict(self.per_target),
             "fire_kind": self.fire_kind,
             "cover_notes": list(self.cover_notes),
+            **(
+                {"cover_note_keys": [dict(row) for row in self.cover_note_keys]}
+                if self.cover_note_keys
+                else {}
+            ),
             "manual_cover_pf": self.manual_cover_pf,
             "estimated_cover_pf": self.estimated_cover_pf,
             "free_action": self.free_action,
@@ -492,6 +500,12 @@ class PendingShotPreview:
             selected_exposure=data.get("selected_exposure", "STANDING_EXPOSED"),
             tof_impulses=int(data.get("tof_impulses", 0)),
             notes=list(data.get("notes", [])),
+            note_keys=[dict(row) for row in (data.get("note_keys") or []) if isinstance(row, dict)],
+            cover_note_keys=[
+                dict(row)
+                for row in (data.get("cover_note_keys") or [])
+                if isinstance(row, dict)
+            ],
             shooter_speed=float(data.get("shooter_speed", 0.0)),
             target_speed=float(data.get("target_speed", 0.0)),
             is_front=bool(data.get("is_front", True)),

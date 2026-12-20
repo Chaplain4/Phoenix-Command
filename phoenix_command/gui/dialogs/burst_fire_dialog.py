@@ -14,13 +14,16 @@ from phoenix_command.simulations.combat_simulator import CombatSimulator, Target
 from phoenix_command.simulations.combat_simulator_probabilities import CombatSimulatorProbabilities
 
 
+from phoenix_command.gui.i18n import tr
+from phoenix_command.gui.i18n_widgets import add_enum_list_item
+
 class BurstFireDialog(QDialog):
     """Dialog for burst fire simulation."""
 
     def __init__(self, characters: list[Character], parent=None):
         super().__init__(parent)
         self.characters = characters
-        self.setWindowTitle("Burst Fire")
+        self.setWindowTitle(tr("Burst Fire"))
         self.setMinimumSize(750, 650)
         self.current_step = 0
         self.selected_targets = []
@@ -46,15 +49,15 @@ class BurstFireDialog(QDialog):
         self.stack.addWidget(self._create_results_step())       # Step 5: Results
 
         nav_layout = QHBoxLayout()
-        self.prev_btn = QPushButton("Previous")
+        self.prev_btn = QPushButton(tr("Previous"))
         self.prev_btn.clicked.connect(self._previous_step)
         self.prev_btn.setEnabled(False)
-        self.next_btn = QPushButton("Next")
+        self.next_btn = QPushButton(tr("Next"))
         self.next_btn.clicked.connect(self._next_step)
-        self.simulate_btn = QPushButton("Simulate")
+        self.simulate_btn = QPushButton(tr("Simulate"))
         self.simulate_btn.clicked.connect(self._simulate)
         self.simulate_btn.setVisible(False)
-        self.close_btn = QPushButton("Close")
+        self.close_btn = QPushButton(tr("Close"))
         self.close_btn.clicked.connect(self.accept)
 
         nav_layout.addWidget(self.prev_btn)
@@ -72,32 +75,32 @@ class BurstFireDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        shooter_group = QGroupBox("Shooter")
+        shooter_group = QGroupBox(tr("Shooter"))
         shooter_layout = QFormLayout()
         self.shooter_combo = QComboBox()
         for char in self.characters:
             self.shooter_combo.addItem(char.name, char)
         self.shooter_combo.currentIndexChanged.connect(self._on_shooter_changed)
-        shooter_layout.addRow("Character:", self.shooter_combo)
+        shooter_layout.addRow(tr("Character:"), self.shooter_combo)
         shooter_group.setLayout(shooter_layout)
         layout.addWidget(shooter_group)
 
-        weapon_group = QGroupBox("Weapon (Full Auto capable)")
+        weapon_group = QGroupBox(tr("Weapon (Full Auto capable)"))
         weapon_layout = QFormLayout()
         self.weapon_combo = QComboBox()
         self.weapon_combo.currentIndexChanged.connect(self._on_weapon_changed)
-        weapon_layout.addRow("Weapon:", self.weapon_combo)
+        weapon_layout.addRow(tr("Weapon:"), self.weapon_combo)
 
         self.weapon_info_label = QLabel()
         self.weapon_info_label.setWordWrap(True)
-        weapon_layout.addRow("Info:", self.weapon_info_label)
+        weapon_layout.addRow(tr("Info:"), self.weapon_info_label)
         weapon_group.setLayout(weapon_layout)
         layout.addWidget(weapon_group)
 
-        ammo_group = QGroupBox("Ammunition")
+        ammo_group = QGroupBox(tr("Ammunition"))
         ammo_layout = QFormLayout()
         self.ammo_combo = QComboBox()
-        ammo_layout.addRow("Ammo:", self.ammo_combo)
+        ammo_layout.addRow(tr("Ammo:"), self.ammo_combo)
         ammo_group.setLayout(ammo_layout)
         layout.addWidget(ammo_group)
 
@@ -109,53 +112,53 @@ class BurstFireDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        common_group = QGroupBox("Common Parameters (Shooter)")
+        common_group = QGroupBox(tr("Common Parameters (Shooter)"))
         common_layout = QFormLayout()
 
         self.common_aim_spin = QSpinBox()
         self.common_aim_spin.setRange(0, 20)
         self.common_aim_spin.setValue(2)
-        common_layout.addRow("Aim Time (AC):", self.common_aim_spin)
+        common_layout.addRow(tr("Aim Time (AC):"), self.common_aim_spin)
 
         self.continuous_burst_spin = QSpinBox()
         self.continuous_burst_spin.setRange(0, 10)
         self.continuous_burst_spin.setValue(0)
-        self.continuous_burst_spin.setToolTip("Number of impulses of continuous burst fire (SAB penalty)")
-        common_layout.addRow("Continuous Burst Impulses:", self.continuous_burst_spin)
+        self.continuous_burst_spin.setToolTip(tr("Number of impulses of continuous burst fire (SAB penalty)"))
+        common_layout.addRow(tr("Continuous Burst Impulses:"), self.continuous_burst_spin)
 
         common_group.setLayout(common_layout)
         layout.addWidget(common_group)
 
-        stance_group = QGroupBox("Situation & Stance Modifiers")
+        stance_group = QGroupBox(tr("Situation & Stance Modifiers"))
         stance_layout = QVBoxLayout()
-        stance_layout.addWidget(QLabel("Select all applicable modifiers:"))
+        stance_layout.addWidget(QLabel(tr("Select all applicable modifiers:")))
         self.common_stance_list = QListWidget()
         self.common_stance_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         for stance in SituationStanceModifier4B:
-            self.common_stance_list.addItem(stance.name)
+            add_enum_list_item(self.common_stance_list, stance.name)
         stance_layout.addWidget(self.common_stance_list)
         stance_group.setLayout(stance_layout)
         layout.addWidget(stance_group)
 
-        vis_group = QGroupBox("Visibility Modifiers")
+        vis_group = QGroupBox(tr("Visibility Modifiers"))
         vis_layout = QVBoxLayout()
         self.common_vis_list = QListWidget()
         self.common_vis_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         for vis in VisibilityModifier4C:
-            self.common_vis_list.addItem(vis.name)
+            add_enum_list_item(self.common_vis_list, vis.name)
         vis_layout.addWidget(self.common_vis_list)
         vis_group.setLayout(vis_layout)
         layout.addWidget(vis_group)
 
-        move_group = QGroupBox("Shooter Movement")
+        move_group = QGroupBox(tr("Shooter Movement"))
         move_layout = QFormLayout()
         self.common_shooter_speed_spin = QSpinBox()
         self.common_shooter_speed_spin.setRange(0, 20)
         self.common_shooter_speed_spin.setValue(0)
-        move_layout.addRow("Shooter Speed (hex/imp):", self.common_shooter_speed_spin)
+        move_layout.addRow(tr("Shooter Speed (hex/imp):"), self.common_shooter_speed_spin)
 
         self.common_shooter_duck_check = QCheckBox()
-        move_layout.addRow("Shooter Reflexive Duck:", self.common_shooter_duck_check)
+        move_layout.addRow(tr("Shooter Reflexive Duck:"), self.common_shooter_duck_check)
         move_group.setLayout(move_layout)
         layout.addWidget(move_group)
 
@@ -166,19 +169,19 @@ class BurstFireDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        targets_group = QGroupBox("Select Targets")
+        targets_group = QGroupBox(tr("Select Targets"))
         targets_layout = QVBoxLayout()
-        targets_layout.addWidget(QLabel("Select one or more targets for the burst:"))
+        targets_layout.addWidget(QLabel(tr("Select one or more targets for the burst:")))
         self.targets_list = QListWidget()
         self.targets_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         targets_layout.addWidget(self.targets_list)
         targets_group.setLayout(targets_layout)
         layout.addWidget(targets_group)
 
-        arc_group = QGroupBox("Arc of Fire")
+        arc_group = QGroupBox(tr("Arc of Fire"))
         arc_layout = QFormLayout()
 
-        self.arc_auto_check = QCheckBox("Use minimum effective arc")
+        self.arc_auto_check = QCheckBox(tr("Use minimum effective arc"))
         self.arc_auto_check.setChecked(True)
         self.arc_auto_check.stateChanged.connect(self._on_arc_auto_changed)
         arc_layout.addRow(self.arc_auto_check)
@@ -188,9 +191,9 @@ class BurstFireDialog(QDialog):
         self.arc_spin.setValue(1.0)
         self.arc_spin.setSuffix(" hexes")
         self.arc_spin.setEnabled(False)
-        arc_layout.addRow("Custom Arc:", self.arc_spin)
+        arc_layout.addRow(tr("Custom Arc:"), self.arc_spin)
 
-        self.arc_info_label = QLabel("Arc will be calculated based on weapon and stance")
+        self.arc_info_label = QLabel(tr("Arc will be calculated based on weapon and stance"))
         self.arc_info_label.setWordWrap(True)
         arc_layout.addRow("", self.arc_info_label)
 
@@ -205,16 +208,16 @@ class BurstFireDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        target_group = QGroupBox("Target-Specific Parameters")
+        target_group = QGroupBox(tr("Target-Specific Parameters"))
         target_layout = QVBoxLayout()
 
         self.params_stack = QStackedWidget()
         target_layout.addWidget(self.params_stack)
 
         nav = QHBoxLayout()
-        self.target_prev_btn = QPushButton("Previous Target")
+        self.target_prev_btn = QPushButton(tr("Previous Target"))
         self.target_prev_btn.clicked.connect(self._prev_target)
-        self.target_next_btn = QPushButton("Next Target")
+        self.target_next_btn = QPushButton(tr("Next Target"))
         self.target_next_btn.clicked.connect(self._next_target)
         self.target_label = QLabel()
         nav.addWidget(self.target_prev_btn)
@@ -227,12 +230,12 @@ class BurstFireDialog(QDialog):
         layout.addWidget(target_group)
 
         # Probability display section
-        prob_group = QGroupBox("Target Hit Probability")
+        prob_group = QGroupBox(tr("Target Hit Probability"))
         prob_layout = QVBoxLayout()
-        self.target_prob_label = QLabel("Configure parameters to see probability")
+        self.target_prob_label = QLabel(tr("Configure parameters to see probability"))
         self.target_prob_label.setWordWrap(True)
         prob_layout.addWidget(self.target_prob_label)
-        calc_prob_btn = QPushButton("Calculate Probability for Current Target")
+        calc_prob_btn = QPushButton(tr("Calculate Probability for Current Target"))
         calc_prob_btn.clicked.connect(self._calculate_target_probability)
         prob_layout.addWidget(calc_prob_btn)
         prob_group.setLayout(prob_layout)
@@ -245,14 +248,14 @@ class BurstFireDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        results_group = QGroupBox("Results")
+        results_group = QGroupBox(tr("Results"))
         results_layout = QVBoxLayout()
         self.results_text = QTextEdit()
         self.results_text.setReadOnly(True)
         results_layout.addWidget(self.results_text)
 
         log_btn_layout = QHBoxLayout()
-        self.show_log_btn = QPushButton("Show Detailed Log")
+        self.show_log_btn = QPushButton(tr("Show Detailed Log"))
         self.show_log_btn.clicked.connect(self._show_log)
         self.show_log_btn.setEnabled(False)
         log_btn_layout.addWidget(self.show_log_btn)
@@ -268,7 +271,7 @@ class BurstFireDialog(QDialog):
         """Update step indicator."""
         steps = ["1. Shooter & Weapon", "2. Common Parameters", "3. Select Targets",
                 "4. Target Parameters", "5. Results"]
-        self.step_label.setText(f"Step {self.current_step + 1} of 5: {steps[self.current_step].split('. ')[1]}")
+        self.step_label.setText(tr('Step {v1} of 5: {v2}', v1=self.current_step + 1, v2=tr(steps[self.current_step].split('. ')[1])))
 
     def _previous_step(self):
         """Go to previous step."""
@@ -283,10 +286,10 @@ class BurstFireDialog(QDialog):
             # Validate weapon selection
             weapon = self.weapon_combo.currentData()
             if not weapon:
-                QMessageBox.warning(self, "Error", "Please select a weapon")
+                QMessageBox.warning(self, tr("Error"), tr("Please select a weapon"))
                 return
             if not weapon.full_auto or not weapon.full_auto_rof:
-                QMessageBox.warning(self, "Error", "Selected weapon is not full auto capable")
+                QMessageBox.warning(self, tr("Error"), tr("Selected weapon is not full auto capable"))
                 return
 
             # Check for pellet ammo and switch to shotgun burst fire dialog
@@ -349,7 +352,7 @@ class BurstFireDialog(QDialog):
             # Validate target selection
             selected = self.targets_list.selectedItems()
             if not selected:
-                QMessageBox.warning(self, "Error", "Please select at least one target")
+                QMessageBox.warning(self, tr("Error"), tr("Please select at least one target"))
                 return
             self._build_params_pages()
 
@@ -377,7 +380,7 @@ class BurstFireDialog(QDialog):
             for weapon in weapons:
                 # Only show full auto capable weapons
                 if weapon.full_auto and weapon.full_auto_rof:
-                    self.weapon_combo.addItem(f"{weapon.name} (ROF: {weapon.full_auto_rof})", weapon)
+                    self.weapon_combo.addItem(tr('{name} (ROF: {full_auto_rof})', name=weapon.name, full_auto_rof=weapon.full_auto_rof), weapon)
 
         self._on_weapon_changed()
 
@@ -448,38 +451,38 @@ class BurstFireDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        layout.addWidget(QLabel(f"<b>Target: {target.name}</b>"))
+        layout.addWidget(QLabel(tr('<b>Target: {name}</b>', name=target.name)))
 
-        params_group = QGroupBox("Target Parameters")
+        params_group = QGroupBox(tr("Target Parameters"))
         params_layout = QFormLayout()
 
         range_spin = QSpinBox()
         range_spin.setRange(1, 500)
         range_spin.setValue(10)
         self.cover_pf_spin = add_cover_pf_controls(params_layout)
-        params_layout.addRow("Range (hexes):", range_spin)
+        params_layout.addRow(tr("Range (hexes):"), range_spin)
 
         exposure_combo = QComboBox()
         for exp in TargetExposure:
-            exposure_combo.addItem(exp.name, exp)
-        params_layout.addRow("Exposure:", exposure_combo)
+            exposure_combo.addItem(tr(exp.name), exp)
+        params_layout.addRow(tr("Exposure:"), exposure_combo)
 
         front_check = QCheckBox()
         front_check.setChecked(True)
-        params_layout.addRow("Front Shot:", front_check)
+        params_layout.addRow(tr("Front Shot:"), front_check)
 
         orient_combo = QComboBox()
         for orient in TargetOrientation:
-            orient_combo.addItem(orient.name, orient)
-        params_layout.addRow("Orientation:", orient_combo)
+            orient_combo.addItem(tr(orient.name), orient)
+        params_layout.addRow(tr("Orientation:"), orient_combo)
 
         target_speed_spin = QSpinBox()
         target_speed_spin.setRange(0, 20)
         target_speed_spin.setValue(0)
-        params_layout.addRow("Target Speed (hex/imp):", target_speed_spin)
+        params_layout.addRow(tr("Target Speed (hex/imp):"), target_speed_spin)
 
         target_duck_check = QCheckBox()
-        params_layout.addRow("Target Reflexive Duck:", target_duck_check)
+        params_layout.addRow(tr("Target Reflexive Duck:"), target_duck_check)
 
         params_group.setLayout(params_layout)
         layout.addWidget(params_group)
@@ -517,7 +520,7 @@ class BurstFireDialog(QDialog):
         self.target_prev_btn.setEnabled(idx > 0)
         self.target_next_btn.setEnabled(idx < count - 1)
         if count > 0 and idx < len(self.selected_targets):
-            self.target_label.setText(f"Target {idx + 1} of {count}: {self.selected_targets[idx].name}")
+            self.target_label.setText(tr('Target {v1} of {count}: {v2}', v1=idx + 1, count=count, v2=self.selected_targets[idx].name))
 
     def _simulate(self):
         """Run burst fire simulation."""
@@ -526,7 +529,7 @@ class BurstFireDialog(QDialog):
         ammo = self.ammo_combo.currentData()
 
         if not all([shooter, weapon, ammo]) or not self.selected_targets:
-            QMessageBox.warning(self, "Error", "Please select all parameters and targets")
+            QMessageBox.warning(self, tr("Error"), tr("Please select all parameters and targets"))
             return
 
         # Get common parameters
@@ -596,7 +599,15 @@ class BurstFireDialog(QDialog):
 
         if main_window and hasattr(main_window, 'combat_log'):
             target_names = ", ".join([t.name for t in targets])
-            main_window.combat_log.append_system(f"{shooter.name} fires burst from {weapon.name} at {target_names}")
+            main_window.combat_log.append_system(
+                f"{shooter.name} fires burst from {weapon.name} at {target_names}",
+                msg_key="{shooter} fires burst from {weapon} at {targets}",
+                msg_args={
+                    "shooter": shooter.name,
+                    "weapon": weapon.name,
+                    "targets": target_names,
+                },
+            )
             for result in results:
                 main_window._log_shot_result(result)
             # Send detailed logs
@@ -665,7 +676,7 @@ class BurstFireDialog(QDialog):
         """Show detailed log."""
         if hasattr(self, 'last_results') and self.last_results:
             dialog = QDialog(self)
-            dialog.setWindowTitle("Detailed Log")
+            dialog.setWindowTitle(tr("Detailed Log"))
             dialog.setMinimumSize(600, 400)
             layout = QVBoxLayout(dialog)
 
@@ -674,7 +685,7 @@ class BurstFireDialog(QDialog):
             log_text.setPlainText(self.last_results[0].log if self.last_results[0].log else "No log available")
             layout.addWidget(log_text)
 
-            close_btn = QPushButton("Close")
+            close_btn = QPushButton(tr("Close"))
             close_btn.clicked.connect(dialog.accept)
             layout.addWidget(close_btn)
 
@@ -684,14 +695,14 @@ class BurstFireDialog(QDialog):
         """Calculate and display the hit probability for the current target."""
         idx = self.params_stack.currentIndex()
         if idx < 0 or idx >= len(self.selected_targets):
-            self.target_prob_label.setText("No target selected")
+            self.target_prob_label.setText(tr("No target selected"))
             return
 
         shooter = self.shooter_combo.currentData()
         weapon = self.weapon_combo.currentData()
 
         if not shooter or not weapon:
-            self.target_prob_label.setText("Please select shooter and weapon")
+            self.target_prob_label.setText(tr("Please select shooter and weapon"))
             return
 
         target = self.selected_targets[idx]

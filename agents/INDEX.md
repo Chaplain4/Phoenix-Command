@@ -87,7 +87,7 @@ PhoenixCommand/
 
 | File | Description |
 |------|-------------|
-| `main_window.py` | Shell UI; session host/guest; character CRUD (add/edit/remove); `_notify_game_state_changed()`. `_combat_engine()` reads view tokens/IC only; host/solo mutate paths sync view→bridge via `_sync_combat_bridge_from_view()` |
+| `main_window.py` | Shell UI; session host/guest; character CRUD (add/edit/remove); `_notify_game_state_changed()`. `_combat_engine()` reads view tokens/IC only; host/solo mutate paths sync view→bridge via `_sync_combat_bridge_from_view()`. UI language is local QSettings `ui/language` (`en`/`ru`); `retranslate()` applies Options → Language without restart |
 | `dialogs/session_dialog.py` | Host/Join session — Discord invite/answer; host multi-guest slots |
 | `dialogs/character_dialog.py` | Create/edit character (manual, random, template) |
 | `dialogs/equipment_dialog.py` | Browse `item_database`, add/remove gear |
@@ -104,7 +104,8 @@ PhoenixCommand/
 | `widgets/body_diagram.py` | Visual hit history + armor overlay |
 | `widgets/body_zones.py` | `AdvancedHitLocation` → polygon regions |
 | `widgets/stats_display.py` | Derived character stats |
-| `widgets/combat_log.py` | Color-coded combat log; serializable entries for sync |
+| `widgets/combat_log.py` | Color-coded combat log; serializable entries for sync (`msg_key` + EN `message`) |
+| `i18n/` | Local EN/RU chrome via `tr(key)` and `i18n/{en,ru}.json`; language is never synced or saved in `GameState`. Combat Log / preview / nack render keys locally |
 
 ### Session (`phoenix_command/session/`)
 
@@ -267,7 +268,7 @@ pytest tests/gui/               # hex geometry, token presets, offscreen widget 
 | `tests/simulations/test_chunk10_windows_furniture.py` | Geo windows, furniture collision, climb +2 AC |
 | `tests/simulations/test_chunk10_blast.py` | Geo enclosure rays, open door, live fuse state |
 | `tests/simulations/test_chunk10_route_climb.py` | Route preview/pathfind climb +2 AC and estimate refresh |
-| `tests/gui/` | Offscreen PyQt6 widget tests (`QT_QPA_PLATFORM=offscreen`): fire/cover PF dialogs, map dialogs, combat log/zone, HexMapView state; plus hex geometry and token presets |
+| `tests/gui/` | Offscreen PyQt6 widget tests (`QT_QPA_PLATFORM=offscreen`): fire/cover PF dialogs, map dialogs, combat log/zone, HexMapView state, EN/RU i18n; plus hex geometry and token presets |
 
 **Gap:** No `CombatSimulator` end-to-end dice tests, no mouse/paint/DnD E2E GUI, no live P2P/ICE. Map brush/gizmo still manual: [manual-test-map-combat.md](manual-test-map-combat.md). QA bot inbox: [qa-bridge.md](qa-bridge.md). Free-geometry chunk tracker: [geo-scope-progress.md](geo-scope-progress.md) (`tools/qa_bridge_notify_chunk.py` → READY + webhook).
 

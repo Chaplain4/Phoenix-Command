@@ -7,6 +7,8 @@ from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QFrame, QPushButton, QVBoxLayout
 
 
+from phoenix_command.gui.i18n import tr
+
 class MapModePanel(QFrame):
     """Compact overlay for Edit/Combat mode switching."""
 
@@ -25,18 +27,22 @@ class MapModePanel(QFrame):
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(6)
 
-        self._edit_btn = QPushButton("Edit")
+        self._edit_btn = QPushButton(tr("Edit"))
         self._edit_btn.setCheckable(True)
         self._edit_btn.setChecked(True)
         self._edit_btn.clicked.connect(lambda: self._set_mode("edit"))
         layout.addWidget(self._edit_btn)
 
-        self._combat_btn = QPushButton("Combat")
+        self._combat_btn = QPushButton(tr("Combat"))
         self._combat_btn.setCheckable(True)
         self._combat_btn.clicked.connect(lambda: self._set_mode("combat"))
         layout.addWidget(self._combat_btn)
 
         self.setFixedWidth(96)
+
+    def retranslate(self) -> None:
+        self._edit_btn.setText(tr("Edit"))
+        self._combat_btn.setText(tr("Combat"))
 
     def set_host(self, is_host: bool) -> None:
         self._is_host = is_host

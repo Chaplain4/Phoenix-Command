@@ -6,6 +6,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QBrush, QColor, QPen
 from PyQt6.QtWidgets import QGraphicsEllipseItem, QGraphicsItem, QGraphicsLineItem, QGraphicsTextItem
 
+from phoenix_command.gui.i18n import tr
 from phoenix_command.gui.utils.hex_geometry import axial_distance, axial_to_pixel
 
 
@@ -70,7 +71,7 @@ class RulerOverlayController:
         x1, y1 = axial_to_pixel(q1, r1, grid)
         dist = axial_distance(q0, r0, q1, r1)
         meters = dist * grid.meters_per_hex
-        label = f"{dist} hex / {meters:.1f} m"
+        label = tr("{dist} hex / {meters:.1f} m", dist=dist, meters=meters)
 
         line = QGraphicsLineItem(x0, y0, x1, y1)
         line.setPen(QPen(QColor(255, 200, 0), 2, Qt.PenStyle.DashLine))

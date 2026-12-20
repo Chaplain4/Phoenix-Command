@@ -45,6 +45,7 @@ from phoenix_command.session.domains.map_state import (
     is_hex_wall_key,
 )
 from phoenix_command.session.domains.token_state import TokenState
+from phoenix_command.gui.i18n import tr
 
 
 class HexMapScene(QGraphicsScene):
@@ -417,7 +418,7 @@ class HexMapScene(QGraphicsScene):
                 item.setPen(QPen(QColor(120, 40, 160, 120), 1))
                 item.setZValue(layer.elevation + 0.5)
                 vis = ", ".join(cond.visibility) if cond.visibility else "clear"
-                item.setToolTip(f"Conditions: {vis}")
+                item.setToolTip(tr('Conditions: {vis}', vis=vis))
                 self.addItem(item)
 
             for key, obstacle in layer.obstacles.items():
@@ -465,7 +466,7 @@ class HexMapScene(QGraphicsScene):
                 item.setPen(QPen(QColor(80, 40, 120), 2))
                 target = self.map_state.get_layer(stair.target_layer_id)
                 target_name = target.name if target else stair.target_layer_id
-                tip = stair.label or f"Stair → {target_name}"
+                tip = stair.label or tr("Stair → {name}", name=target_name)
                 item.setToolTip(tip)
                 item.setZValue(layer.elevation + 2)
                 self.addItem(item)
@@ -521,7 +522,7 @@ class HexMapScene(QGraphicsScene):
                     # Solid wall segment (opening gaps drawn dashed)
                     line = QGraphicsLineItem(ax, ay, bx, by)
                     line.setPen(QPen(QColor(20, 90, 160, layer_alpha), 3))
-                    line.setToolTip(f"Geo wall {wid}")
+                    line.setToolTip(tr('Geo wall {wid}', wid=wid))
                     line.setZValue(layer.elevation + 4.5)
                     self.addItem(line)
                 # Opening overlays along polyline
@@ -543,7 +544,7 @@ class HexMapScene(QGraphicsScene):
                         y1 = ay + (by - ay) * t1
                         gap = QGraphicsLineItem(x0, y0, x1, y1)
                         gap.setPen(QPen(QColor(100, 200, 255, 230), 4, Qt.PenStyle.DashLine))
-                        gap.setToolTip(f"Geo opening on {wid}")
+                        gap.setToolTip(tr('Geo opening on {wid}', wid=wid))
                         gap.setZValue(layer.elevation + 4.7)
                         self.addItem(gap)
                 wall_obj = wall
@@ -568,7 +569,7 @@ class HexMapScene(QGraphicsScene):
                         oy + seg.b.y / mpp,
                     )
                     leaf.setPen(QPen(QColor(180, 90, 30, 240), 3))
-                    leaf.setToolTip(f"Geo door leaf on {wid}")
+                    leaf.setToolTip(tr('Geo door leaf on {wid}', wid=wid))
                     leaf.setZValue(layer.elevation + 4.8)
                     self.addItem(leaf)
             for bid, body in (geo.get("bodies") or {}).items():
@@ -581,7 +582,7 @@ class HexMapScene(QGraphicsScene):
                 item = QGraphicsPolygonItem(poly)
                 item.setBrush(QBrush(QColor(140, 100, 40, int(layer.opacity * 100))))
                 item.setPen(QPen(QColor(80, 50, 20), 2))
-                item.setToolTip(f"Geo body {bid}")
+                item.setToolTip(tr('Geo body {bid}', bid=bid))
                 item.setZValue(layer.elevation + 2.2)
                 self.addItem(item)
 

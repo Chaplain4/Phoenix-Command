@@ -17,6 +17,9 @@ from phoenix_command.models.hit_result_advanced import ExplosiveShotResult
 from phoenix_command.simulations.combat_simulator import CombatSimulator
 
 
+from phoenix_command.gui.i18n import tr
+from phoenix_command.gui.i18n_widgets import add_enum_list_item
+
 class ThrownGrenadeDialog(QDialog):
     """Dialog for thrown grenade simulation (hit / scatter only).
 
@@ -29,7 +32,7 @@ class ThrownGrenadeDialog(QDialog):
     def __init__(self, characters: list[Character], parent=None):
         super().__init__(parent)
         self.characters = characters
-        self.setWindowTitle("Thrown Grenade")
+        self.setWindowTitle(tr("Thrown Grenade"))
         self.setMinimumSize(700, 600)
         self.current_step = 0
         self.last_result: ExplosiveShotResult | None = None
@@ -53,15 +56,15 @@ class ThrownGrenadeDialog(QDialog):
         self.stack.addWidget(self._create_results_step())     # 2
 
         nav = QHBoxLayout()
-        self.prev_btn = QPushButton("Previous")
+        self.prev_btn = QPushButton(tr("Previous"))
         self.prev_btn.clicked.connect(self._previous_step)
         self.prev_btn.setEnabled(False)
-        self.next_btn = QPushButton("Next")
+        self.next_btn = QPushButton(tr("Next"))
         self.next_btn.clicked.connect(self._next_step)
-        self.simulate_btn = QPushButton("Throw")
+        self.simulate_btn = QPushButton(tr("Throw"))
         self.simulate_btn.clicked.connect(self._simulate)
         self.simulate_btn.setVisible(False)
-        self.close_btn = QPushButton("Close")
+        self.close_btn = QPushButton(tr("Close"))
         self.close_btn.clicked.connect(self.accept)
 
         nav.addWidget(self.prev_btn)
@@ -80,24 +83,24 @@ class ThrownGrenadeDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        thrower_group = QGroupBox("Thrower")
+        thrower_group = QGroupBox(tr("Thrower"))
         thrower_layout = QFormLayout()
         self.thrower_combo = QComboBox()
         for char in self.characters:
             self.thrower_combo.addItem(char.name, char)
         self.thrower_combo.currentIndexChanged.connect(self._on_thrower_changed)
-        thrower_layout.addRow("Character:", self.thrower_combo)
+        thrower_layout.addRow(tr("Character:"), self.thrower_combo)
         thrower_group.setLayout(thrower_layout)
         layout.addWidget(thrower_group)
 
-        grenade_group = QGroupBox("Grenade")
+        grenade_group = QGroupBox(tr("Grenade"))
         grenade_layout = QFormLayout()
         self.grenade_combo = QComboBox()
         self.grenade_combo.currentIndexChanged.connect(self._on_grenade_changed)
-        grenade_layout.addRow("Grenade:", self.grenade_combo)
+        grenade_layout.addRow(tr("Grenade:"), self.grenade_combo)
         self.grenade_info_label = QLabel()
         self.grenade_info_label.setWordWrap(True)
-        grenade_layout.addRow("Info:", self.grenade_info_label)
+        grenade_layout.addRow(tr("Info:"), self.grenade_info_label)
         grenade_group.setLayout(grenade_layout)
         layout.addWidget(grenade_group)
 
@@ -110,54 +113,54 @@ class ThrownGrenadeDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        target_group = QGroupBox("Target")
+        target_group = QGroupBox(tr("Target"))
         target_layout = QFormLayout()
 
         self.target_combo = QComboBox()
         for et in ExplosiveTarget:
             self.target_combo.addItem(et.name, et)
-        target_layout.addRow("Target Type:", self.target_combo)
+        target_layout.addRow(tr("Target Type:"), self.target_combo)
 
         self.range_spin = QSpinBox()
         self.range_spin.setRange(1, 100)
         self.range_spin.setValue(5)
-        target_layout.addRow("Range (hexes):", self.range_spin)
+        target_layout.addRow(tr("Range (hexes):"), self.range_spin)
 
         self.aim_spin = QSpinBox()
         self.aim_spin.setRange(1, 20)
         self.aim_spin.setValue(2)
-        target_layout.addRow("Aim Time (AC):", self.aim_spin)
+        target_layout.addRow(tr("Aim Time (AC):"), self.aim_spin)
 
         target_group.setLayout(target_layout)
         layout.addWidget(target_group)
 
-        stance_group = QGroupBox("Situation & Stance Modifiers")
+        stance_group = QGroupBox(tr("Situation & Stance Modifiers"))
         stance_layout = QVBoxLayout()
-        stance_layout.addWidget(QLabel("Select all applicable modifiers:"))
+        stance_layout.addWidget(QLabel(tr("Select all applicable modifiers:")))
         self.stance_list = QListWidget()
         self.stance_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         for s in SituationStanceModifier4B:
-            self.stance_list.addItem(s.name)
+            add_enum_list_item(self.stance_list, s.name)
         stance_layout.addWidget(self.stance_list)
         stance_group.setLayout(stance_layout)
         layout.addWidget(stance_group)
 
-        vis_group = QGroupBox("Visibility Modifiers")
+        vis_group = QGroupBox(tr("Visibility Modifiers"))
         vis_layout = QVBoxLayout()
         self.visibility_list = QListWidget()
         self.visibility_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         for v in VisibilityModifier4C:
-            self.visibility_list.addItem(v.name)
+            add_enum_list_item(self.visibility_list, v.name)
         vis_layout.addWidget(self.visibility_list)
         vis_group.setLayout(vis_layout)
         layout.addWidget(vis_group)
 
-        prob_group = QGroupBox("Hit Probability")
+        prob_group = QGroupBox(tr("Hit Probability"))
         prob_layout = QVBoxLayout()
-        self.prob_label = QLabel("Configure parameters to see probability")
+        self.prob_label = QLabel(tr("Configure parameters to see probability"))
         self.prob_label.setWordWrap(True)
         prob_layout.addWidget(self.prob_label)
-        calc_btn = QPushButton("Calculate Probability")
+        calc_btn = QPushButton(tr("Calculate Probability"))
         calc_btn.clicked.connect(self._calculate_probability)
         prob_layout.addWidget(calc_btn)
         prob_group.setLayout(prob_layout)
@@ -171,14 +174,14 @@ class ThrownGrenadeDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        results_group = QGroupBox("Results")
+        results_group = QGroupBox(tr("Results"))
         results_layout = QVBoxLayout()
         self.results_text = QTextEdit()
         self.results_text.setReadOnly(True)
         results_layout.addWidget(self.results_text)
 
         log_btn_layout = QHBoxLayout()
-        self.show_log_btn = QPushButton("Show Detailed Log")
+        self.show_log_btn = QPushButton(tr("Show Detailed Log"))
         self.show_log_btn.clicked.connect(self._show_log)
         self.show_log_btn.setEnabled(False)
         log_btn_layout.addWidget(self.show_log_btn)
@@ -189,8 +192,7 @@ class ThrownGrenadeDialog(QDialog):
         layout.addWidget(results_group)
 
         info_label = QLabel(
-            "<i>To calculate explosion damage to characters, use "
-            "Combat \u2192 Explosion Damage after this dialog.</i>"
+            tr('<i>To calculate explosion damage to characters, use Combat → Explosion Damage after this dialog.</i>')
         )
         info_label.setWordWrap(True)
         layout.addWidget(info_label)
@@ -208,8 +210,7 @@ class ThrownGrenadeDialog(QDialog):
 
     def _update_step_label(self):
         self.step_label.setText(
-            f"Step {self.current_step + 1} of {self.TOTAL_STEPS}: "
-            f"{self.STEP_NAMES[self.current_step].split('. ', 1)[1]}"
+            tr('Step {v1} of {TOTAL_STEPS}: {v2}', v1=self.current_step + 1, TOTAL_STEPS=self.TOTAL_STEPS, v2=tr(self.STEP_NAMES[self.current_step].split('. ', 1)[1]))
         )
 
     def _previous_step(self):
@@ -222,7 +223,7 @@ class ThrownGrenadeDialog(QDialog):
         if self.current_step == 0:
             grenade = self.grenade_combo.currentData()
             if not grenade:
-                QMessageBox.warning(self, "Error", "Please select a grenade")
+                QMessageBox.warning(self, tr("Error"), tr("Please select a grenade"))
                 return
             # Pre-set max range from grenade
             self.range_spin.setMaximum(grenade.range if isinstance(grenade.range, int) else grenade.range.stop - 1)
@@ -233,9 +234,8 @@ class ThrownGrenadeDialog(QDialog):
             max_range = grenade.range if isinstance(grenade.range, int) else grenade.range.stop - 1
             if range_hexes > max_range:
                 QMessageBox.warning(
-                    self, "Out of Range",
-                    f"Grenade max throwing range: {max_range} hexes\n"
-                    f"Current range: {range_hexes} hexes"
+                    self, tr("Out of Range"),
+                    tr('Grenade max throwing range: {max_range} hexes\nCurrent range: {range_hexes} hexes', max_range=max_range, range_hexes=range_hexes)
                 )
                 return
 
@@ -273,11 +273,7 @@ class ThrownGrenadeDialog(QDialog):
             else "impact fuse"
         )
         self.grenade_info_label.setText(
-            f"Type: {grenade.grenade_type.value}\n"
-            f"Weight: {grenade.weight} lbs\n"
-            f"Max range: {max_range} hexes\n"
-            f"Arm time: {grenade.arm_time} AC\n"
-            f"Fuse: {fuse}"
+            tr('Type: {v1}\nWeight: {weight} lbs\nMax range: {max_range} hexes\nArm time: {arm_time} AC\nFuse: {fuse}', v1=grenade.grenade_type.value, weight=grenade.weight, max_range=max_range, arm_time=grenade.arm_time, fuse=fuse)
         )
 
     # ── Helpers ───────────────────────────────────────────────────────────
@@ -301,7 +297,7 @@ class ThrownGrenadeDialog(QDialog):
 
         thrower = self.thrower_combo.currentData()
         if not thrower:
-            self.prob_label.setText("Please select thrower")
+            self.prob_label.setText(tr("Please select thrower"))
             return
 
         explosive_target = self.target_combo.currentData()
@@ -314,8 +310,7 @@ class ThrownGrenadeDialog(QDialog):
         )
 
         self.prob_label.setText(
-            f"<b>EAL:</b> {eal}<br>"
-            f"<b>Hit Probability:</b> {odds}%"
+            tr('<b>EAL:</b> {eal}<br><b>Hit Probability:</b> {odds}%', eal=eal, odds=odds)
         )
 
     # ── Simulate ──────────────────────────────────────────────────────────
@@ -324,7 +319,7 @@ class ThrownGrenadeDialog(QDialog):
         thrower = self.thrower_combo.currentData()
         grenade = self.grenade_combo.currentData()
         if not thrower or not grenade:
-            QMessageBox.warning(self, "Error", "Please select thrower and grenade")
+            QMessageBox.warning(self, tr("Error"), tr("Please select thrower and grenade"))
             return
 
         explosive_target = self.target_combo.currentData()
@@ -347,17 +342,34 @@ class ThrownGrenadeDialog(QDialog):
         if main_window and hasattr(main_window, 'combat_log'):
             main_window.combat_log.append_system(
                 f"{thrower.name} throws {grenade.name} "
-                f"at {explosive_target.name} (range {range_hexes})"
+                f"at {explosive_target.name} (range {range_hexes})",
+                msg_key="{thrower} throws {grenade} at {target} (range {range})",
+                msg_args={
+                    "thrower": thrower.name,
+                    "grenade": grenade.name,
+                    "target": explosive_target.name,
+                    "range": range_hexes,
+                },
             )
             if result.hit:
                 main_window.combat_log.append_hit(
-                    f"Direct HIT! (Roll: {result.roll} vs {result.odds}%)"
+                    f"Direct HIT! (Roll: {result.roll} vs {result.odds}%)",
+                    msg_key="Direct HIT! (Roll: {roll} vs {odds}%)",
+                    msg_args={"roll": result.roll, "odds": result.odds},
                 )
             else:
+                direction = "long" if result.is_long else "short"
                 main_window.combat_log.append_miss(
                     f"MISS \u2013 Scatter {result.scatter_hexes} hexes "
-                    f"({'long' if result.is_long else 'short'}) "
-                    f"(Roll: {result.roll} vs {result.odds}%)"
+                    f"({direction}) "
+                    f"(Roll: {result.roll} vs {result.odds}%)",
+                    msg_key="MISS – Scatter {hexes} hexes ({direction}) (Roll: {roll} vs {odds}%)",
+                    msg_args={
+                        "hexes": result.scatter_hexes,
+                        "direction": direction,
+                        "roll": result.roll,
+                        "odds": result.odds,
+                    },
                 )
             # Send detailed log
             detail = (
@@ -409,7 +421,7 @@ class ThrownGrenadeDialog(QDialog):
         )
 
         dialog = QDialog(self)
-        dialog.setWindowTitle("Detailed Log")
+        dialog.setWindowTitle(tr("Detailed Log"))
         dialog.setMinimumSize(600, 400)
         layout = QVBoxLayout(dialog)
 
@@ -418,7 +430,7 @@ class ThrownGrenadeDialog(QDialog):
         log_text.setPlainText(log_content)
         layout.addWidget(log_text)
 
-        close_btn = QPushButton("Close")
+        close_btn = QPushButton(tr("Close"))
         close_btn.clicked.connect(dialog.accept)
         layout.addWidget(close_btn)
 

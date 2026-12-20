@@ -9,6 +9,7 @@ a = Analysis(
     binaries=[],
     datas=[
         ('phoenix_command/gui/assets', 'phoenix_command/gui/assets'),
+        ('phoenix_command/gui/i18n', 'phoenix_command/gui/i18n'),
         ('data', 'data'),
     ],
     hiddenimports=[

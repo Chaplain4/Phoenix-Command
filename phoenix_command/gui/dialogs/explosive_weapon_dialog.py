@@ -17,6 +17,9 @@ from phoenix_command.models.hit_result_advanced import ShotParameters, Explosive
 from phoenix_command.simulations.combat_simulator import CombatSimulator
 
 
+from phoenix_command.gui.i18n import tr
+from phoenix_command.gui.i18n_widgets import add_enum_list_item
+
 class ExplosiveWeaponDialog(QDialog):
     """Dialog for explosive weapon shot simulation (hit / scatter only).
 
@@ -30,7 +33,7 @@ class ExplosiveWeaponDialog(QDialog):
     def __init__(self, characters: list[Character], parent=None):
         super().__init__(parent)
         self.characters = characters
-        self.setWindowTitle("Explosive Weapon Shot")
+        self.setWindowTitle(tr("Explosive Weapon Shot"))
         self.setMinimumSize(750, 650)
         self.current_step = 0
         self.last_explosive_result: ExplosiveShotResult | None = None
@@ -55,15 +58,15 @@ class ExplosiveWeaponDialog(QDialog):
         self.stack.addWidget(self._create_results_step())       # 3
 
         nav = QHBoxLayout()
-        self.prev_btn = QPushButton("Previous")
+        self.prev_btn = QPushButton(tr("Previous"))
         self.prev_btn.clicked.connect(self._previous_step)
         self.prev_btn.setEnabled(False)
-        self.next_btn = QPushButton("Next")
+        self.next_btn = QPushButton(tr("Next"))
         self.next_btn.clicked.connect(self._next_step)
-        self.simulate_btn = QPushButton("Simulate")
+        self.simulate_btn = QPushButton(tr("Simulate"))
         self.simulate_btn.clicked.connect(self._simulate)
         self.simulate_btn.setVisible(False)
-        self.close_btn = QPushButton("Close")
+        self.close_btn = QPushButton(tr("Close"))
         self.close_btn.clicked.connect(self.accept)
 
         nav.addWidget(self.prev_btn)
@@ -82,28 +85,28 @@ class ExplosiveWeaponDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        shooter_group = QGroupBox("Shooter")
+        shooter_group = QGroupBox(tr("Shooter"))
         shooter_layout = QFormLayout()
         self.shooter_combo = QComboBox()
         for char in self.characters:
             self.shooter_combo.addItem(char.name, char)
         self.shooter_combo.currentIndexChanged.connect(self._on_shooter_changed)
-        shooter_layout.addRow("Character:", self.shooter_combo)
+        shooter_layout.addRow(tr("Character:"), self.shooter_combo)
         shooter_group.setLayout(shooter_layout)
         layout.addWidget(shooter_group)
 
-        weapon_group = QGroupBox("Weapon")
+        weapon_group = QGroupBox(tr("Weapon"))
         weapon_layout = QFormLayout()
         self.weapon_combo = QComboBox()
         self.weapon_combo.currentIndexChanged.connect(self._on_weapon_changed)
-        weapon_layout.addRow("Weapon:", self.weapon_combo)
+        weapon_layout.addRow(tr("Weapon:"), self.weapon_combo)
         weapon_group.setLayout(weapon_layout)
         layout.addWidget(weapon_group)
 
-        ammo_group = QGroupBox("Ammunition (Explosive)")
+        ammo_group = QGroupBox(tr("Ammunition (Explosive)"))
         ammo_layout = QFormLayout()
         self.ammo_combo = QComboBox()
-        ammo_layout.addRow("Ammo:", self.ammo_combo)
+        ammo_layout.addRow(tr("Ammo:"), self.ammo_combo)
         ammo_group.setLayout(ammo_layout)
         layout.addWidget(ammo_group)
 
@@ -116,37 +119,37 @@ class ExplosiveWeaponDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        target_group = QGroupBox("Explosive Target")
+        target_group = QGroupBox(tr("Explosive Target"))
         target_layout = QFormLayout()
 
         self.explosive_target_combo = QComboBox()
         for et in ExplosiveTarget:
             self.explosive_target_combo.addItem(et.name, et)
-        target_layout.addRow("Target Type:", self.explosive_target_combo)
+        target_layout.addRow(tr("Target Type:"), self.explosive_target_combo)
 
         self.range_spin = QSpinBox()
         self.range_spin.setRange(1, 500)
         self.range_spin.setValue(10)
-        target_layout.addRow("Range (hexes):", self.range_spin)
+        target_layout.addRow(tr("Range (hexes):"), self.range_spin)
 
         target_group.setLayout(target_layout)
         layout.addWidget(target_group)
 
-        move_group = QGroupBox("Shooter Parameters")
+        move_group = QGroupBox(tr("Shooter Parameters"))
         move_layout = QFormLayout()
 
         self.aim_spin = QSpinBox()
         self.aim_spin.setRange(0, 20)
         self.aim_spin.setValue(2)
-        move_layout.addRow("Aim Time (AC):", self.aim_spin)
+        move_layout.addRow(tr("Aim Time (AC):"), self.aim_spin)
 
         self.shooter_speed_spin = QSpinBox()
         self.shooter_speed_spin.setRange(0, 20)
         self.shooter_speed_spin.setValue(0)
-        move_layout.addRow("Shooter Speed (hex/imp):", self.shooter_speed_spin)
+        move_layout.addRow(tr("Shooter Speed (hex/imp):"), self.shooter_speed_spin)
 
         self.shooter_duck_check = QCheckBox()
-        move_layout.addRow("Shooter Reflexive Duck:", self.shooter_duck_check)
+        move_layout.addRow(tr("Shooter Reflexive Duck:"), self.shooter_duck_check)
 
         move_group.setLayout(move_layout)
         layout.addWidget(move_group)
@@ -160,33 +163,33 @@ class ExplosiveWeaponDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        stance_group = QGroupBox("Situation & Stance Modifiers")
+        stance_group = QGroupBox(tr("Situation & Stance Modifiers"))
         stance_layout = QVBoxLayout()
-        stance_layout.addWidget(QLabel("Select all applicable modifiers:"))
+        stance_layout.addWidget(QLabel(tr("Select all applicable modifiers:")))
         self.stance_list = QListWidget()
         self.stance_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         for s in SituationStanceModifier4B:
-            self.stance_list.addItem(s.name)
+            add_enum_list_item(self.stance_list, s.name)
         stance_layout.addWidget(self.stance_list)
         stance_group.setLayout(stance_layout)
         layout.addWidget(stance_group)
 
-        vis_group = QGroupBox("Visibility Modifiers")
+        vis_group = QGroupBox(tr("Visibility Modifiers"))
         vis_layout = QVBoxLayout()
         self.visibility_list = QListWidget()
         self.visibility_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         for v in VisibilityModifier4C:
-            self.visibility_list.addItem(v.name)
+            add_enum_list_item(self.visibility_list, v.name)
         vis_layout.addWidget(self.visibility_list)
         vis_group.setLayout(vis_layout)
         layout.addWidget(vis_group)
 
-        prob_group = QGroupBox("Hit Probability")
+        prob_group = QGroupBox(tr("Hit Probability"))
         prob_layout = QVBoxLayout()
-        self.prob_label = QLabel("Configure parameters to see probability")
+        self.prob_label = QLabel(tr("Configure parameters to see probability"))
         self.prob_label.setWordWrap(True)
         prob_layout.addWidget(self.prob_label)
-        calc_btn = QPushButton("Calculate Probability")
+        calc_btn = QPushButton(tr("Calculate Probability"))
         calc_btn.clicked.connect(self._calculate_probability)
         prob_layout.addWidget(calc_btn)
         prob_group.setLayout(prob_layout)
@@ -200,14 +203,14 @@ class ExplosiveWeaponDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        results_group = QGroupBox("Results")
+        results_group = QGroupBox(tr("Results"))
         results_layout = QVBoxLayout()
         self.results_text = QTextEdit()
         self.results_text.setReadOnly(True)
         results_layout.addWidget(self.results_text)
 
         log_btn_layout = QHBoxLayout()
-        self.show_log_btn = QPushButton("Show Detailed Log")
+        self.show_log_btn = QPushButton(tr("Show Detailed Log"))
         self.show_log_btn.clicked.connect(self._show_log)
         self.show_log_btn.setEnabled(False)
         log_btn_layout.addWidget(self.show_log_btn)
@@ -218,8 +221,7 @@ class ExplosiveWeaponDialog(QDialog):
         layout.addWidget(results_group)
 
         info_label = QLabel(
-            "<i>To calculate explosion damage to characters, use "
-            "Combat \u2192 Explosion Damage after this dialog.</i>"
+            tr('<i>To calculate explosion damage to characters, use Combat → Explosion Damage after this dialog.</i>')
         )
         info_label.setWordWrap(True)
         layout.addWidget(info_label)
@@ -238,8 +240,7 @@ class ExplosiveWeaponDialog(QDialog):
 
     def _update_step_label(self):
         self.step_label.setText(
-            f"Step {self.current_step + 1} of {self.TOTAL_STEPS}: "
-            f"{self.STEP_NAMES[self.current_step].split('. ', 1)[1]}"
+            tr('Step {v1} of {TOTAL_STEPS}: {v2}', v1=self.current_step + 1, TOTAL_STEPS=self.TOTAL_STEPS, v2=tr(self.STEP_NAMES[self.current_step].split('. ', 1)[1]))
         )
 
     def _previous_step(self):
@@ -253,10 +254,10 @@ class ExplosiveWeaponDialog(QDialog):
             weapon = self.weapon_combo.currentData()
             ammo = self.ammo_combo.currentData()
             if not weapon or not ammo:
-                QMessageBox.warning(self, "Error", "Please select weapon and ammunition")
+                QMessageBox.warning(self, tr("Error"), tr("Please select weapon and ammunition"))
                 return
             if not ammo.explosive_data:
-                QMessageBox.warning(self, "Error", "Selected ammo has no explosive data")
+                QMessageBox.warning(self, tr("Error"), tr("Selected ammo has no explosive data"))
                 return
 
         if self.current_step < 2:
@@ -318,7 +319,7 @@ class ExplosiveWeaponDialog(QDialog):
         shooter = self.shooter_combo.currentData()
         weapon = self.weapon_combo.currentData()
         if not shooter or not weapon:
-            self.prob_label.setText("Please select shooter and weapon")
+            self.prob_label.setText(tr("Please select shooter and weapon"))
             return
 
         range_hexes = self.range_spin.value()
@@ -330,8 +331,7 @@ class ExplosiveWeaponDialog(QDialog):
         )
 
         self.prob_label.setText(
-            f"<b>EAL:</b> {eal}<br>"
-            f"<b>Hit Probability:</b> {odds}%"
+            tr('<b>EAL:</b> {eal}<br><b>Hit Probability:</b> {odds}%', eal=eal, odds=odds)
         )
 
     # ── Simulate ──────────────────────────────────────────────────────────
@@ -341,7 +341,7 @@ class ExplosiveWeaponDialog(QDialog):
         weapon = self.weapon_combo.currentData()
         ammo = self.ammo_combo.currentData()
         if not all([shooter, weapon, ammo]):
-            QMessageBox.warning(self, "Error", "Please select shooter, weapon and ammo")
+            QMessageBox.warning(self, tr("Error"), tr("Please select shooter, weapon and ammo"))
             return
 
         range_hexes = self.range_spin.value()
@@ -361,17 +361,38 @@ class ExplosiveWeaponDialog(QDialog):
         if main_window and hasattr(main_window, 'combat_log'):
             main_window.combat_log.append_system(
                 f"{shooter.name} fires {weapon.name} ({ammo.name}) "
-                f"at {explosive_target.name} (range {range_hexes})"
+                f"at {explosive_target.name} (range {range_hexes})",
+                msg_key="{shooter} fires {weapon} ({ammo}) at {target} (range {range})",
+                msg_args={
+                    "shooter": shooter.name,
+                    "weapon": weapon.name,
+                    "ammo": ammo.name,
+                    "target": explosive_target.name,
+                    "range": range_hexes,
+                },
             )
             if explosive_result.hit:
                 main_window.combat_log.append_hit(
-                    f"Direct HIT! (Roll: {explosive_result.roll} vs {explosive_result.odds}%)"
+                    f"Direct HIT! (Roll: {explosive_result.roll} vs {explosive_result.odds}%)",
+                    msg_key="Direct HIT! (Roll: {roll} vs {odds}%)",
+                    msg_args={
+                        "roll": explosive_result.roll,
+                        "odds": explosive_result.odds,
+                    },
                 )
             else:
+                direction = "long" if explosive_result.is_long else "short"
                 main_window.combat_log.append_miss(
                     f"MISS \u2013 Scatter {explosive_result.scatter_hexes} hexes "
-                    f"({'long' if explosive_result.is_long else 'short'}) "
-                    f"(Roll: {explosive_result.roll} vs {explosive_result.odds}%)"
+                    f"({direction}) "
+                    f"(Roll: {explosive_result.roll} vs {explosive_result.odds}%)",
+                    msg_key="MISS – Scatter {hexes} hexes ({direction}) (Roll: {roll} vs {odds}%)",
+                    msg_args={
+                        "hexes": explosive_result.scatter_hexes,
+                        "direction": direction,
+                        "roll": explosive_result.roll,
+                        "odds": explosive_result.odds,
+                    },
                 )
             # Send detailed log
             detail = (
@@ -422,7 +443,7 @@ class ExplosiveWeaponDialog(QDialog):
         )
 
         dialog = QDialog(self)
-        dialog.setWindowTitle("Detailed Log")
+        dialog.setWindowTitle(tr("Detailed Log"))
         dialog.setMinimumSize(600, 400)
         layout = QVBoxLayout(dialog)
 
@@ -431,7 +452,7 @@ class ExplosiveWeaponDialog(QDialog):
         log_text.setPlainText(log_text_content)
         layout.addWidget(log_text)
 
-        close_btn = QPushButton("Close")
+        close_btn = QPushButton(tr("Close"))
         close_btn.clicked.connect(dialog.accept)
         layout.addWidget(close_btn)
 

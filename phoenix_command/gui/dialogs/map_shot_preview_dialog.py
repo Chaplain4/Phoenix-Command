@@ -26,6 +26,9 @@ from PyQt6.QtWidgets import (
 )
 
 
+from phoenix_command.gui.i18n import render_keyed, tr
+from phoenix_command.gui.i18n_widgets import add_enum_list_item, enum_item_id
+
 class _NoScrollWhenUnfocused(QObject):
     """Ignore wheel on combo/spin unless the widget has focus (scroll the dialog instead)."""
 
@@ -68,8 +71,9 @@ class MapShotPreviewDialog(QDialog):
         parent=None,
     ):
         super().__init__(parent)
-        self.setWindowTitle("Shot Preview — Map Combat")
+        self.setWindowTitle(tr("Shot Preview — Map Combat"))
         self.setMinimumWidth(600)
+
         screen = QGuiApplication.primaryScreen()
         max_h = 720
         if screen:
@@ -87,6 +91,35 @@ class MapShotPreviewDialog(QDialog):
         self._load_preview()
         if not editable:
             self._set_read_only()
+
+    def retranslate(self) -> None:
+        self.setWindowTitle(tr("Shot Preview — Map Combat"))
+        self.confirm_btn.setText(tr("Confirm Shot"))
+        self.cancel_btn.setText(tr("Cancel"))
+        self.apply_btn.setText(tr("Apply Edits"))
+        self.pick_aim_btn.setText(tr("Pick aim hex"))
+        for field, key in (
+            (self.range_spin, "Range (rule hex):"),
+            (self.aim_spin, "Aim Time (AC):"),
+            (self.exposure_combo, "Target Exposure:"),
+            (self.aim_region_combo, "Aim point:"),
+            (self.called_label, "Called / drift:"),
+            (self.orient_combo, "Orientation:"),
+            (self.fire_mode_combo, "Fire mode:"),
+            (self.arc_spin, "Arc of fire:"),
+            (self.cont_burst_spin, "Continuous burst impulses:"),
+            (self.tof_label, "TOF (impulses):"),
+            (self.weapon_label, "Weapon:"),
+            (self.ammo_combo, "Ammo:"),
+            (self.cover_notes, "Cover:"),
+            (self.manual_cover_pf, "Manual Cover PF:"),
+        ):
+            lab = self._form.labelForField(field)
+            if lab is not None:
+                lab.setText(tr(key))
+        self._sync_called_controls()
+        self.notes_label.setText(tr("Auto notes:"))
+        self._load_preview()
 
     def _label_for(self, token_id: str) -> str:
         return self._token_labels.get(token_id, token_id)
@@ -106,7 +139,8 @@ class MapShotPreviewDialog(QDialog):
         self.notes = QTextEdit()
         self.notes.setReadOnly(True)
         self.notes.setMaximumHeight(80)
-        layout.addWidget(QLabel("Auto notes:"))
+        self.notes_label = QLabel(tr("Auto notes:"))
+        layout.addWidget(self.notes_label)
         layout.addWidget(self.notes)
 
         form = QFormLayout()
@@ -114,16 +148,16 @@ class MapShotPreviewDialog(QDialog):
         self._wheel_guard = _NoScrollWhenUnfocused(self)
         self.range_spin = QSpinBox()
         self.range_spin.setRange(1, 500)
-        form.addRow("Range (rule hex):", self.range_spin)
+        form.addRow(tr("Range (rule hex):"), self.range_spin)
 
         self.aim_spin = QSpinBox()
         self.aim_spin.setRange(0, 40)
-        form.addRow("Aim Time (AC):", self.aim_spin)
+        form.addRow(tr("Aim Time (AC):"), self.aim_spin)
         self._aim_hint = QLabel("")
         form.addRow("", self._aim_hint)
 
         self.exposure_combo = QComboBox()
-        form.addRow("Target Exposure:", self.exposure_combo)
+        form.addRow(tr("Target Exposure:"), self.exposure_combo)
 
         self.aim_region_combo = QComboBox()
         for region in (
@@ -135,66 +169,65 @@ class MapShotPreviewDialog(QDialog):
             "ARM_R",
             "LEGS",
         ):
-            self.aim_region_combo.addItem(region, region)
+            self.aim_region_combo.addItem(tr(region), region)
         self.aim_region_combo.currentIndexChanged.connect(self._on_aim_region_changed)
-        form.addRow("Aim point:", self.aim_region_combo)
+        form.addRow(tr("Aim point:"), self.aim_region_combo)
         self.called_label = QLabel("")
         self.called_label.setWordWrap(True)
-        form.addRow("Called / drift:", self.called_label)
+        form.addRow(tr("Called / drift:"), self.called_label)
 
         self.orient_combo = QComboBox()
         for o in TargetOrientation:
-            self.orient_combo.addItem(o.name, o.name)
-        form.addRow("Orientation:", self.orient_combo)
+            self.orient_combo.addItem(tr(o.name), o.name)
+        form.addRow(tr("Orientation:"), self.orient_combo)
 
         self.fire_mode_combo = QComboBox()
         for mode in ("single", "3rb", "auto"):
-            self.fire_mode_combo.addItem(mode, mode)
+            self.fire_mode_combo.addItem(tr(mode), mode)
         self.fire_mode_combo.currentIndexChanged.connect(self._on_mode_changed)
-        form.addRow("Fire mode:", self.fire_mode_combo)
+        form.addRow(tr("Fire mode:"), self.fire_mode_combo)
 
         self.arc_spin = QDoubleSpinBox()
         self.arc_spin.setRange(0.0, 50.0)
         self.arc_spin.setDecimals(1)
-        self.arc_spin.setSpecialValueText("auto min")
-        form.addRow("Arc of fire:", self.arc_spin)
+        self.arc_spin.setSpecialValueText(tr("auto min"))
+        form.addRow(tr("Arc of fire:"), self.arc_spin)
 
         self.cont_burst_spin = QSpinBox()
         self.cont_burst_spin.setRange(0, 20)
-        form.addRow("Continuous burst impulses:", self.cont_burst_spin)
+        form.addRow(tr("Continuous burst impulses:"), self.cont_burst_spin)
 
         self.aim_hex_label = QLabel("—")
         aim_row = QHBoxLayout()
         aim_row.addWidget(self.aim_hex_label)
-        self.pick_aim_btn = QPushButton("Pick aim hex")
+        self.pick_aim_btn = QPushButton(tr("Pick aim hex"))
         self.pick_aim_btn.clicked.connect(self.pick_aim_hex_requested.emit)
         aim_row.addWidget(self.pick_aim_btn)
-        form.addRow("Aim hex:", aim_row)
+        form.addRow(tr("Aim hex:"), aim_row)
 
-        self.tof_label = QLabel("0")
-        form.addRow("TOF (impulses):", self.tof_label)
+        self.tof_label = QLabel(tr("0"))
+        form.addRow(tr("TOF (impulses):"), self.tof_label)
 
         self.weapon_label = QLabel("")
-        form.addRow("Weapon:", self.weapon_label)
+        form.addRow(tr("Weapon:"), self.weapon_label)
 
         self.ammo_combo = QComboBox()
         self.ammo_combo.currentIndexChanged.connect(self._on_ammo_changed)
-        form.addRow("Ammo:", self.ammo_combo)
+        form.addRow(tr("Ammo:"), self.ammo_combo)
 
         self.cover_notes = QTextEdit()
         self.cover_notes.setReadOnly(True)
         self.cover_notes.setMaximumHeight(60)
-        form.addRow("Cover:", self.cover_notes)
+        form.addRow(tr("Cover:"), self.cover_notes)
 
         self.manual_cover_pf = QDoubleSpinBox()
         self.manual_cover_pf.setRange(0.0, 20000.0)
         self.manual_cover_pf.setDecimals(1)
-        self.manual_cover_pf.setSpecialValueText("auto (geometry)")
+        self.manual_cover_pf.setSpecialValueText(tr("auto (geometry)"))
         self.manual_cover_pf.setValue(0.0)
         self.manual_cover_pf.setToolTip(
-            "0 = use map geometry per hit location; >0 forces fixed Cover PF"
-        )
-        form.addRow("Manual Cover PF:", self.manual_cover_pf)
+            tr("0 = use map geometry per hit location; >0 forces fixed Cover PF"))
+        form.addRow(tr("Manual Cover PF:"), self.manual_cover_pf)
 
         for w in (
             self.range_spin,
@@ -213,43 +246,43 @@ class MapShotPreviewDialog(QDialog):
 
         layout.addLayout(form)
 
-        layout.addWidget(QLabel("Primary targets:"))
+        layout.addWidget(QLabel(tr("Primary targets:")))
         self.target_list = QListWidget()
         self.target_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         self.target_list.itemSelectionChanged.connect(self._emit_overlay)
         layout.addWidget(self.target_list)
 
-        layout.addWidget(QLabel("Secondary (pattern) targets:"))
+        layout.addWidget(QLabel(tr("Secondary (pattern) targets:")))
         self.secondary_list = QListWidget()
         self.secondary_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         layout.addWidget(self.secondary_list)
 
-        layout.addWidget(QLabel("Stance modifiers:"))
+        layout.addWidget(QLabel(tr("Stance modifiers:")))
         self.stance_list = QListWidget()
         self.stance_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         for s in SituationStanceModifier4B:
-            self.stance_list.addItem(s.name)
+            add_enum_list_item(self.stance_list, s.name)
         layout.addWidget(self.stance_list)
 
-        layout.addWidget(QLabel("Visibility modifiers:"))
+        layout.addWidget(QLabel(tr("Visibility modifiers:")))
         self.vis_list = QListWidget()
         self.vis_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         for v in VisibilityModifier4C:
-            self.vis_list.addItem(v.name)
+            add_enum_list_item(self.vis_list, v.name)
         layout.addWidget(self.vis_list)
 
-        layout.addWidget(QLabel("Custom EAL modifiers:"))
+        layout.addWidget(QLabel(tr("Custom EAL modifiers:")))
         self.custom_table = QTableWidget(0, 2)
-        self.custom_table.setHorizontalHeaderLabels(["Label", "ALM"])
+        self.custom_table.setHorizontalHeaderLabels([tr("Label"), tr("ALM")])
         layout.addWidget(self.custom_table)
         custom_row = QHBoxLayout()
         self.custom_label = QLineEdit()
-        self.custom_label.setPlaceholderText("Label")
+        self.custom_label.setPlaceholderText(tr("Label"))
         self.custom_alm = QSpinBox()
         self.custom_alm.setRange(-50, 50)
-        add_custom = QPushButton("Add")
+        add_custom = QPushButton(tr("Add"))
         add_custom.clicked.connect(self._add_custom)
-        rem_custom = QPushButton("Remove")
+        rem_custom = QPushButton(tr("Remove"))
         rem_custom.clicked.connect(self._remove_custom)
         custom_row.addWidget(self.custom_label)
         custom_row.addWidget(self.custom_alm)
@@ -306,8 +339,9 @@ class MapShotPreviewDialog(QDialog):
             if idx >= 0:
                 self.aim_region_combo.setCurrentIndex(idx)
             self.aim_region_combo.blockSignals(False)
-            self.aim_region_combo.setToolTip("called только для одиночного")
+            self.aim_region_combo.setToolTip(tr("Called shots are single-shot only"))
             self._preview.aim_region = "CENTER_MASS"
+
 
     def _on_mode_changed(self) -> None:
         mode = self.fire_mode_combo.currentData() or self._preview.fire_mode
@@ -348,21 +382,35 @@ class MapShotPreviewDialog(QDialog):
             if multi
             else QListWidget.SelectionMode.SingleSelection
         )
-        self.kind_label.setText(f"Fire kind: {kind} (mode={mode})")
+        self.kind_label.setText(tr('Fire kind: {kind} (mode={mode})', kind=kind, mode=mode))
+
+    @staticmethod
+    def _localized_notes(notes, keys) -> list[str]:
+        src = list(notes or [])
+        rows = list(keys or [])
+        if rows and len(rows) == len(src):
+            out: list[str] = []
+            for text, row in zip(src, rows):
+                key = row.get("key") if isinstance(row, dict) else None
+                args = row.get("args") if isinstance(row, dict) else {}
+                out.append(render_keyed(str(text), key, args if isinstance(args, dict) else {}))
+            return out
+        return [render_keyed(str(text)) for text in src]
 
     def _load_preview(self) -> None:
         p = self._preview
-        self.notes.setPlainText("\n".join(p.notes))
+        self.notes.setPlainText("\n".join(self._localized_notes(p.notes, p.note_keys)))
         self.range_spin.setValue(p.range_hexes)
         self.aim_spin.setValue(p.aim_time_ac)
         if self._is_hip_fire:
             self.aim_spin.setValue(1)
             self.aim_spin.setEnabled(False)
-            self._aim_hint.setText("Hip fire — 1 AC aim time for EAL (−6 ALM)")
+            self._aim_hint.setText(tr("Hip fire — 1 AC aim time for EAL (−6 ALM)"))
         elif self._aim_accumulated > 0:
+
             self.aim_spin.setMaximum(self._aim_accumulated)
             self.aim_spin.setEnabled(self._editable)
-            self._aim_hint.setText(f"Aim AC spent on target: {self._aim_accumulated}")
+            self._aim_hint.setText(tr('Aim AC spent on target: {_aim_accumulated}', _aim_accumulated=self._aim_accumulated))
         else:
             self.aim_spin.setEnabled(self._editable)
             self._aim_hint.setText("")
@@ -385,10 +433,17 @@ class MapShotPreviewDialog(QDialog):
             self.ammo_combo.addItem("—", "")
             self.ammo_combo.setEnabled(False)
         self.ammo_combo.blockSignals(False)
-        cover_lines = list(p.cover_notes or [])
+        cover_lines = self._localized_notes(p.cover_notes, p.cover_note_keys)
         if p.estimated_cover_pf:
-            cover_lines.append(f"Estimated max cover PF on body ≈ {p.estimated_cover_pf:.1f}")
-        self.cover_notes.setPlainText("\n".join(cover_lines) if cover_lines else "(none)")
+            cover_lines.append(
+                tr(
+                    "Estimated max cover PF on body ≈ {pf:.1f}",
+                    pf=float(p.estimated_cover_pf),
+                )
+            )
+        self.cover_notes.setPlainText(
+            "\n".join(cover_lines) if cover_lines else tr("(none)")
+        )
         if p.manual_cover_pf is not None and p.manual_cover_pf > 0:
             self.manual_cover_pf.setValue(float(p.manual_cover_pf))
         else:
@@ -406,9 +461,9 @@ class MapShotPreviewDialog(QDialog):
         self.exposure_combo.clear()
         exposures = p.visible_exposures or [p.selected_exposure or p.exposure]
         for name in exposures:
-            self.exposure_combo.addItem(name, name)
+            self.exposure_combo.addItem(tr(name), name)
         if p.selected_exposure and self.exposure_combo.findData(p.selected_exposure) < 0:
-            self.exposure_combo.addItem(p.selected_exposure, p.selected_exposure)
+            self.exposure_combo.addItem(tr(p.selected_exposure), p.selected_exposure)
         idx = self.exposure_combo.findData(p.selected_exposure or p.exposure)
         if idx >= 0:
             self.exposure_combo.setCurrentIndex(idx)
@@ -468,7 +523,11 @@ class MapShotPreviewDialog(QDialog):
             reason = str(called.get("unavailable_reason") or "")
             self.aim_region_combo.setToolTip(reason)
         elif show_called:
-            self.called_label.setText("CENTER_MASS / RAW" if (p.aim_region or "CENTER_MASS") == "CENTER_MASS" else "")
+            self.called_label.setText(
+                tr("CENTER_MASS / RAW")
+                if (p.aim_region or "CENTER_MASS") == "CENTER_MASS"
+                else ""
+            )
         else:
             self.called_label.setText("")
 
@@ -510,10 +569,10 @@ class MapShotPreviewDialog(QDialog):
 
             for i in range(self.stance_list.count()):
                 item = self.stance_list.item(i)
-                item.setSelected(item.text() in p.stance_mods)
+                item.setSelected(enum_item_id(item) in p.stance_mods)
             for i in range(self.vis_list.count()):
                 item = self.vis_list.item(i)
-                item.setSelected(item.text() in p.visibility_mods)
+                item.setSelected(enum_item_id(item) in p.visibility_mods)
 
             self.custom_table.setRowCount(0)
             for entry in p.custom_eal_modifiers:
@@ -615,12 +674,12 @@ class MapShotPreviewDialog(QDialog):
                 p.secondary_by_primary = {}
 
         p.stance_mods = [
-            self.stance_list.item(i).text()
+            enum_item_id(self.stance_list.item(i))
             for i in range(self.stance_list.count())
             if self.stance_list.item(i).isSelected()
         ]
         p.visibility_mods = [
-            self.vis_list.item(i).text()
+            enum_item_id(self.vis_list.item(i))
             for i in range(self.vis_list.count())
             if self.vis_list.item(i).isSelected()
         ]
@@ -668,9 +727,9 @@ class MapShotPreviewDialog(QDialog):
         """Undo confirmed status so the shooter can fix AC / params and retry."""
         self._preview.status = "open"
         if reason:
-            self.setWindowTitle(f"Shot Preview — Map Combat ({reason})")
+            self.setWindowTitle(tr('Shot Preview — Map Combat ({reason})', reason=reason))
         else:
-            self.setWindowTitle("Shot Preview — Map Combat")
+            self.setWindowTitle(tr("Shot Preview — Map Combat"))
 
     def _emit_cancel_once(self) -> None:
         """Emit cancelled at most once (Cancel button, Esc, or window X)."""

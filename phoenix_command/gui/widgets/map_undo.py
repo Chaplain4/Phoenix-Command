@@ -11,6 +11,7 @@ from phoenix_command.gui.widgets.edit_history import (
     apply_entry,
 )
 from phoenix_command.gui.widgets.map_interaction import CancelReason, CancelResult
+from phoenix_command.gui.i18n import tr
 from phoenix_command.session.domains.map_state import MapState
 
 
@@ -48,8 +49,8 @@ class MapUndoController:
         reason = CancelReason.UNDO if direction == DIR_UNDO else CancelReason.REDO
         cancelled = host.cancel_all(reason, commit=False)
         if cancelled.was_active:
-            verb = "Undo" if direction == DIR_UNDO else "Redo"
-            host.emit_status(f"{verb}: cancelled drag")
+            verb = tr("Undo") if direction == DIR_UNDO else tr("Redo")
+            host.emit_status(tr("{verb}: cancelled drag", verb=verb))
             return False
 
         ms = host.map_state()
@@ -57,7 +58,7 @@ class MapUndoController:
             return False
         history = host.edit_history()
         token = host.map_token()
-        verb = "Undo" if direction == DIR_UNDO else "Redo"
+        verb = tr("Undo") if direction == DIR_UNDO else tr("Redo")
         discarded = history.discard_invalid_tops(
             map_token=token,
             layer_exists=lambda lid: ms.get_layer(lid) is not None,
@@ -65,7 +66,13 @@ class MapUndoController:
         )
         if discarded:
             history.clear_pending_conflict()
-            host.emit_status(f"{verb}: discarded invalid entry ({discarded[-1]})")
+            host.emit_status(
+                tr(
+                    "{verb}: discarded invalid entry ({entry})",
+                    verb=verb,
+                    entry=discarded[-1],
+                )
+            )
         stack = history.stack_for(direction)
         if not stack:
             return False
@@ -82,7 +89,7 @@ class MapUndoController:
                 direction=direction,
             )
             if name:
-                host.emit_status(f"{verb}: switch to layer {name}")
+                host.emit_status(tr("{verb}: switch to layer {name}", verb=verb, name=name))
             return False
 
         if direction == DIR_UNDO:
@@ -97,7 +104,11 @@ class MapUndoController:
             if pending is entry:
                 history.clear_pending_conflict()
                 host.emit_status(
-                    f"{verb}: dropped conflicting entry ({skipped} keys)"
+                    tr(
+                        "{verb}: dropped conflicting entry ({skipped} keys)",
+                        verb=verb,
+                        skipped=skipped,
+                    )
                 )
                 return True
             if direction == DIR_UNDO:
@@ -106,7 +117,11 @@ class MapUndoController:
                 history.push_redo(entry)
             history._pending_conflict = entry
             host.emit_status(
-                f"{verb}: nothing restored, skipped {skipped} (conflict)"
+                tr(
+                    "{verb}: nothing restored, skipped {skipped} (conflict)",
+                    verb=verb,
+                    skipped=skipped,
+                )
             )
             return True
 
@@ -120,11 +135,24 @@ class MapUndoController:
             host.rebuild_scene()
             host.emit_map_changed()
         if restored == 0 and skipped > 0:
-            host.emit_status(f"{verb}: nothing restored, skipped {skipped}")
+            host.emit_status(
+                tr(
+                    "{verb}: nothing restored, skipped {skipped}",
+                    verb=verb,
+                    skipped=skipped,
+                )
+            )
         elif skipped > 0:
             host.emit_status(
-                f"{verb}: restored {restored}, skipped {skipped}"
+                tr(
+                    "{verb}: restored {restored}, skipped {skipped}",
+                    verb=verb,
+                    restored=restored,
+                    skipped=skipped,
+                )
             )
         else:
-            host.emit_status(f"{verb}: restored {restored}")
+            host.emit_status(
+                tr("{verb}: restored {restored}", verb=verb, restored=restored)
+            )
         return True

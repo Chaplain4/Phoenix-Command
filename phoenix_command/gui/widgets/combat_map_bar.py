@@ -20,6 +20,8 @@ from PyQt6.QtWidgets import (
 from phoenix_command.session.domains.impulse_combat_state import ImpulseCombatState
 
 
+from phoenix_command.gui.i18n import tr
+
 class CombatMapBar(QWidget):
     """Phase/impulse display and token action controls."""
 
@@ -60,12 +62,12 @@ class CombatMapBar(QWidget):
         row2 = QHBoxLayout()
         row2.setContentsMargins(0, 0, 0, 0)
 
-        self._phase_label = QLabel("Phase 1")
+        self._phase_label = QLabel(tr("Phase 1"))
         row1.addWidget(self._phase_label)
-        self._impulse_label = QLabel("Impulse 1/4")
+        self._impulse_label = QLabel(tr("Impulse 1/4"))
         row1.addWidget(self._impulse_label)
 
-        self._next_impulse_btn = QPushButton("Next Impulse")
+        self._next_impulse_btn = QPushButton(tr("Next Impulse"))
         self._next_impulse_btn.clicked.connect(self.advance_impulse_requested.emit)
         row1.addWidget(self._next_impulse_btn)
 
@@ -81,14 +83,15 @@ class CombatMapBar(QWidget):
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
         self._token_combo.currentIndexChanged.connect(self._on_token_changed)
-        row1.addWidget(QLabel("Token:"))
+        self._token_caption = QLabel(tr("Token:"))
+        row1.addWidget(self._token_caption)
         row1.addWidget(self._token_combo)
 
         self._status_label = QLabel("")
         self._status_label.setMinimumWidth(0)
         self._status_label.setMaximumWidth(220)
         self._status_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self._status_label.setToolTip("AC remaining this impulse (and pending progress)")
+        self._status_label.setToolTip(tr("AC remaining this impulse (and pending progress)"))
         row1.addWidget(self._status_label)
         row1.addStretch()
 
@@ -99,53 +102,58 @@ class CombatMapBar(QWidget):
         self._action_combo.setMinimumContentsLength(10)
         self._action_combo.currentIndexChanged.connect(self._on_action_changed)
         self._action_combo.setToolTip(
-            "Combat hotkeys (map focus): A Aim 1 AC; 1-4 ready poses; H holster. "
-            "Ready menu stays available."
+            tr(
+                "Combat hotkeys (map focus): A Aim 1 AC; 1-4 ready poses; H holster. "
+                "Ready menu stays available."
+            )
         )
-        row2.addWidget(QLabel("Action:"))
+        self._action_caption = QLabel(tr("Action:"))
+        row2.addWidget(self._action_caption)
         row2.addWidget(self._action_combo)
 
         self._aim_spin = QSpinBox()
         self._aim_spin.setRange(1, 20)
         self._aim_spin.setValue(1)
-        self._aim_spin_label = QLabel("AC:")
+        self._aim_spin_label = QLabel(tr("AC:"))
         row2.addWidget(self._aim_spin_label)
         row2.addWidget(self._aim_spin)
 
         self._fire_mode_combo = QComboBox()
         for mode in ("single", "3rb", "auto"):
-            self._fire_mode_combo.addItem(mode, mode)
+            self._fire_mode_combo.addItem(tr(mode), mode)
         self._fire_mode_combo.currentIndexChanged.connect(self._on_fire_mode_changed)
         row2.addWidget(self._fire_mode_combo)
 
-        self._do_action_btn = QPushButton("Do Action")
+        self._do_action_btn = QPushButton(tr("Do Action"))
         self._do_action_btn.clicked.connect(self._emit_action)
         row2.addWidget(self._do_action_btn)
 
-        self._duck_btn = QPushButton("Duck")
-        self._duck_btn.setToolTip("Defensive Duck (0 AC). Interrupts pending actions and aim.")
+        self._duck_btn = QPushButton(tr("Duck"))
+        self._duck_btn.setToolTip(tr("Defensive Duck (0 AC). Interrupts pending actions and aim."))
         self._duck_btn.clicked.connect(self._emit_duck)
         row2.addWidget(self._duck_btn)
 
-        self._abandon_btn = QPushButton("Abandon")
-        self._abandon_btn.setToolTip("Abandon unfinished action (progress lost).")
+        self._abandon_btn = QPushButton(tr("Abandon"))
+        self._abandon_btn.setToolTip(tr("Abandon unfinished action (progress lost)."))
         self._abandon_btn.clicked.connect(self._emit_abandon)
         self._abandon_btn.setEnabled(False)
         row2.addWidget(self._abandon_btn)
 
-        self._shot_btn = QPushButton("Declare Shot")
+        self._shot_btn = QPushButton(tr("Declare Shot"))
         self._shot_btn.clicked.connect(self._emit_declare_shot)
         row2.addWidget(self._shot_btn)
 
-        self._detail_7b = QCheckBox("7B Detail")
+        self._detail_7b = QCheckBox(tr("7B Detail"))
         self._detail_7b.setToolTip(
-            "Show Table 7B micro-steps (reload/draw/equipment/climb). "
-            "Simple macros (Reload, Select Weapon) always remain."
+            tr(
+                "Show Table 7B micro-steps (reload/draw/equipment/climb). "
+                "Simple macros (Reload, Select Weapon) always remain."
+            )
         )
         self._detail_7b.toggled.connect(self._on_detail_toggled)
         row2.addWidget(self._detail_7b)
 
-        self._ruler_btn = QPushButton("Ruler")
+        self._ruler_btn = QPushButton(tr("Ruler"))
         self._ruler_btn.clicked.connect(self.ruler_requested.emit)
         row2.addWidget(self._ruler_btn)
 
@@ -157,6 +165,57 @@ class CombatMapBar(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMinimumWidth(0)
         self.setVisible(False)
+
+    @staticmethod
+    def _tr_action_label(label: str) -> str:
+        """Translate engine action labels; keep weapon/grenade names as catalog text."""
+        if label.startswith("[7B] "):
+            return "[7B] " + tr(label[5:])
+        if label.startswith("Abandon pending (") and label.endswith(")"):
+            return tr("Abandon pending ({pid})", pid=label[len("Abandon pending (") : -1])
+        if label.startswith("Reload (") and label.endswith(")"):
+            return tr("Reload ({name})", name=label[len("Reload (") : -1])
+        if label.startswith("Cycle (") and label.endswith(")"):
+            return tr("Cycle ({name})", name=label[len("Cycle (") : -1])
+        if label.startswith("Arm "):
+            return tr("Arm {name}", name=label[len("Arm ") :])
+        if label.startswith("Cook "):
+            return tr("Cook {name}", name=label[len("Cook ") :])
+        if label.startswith("Recover recoil/balance (") and label.endswith(" AC)"):
+            owed = label[len("Recover recoil/balance (") : -len(" AC)")]
+            return tr("Recover recoil/balance ({owed} AC)", owed=owed)
+        return tr(label)
+
+    def retranslate(self) -> None:
+        self._next_impulse_btn.setText(tr("Next Impulse"))
+        self._token_caption.setText(tr("Token:"))
+        self._action_caption.setText(tr("Action:"))
+        self._do_action_btn.setText(tr("Do Action"))
+        self._duck_btn.setText(tr("Duck"))
+        self._duck_btn.setToolTip(tr("Defensive Duck (0 AC). Interrupts pending actions and aim."))
+        self._abandon_btn.setText(tr("Abandon"))
+        self._abandon_btn.setToolTip(tr("Abandon unfinished action (progress lost)."))
+        self._shot_btn.setText(tr("Declare Shot"))
+        self._detail_7b.setText(tr("7B Detail"))
+        self._detail_7b.setToolTip(
+            tr(
+                "Show Table 7B micro-steps (reload/draw/equipment/climb). "
+                "Simple macros (Reload, Select Weapon) always remain."
+            )
+        )
+        self._ruler_btn.setText(tr("Ruler"))
+        self._action_combo.setToolTip(
+            tr(
+                "Combat hotkeys (map focus): A Aim 1 AC; 1-4 ready poses; H holster. "
+                "Ready menu stays available."
+            )
+        )
+        self._status_label.setToolTip(tr("AC remaining this impulse (and pending progress)"))
+        for i, mode in enumerate(("single", "3rb", "auto")):
+            if i < self._fire_mode_combo.count():
+                self._fire_mode_combo.setItemText(i, tr(mode))
+        self.set_impulse_combat(self._impulse_combat)
+        self._rebuild_action_combo()
 
     def set_held_weapon_for_ready(self, weapon) -> None:
         """Held weapon for change_weapon_ready class-legal pose list."""
@@ -170,8 +229,8 @@ class CombatMapBar(QWidget):
         self._impulse_combat = state
         in_combat = state.map_mode == "combat"
         self.setVisible(in_combat)
-        self._phase_label.setText(f"Phase {state.phase}")
-        self._impulse_label.setText(f"Impulse {state.impulse + 1}/4")
+        self._phase_label.setText(tr("Phase {n}", n=state.phase))
+        self._impulse_label.setText(tr("Impulse {n}/4", n=state.impulse + 1))
         self._refresh_status()
 
     def _refresh_status(self) -> None:
@@ -193,7 +252,7 @@ class CombatMapBar(QWidget):
                 self._fire_mode_combo.blockSignals(False)
         else:
             self._status_label.setText("")
-            self._status_label.setToolTip("AC remaining this impulse (and pending progress)")
+            self._status_label.setToolTip(tr("AC remaining this impulse (and pending progress)"))
             self._abandon_btn.setEnabled(False)
 
     def set_tokens(self, token_labels: dict[str, str]) -> None:
@@ -238,8 +297,10 @@ class CombatMapBar(QWidget):
         self._action_combo.blockSignals(True)
         self._action_combo.clear()
         for action_id, label, cost in actions:
-            cost_str = f" ({cost} AC)" if isinstance(cost, (int, float)) else ""
-            self._action_combo.addItem(f"{label}{cost_str}", action_id)
+            cost_str = (
+                tr(" ({cost} AC)", cost=cost) if isinstance(cost, (int, float)) else ""
+            )
+            self._action_combo.addItem(f"{self._tr_action_label(label)}{cost_str}", action_id)
         if prev_id is not None:
             idx = self._action_combo.findData(prev_id)
             if idx >= 0:
@@ -254,18 +315,18 @@ class CombatMapBar(QWidget):
         """Facing Table 7B: 60–120° = 2–4 steps; firing facing change fixed at 2."""
         action_id = self._action_combo.currentData()
         if action_id == "facing_change_60_120":
-            self._aim_spin_label.setText("Steps:")
+            self._aim_spin_label.setText(tr("Steps:"))
             self._aim_spin.setRange(2, 4)
             if self._aim_spin.value() < 2:
                 self._aim_spin.setValue(2)
             elif self._aim_spin.value() > 4:
                 self._aim_spin.setValue(4)
         elif action_id == "facing_change_60_firing":
-            self._aim_spin_label.setText("Steps:")
+            self._aim_spin_label.setText(tr("Steps:"))
             self._aim_spin.setRange(2, 2)
             self._aim_spin.setValue(2)
         else:
-            self._aim_spin_label.setText("AC:")
+            self._aim_spin_label.setText(tr("AC:"))
             self._aim_spin.setRange(1, 20)
 
     def _update_token_combo_tooltip(self) -> None:
@@ -331,20 +392,23 @@ class CombatMapBar(QWidget):
             from PyQt6.QtWidgets import QInputDialog
             from phoenix_command.models.enums import MedicalAid
 
-            choices = [aid.value for aid in MedicalAid]
+            choice_ids = [aid.value for aid in MedicalAid]
+            choices = [tr(cid) for cid in choice_ids]
             current = "No Aid"
             # Prefer showing current aid if character card tracks it — default No Aid
             choice, ok = QInputDialog.getItem(
                 self,
-                "Medical Aid",
-                "Aid level:",
+                tr("Medical Aid"),
+                tr("Aid level:"),
                 choices,
-                max(0, choices.index(current)) if current in choices else 0,
+                max(0, choice_ids.index(current)) if current in choice_ids else 0,
                 False,
             )
             if not ok or not choice:
                 return
-            args["medical_aid"] = choice
+            args["medical_aid"] = (
+                choice if choice in choice_ids else choice_ids[choices.index(choice)]
+            )
         if action_id == "change_weapon_ready":
             from PyQt6.QtWidgets import QInputDialog
 
@@ -356,20 +420,23 @@ class CombatMapBar(QWidget):
             rt = self._impulse_combat.token_runtime.get(self._selected_token_id or "")
             cur = parse_weapon_ready(getattr(rt, "weapon_ready", None)) if rt else None
             poses = allowed_ready_for_weapon(self._held_weapon_for_ready)
-            choices = [p.value for p in poses if cur is None or p != cur]
+            choice_ids = [p.value for p in poses if cur is None or p != cur]
+            choices = [tr(cid) for cid in choice_ids]
             if not choices:
                 return
             choice, ok = QInputDialog.getItem(
                 self,
-                "Weapon Ready",
-                "Ready pose:",
+                tr("Weapon Ready"),
+                tr("Ready pose:"),
                 choices,
                 0,
                 False,
             )
             if not ok or not choice:
                 return
-            args["weapon_ready"] = choice
+            args["weapon_ready"] = (
+                choice if choice in choice_ids else choice_ids[choices.index(choice)]
+            )
         self.combat_action_requested.emit(self._selected_token_id, action_id, args)
 
     def _emit_duck(self) -> None:

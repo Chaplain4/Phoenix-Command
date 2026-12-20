@@ -13,6 +13,9 @@ from phoenix_command.gui.dialogs.cover_pf_controls import add_cover_pf_controls
 from phoenix_command.simulations.combat_simulator import CombatSimulator, TargetGroup
 
 
+from phoenix_command.gui.i18n import tr
+from phoenix_command.gui.i18n_widgets import add_enum_list_item
+
 class ShotgunBurstFireDialog(QDialog):
     """Dialog for shotgun burst fire simulation (full auto with pellet ammo)."""
 
@@ -20,7 +23,7 @@ class ShotgunBurstFireDialog(QDialog):
                  preset_shooter=None, preset_weapon=None, preset_ammo=None):
         super().__init__(parent)
         self.characters = characters
-        self.setWindowTitle("Shotgun Burst Fire")
+        self.setWindowTitle(tr("Shotgun Burst Fire"))
         self.setMinimumSize(800, 700)
         self.current_step = 0
         self.primary_targets = []  # Primary targets in burst arc
@@ -64,15 +67,15 @@ class ShotgunBurstFireDialog(QDialog):
         self.stack.addWidget(self._create_results_step())           # Step 7
 
         nav_layout = QHBoxLayout()
-        self.prev_btn = QPushButton("Previous")
+        self.prev_btn = QPushButton(tr("Previous"))
         self.prev_btn.clicked.connect(self._previous_step)
         self.prev_btn.setEnabled(False)
-        self.next_btn = QPushButton("Next")
+        self.next_btn = QPushButton(tr("Next"))
         self.next_btn.clicked.connect(self._next_step)
-        self.simulate_btn = QPushButton("Simulate")
+        self.simulate_btn = QPushButton(tr("Simulate"))
         self.simulate_btn.clicked.connect(self._simulate)
         self.simulate_btn.setVisible(False)
-        self.close_btn = QPushButton("Close")
+        self.close_btn = QPushButton(tr("Close"))
         self.close_btn.clicked.connect(self.accept)
 
         nav_layout.addWidget(self.prev_btn)
@@ -97,37 +100,37 @@ class ShotgunBurstFireDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        shooter_group = QGroupBox("Shooter")
+        shooter_group = QGroupBox(tr("Shooter"))
         shooter_layout = QFormLayout()
         self.shooter_combo = QComboBox()
         for char in self.characters:
             self.shooter_combo.addItem(char.name, char)
         self.shooter_combo.currentIndexChanged.connect(self._on_shooter_changed)
-        shooter_layout.addRow("Character:", self.shooter_combo)
+        shooter_layout.addRow(tr("Character:"), self.shooter_combo)
         shooter_group.setLayout(shooter_layout)
         layout.addWidget(shooter_group)
 
-        weapon_group = QGroupBox("Weapon (Full Auto with Shotgun Ammo)")
+        weapon_group = QGroupBox(tr("Weapon (Full Auto with Shotgun Ammo)"))
         weapon_layout = QFormLayout()
         self.weapon_combo = QComboBox()
         self.weapon_combo.currentIndexChanged.connect(self._on_weapon_changed)
-        weapon_layout.addRow("Weapon:", self.weapon_combo)
+        weapon_layout.addRow(tr("Weapon:"), self.weapon_combo)
 
         self.weapon_info_label = QLabel()
         self.weapon_info_label.setWordWrap(True)
-        weapon_layout.addRow("Info:", self.weapon_info_label)
+        weapon_layout.addRow(tr("Info:"), self.weapon_info_label)
         weapon_group.setLayout(weapon_layout)
         layout.addWidget(weapon_group)
 
-        ammo_group = QGroupBox("Ammunition (Pellet)")
+        ammo_group = QGroupBox(tr("Ammunition (Pellet)"))
         ammo_layout = QFormLayout()
         self.ammo_combo = QComboBox()
         self.ammo_combo.currentIndexChanged.connect(self._on_ammo_changed)
-        ammo_layout.addRow("Ammo:", self.ammo_combo)
+        ammo_layout.addRow(tr("Ammo:"), self.ammo_combo)
 
         self.ammo_info_label = QLabel()
         self.ammo_info_label.setWordWrap(True)
-        ammo_layout.addRow("Info:", self.ammo_info_label)
+        ammo_layout.addRow(tr("Info:"), self.ammo_info_label)
         ammo_group.setLayout(ammo_layout)
         layout.addWidget(ammo_group)
 
@@ -139,53 +142,53 @@ class ShotgunBurstFireDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        common_group = QGroupBox("Common Parameters (Shooter)")
+        common_group = QGroupBox(tr("Common Parameters (Shooter)"))
         common_layout = QFormLayout()
 
         self.common_aim_spin = QSpinBox()
         self.common_aim_spin.setRange(0, 20)
         self.common_aim_spin.setValue(2)
-        common_layout.addRow("Aim Time (AC):", self.common_aim_spin)
+        common_layout.addRow(tr("Aim Time (AC):"), self.common_aim_spin)
 
         self.continuous_burst_spin = QSpinBox()
         self.continuous_burst_spin.setRange(0, 10)
         self.continuous_burst_spin.setValue(0)
-        self.continuous_burst_spin.setToolTip("Number of impulses of continuous burst fire (SAB penalty)")
-        common_layout.addRow("Continuous Burst Impulses:", self.continuous_burst_spin)
+        self.continuous_burst_spin.setToolTip(tr("Number of impulses of continuous burst fire (SAB penalty)"))
+        common_layout.addRow(tr("Continuous Burst Impulses:"), self.continuous_burst_spin)
 
         common_group.setLayout(common_layout)
         layout.addWidget(common_group)
 
-        stance_group = QGroupBox("Situation & Stance Modifiers")
+        stance_group = QGroupBox(tr("Situation & Stance Modifiers"))
         stance_layout = QVBoxLayout()
-        stance_layout.addWidget(QLabel("Select all applicable modifiers:"))
+        stance_layout.addWidget(QLabel(tr("Select all applicable modifiers:")))
         self.common_stance_list = QListWidget()
         self.common_stance_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         for stance in SituationStanceModifier4B:
-            self.common_stance_list.addItem(stance.name)
+            add_enum_list_item(self.common_stance_list, stance.name)
         stance_layout.addWidget(self.common_stance_list)
         stance_group.setLayout(stance_layout)
         layout.addWidget(stance_group)
 
-        vis_group = QGroupBox("Visibility Modifiers")
+        vis_group = QGroupBox(tr("Visibility Modifiers"))
         vis_layout = QVBoxLayout()
         self.common_vis_list = QListWidget()
         self.common_vis_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         for vis in VisibilityModifier4C:
-            self.common_vis_list.addItem(vis.name)
+            add_enum_list_item(self.common_vis_list, vis.name)
         vis_layout.addWidget(self.common_vis_list)
         vis_group.setLayout(vis_layout)
         layout.addWidget(vis_group)
 
-        move_group = QGroupBox("Shooter Movement")
+        move_group = QGroupBox(tr("Shooter Movement"))
         move_layout = QFormLayout()
         self.common_shooter_speed_spin = QSpinBox()
         self.common_shooter_speed_spin.setRange(0, 20)
         self.common_shooter_speed_spin.setValue(0)
-        move_layout.addRow("Shooter Speed (hex/imp):", self.common_shooter_speed_spin)
+        move_layout.addRow(tr("Shooter Speed (hex/imp):"), self.common_shooter_speed_spin)
 
         self.common_shooter_duck_check = QCheckBox()
-        move_layout.addRow("Shooter Reflexive Duck:", self.common_shooter_duck_check)
+        move_layout.addRow(tr("Shooter Reflexive Duck:"), self.common_shooter_duck_check)
         move_group.setLayout(move_layout)
         layout.addWidget(move_group)
 
@@ -196,11 +199,11 @@ class ShotgunBurstFireDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        info_label = QLabel("Select primary targets in the burst arc (each will receive a shotgun pattern):")
+        info_label = QLabel(tr("Select primary targets in the burst arc (each will receive a shotgun pattern):"))
         info_label.setWordWrap(True)
         layout.addWidget(info_label)
 
-        targets_group = QGroupBox("Select Primary Targets")
+        targets_group = QGroupBox(tr("Select Primary Targets"))
         targets_layout = QVBoxLayout()
         self.primary_targets_list = QListWidget()
         self.primary_targets_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
@@ -208,10 +211,10 @@ class ShotgunBurstFireDialog(QDialog):
         targets_group.setLayout(targets_layout)
         layout.addWidget(targets_group)
 
-        arc_group = QGroupBox("Arc of Fire")
+        arc_group = QGroupBox(tr("Arc of Fire"))
         arc_layout = QFormLayout()
 
-        self.arc_auto_check = QCheckBox("Use minimum effective arc")
+        self.arc_auto_check = QCheckBox(tr("Use minimum effective arc"))
         self.arc_auto_check.setChecked(True)
         self.arc_auto_check.stateChanged.connect(self._on_arc_auto_changed)
         arc_layout.addRow(self.arc_auto_check)
@@ -221,9 +224,9 @@ class ShotgunBurstFireDialog(QDialog):
         self.arc_spin.setValue(1.0)
         self.arc_spin.setSuffix(" hexes")
         self.arc_spin.setEnabled(False)
-        arc_layout.addRow("Custom Arc:", self.arc_spin)
+        arc_layout.addRow(tr("Custom Arc:"), self.arc_spin)
 
-        self.arc_info_label = QLabel("Arc will be calculated based on weapon and stance")
+        self.arc_info_label = QLabel(tr("Arc will be calculated based on weapon and stance"))
         self.arc_info_label.setWordWrap(True)
         arc_layout.addRow("", self.arc_info_label)
 
@@ -238,16 +241,16 @@ class ShotgunBurstFireDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        target_group = QGroupBox("Primary Target Parameters")
+        target_group = QGroupBox(tr("Primary Target Parameters"))
         target_layout = QVBoxLayout()
 
         self.primary_params_stack = QStackedWidget()
         target_layout.addWidget(self.primary_params_stack)
 
         nav = QHBoxLayout()
-        self.primary_prev_btn = QPushButton("Previous Target")
+        self.primary_prev_btn = QPushButton(tr("Previous Target"))
         self.primary_prev_btn.clicked.connect(self._prev_primary_target)
-        self.primary_next_btn = QPushButton("Next Target")
+        self.primary_next_btn = QPushButton(tr("Next Target"))
         self.primary_next_btn.clicked.connect(self._next_primary_target)
         self.primary_target_label = QLabel()
         nav.addWidget(self.primary_prev_btn)
@@ -260,21 +263,21 @@ class ShotgunBurstFireDialog(QDialog):
         layout.addWidget(target_group)
 
         # Pattern radius info
-        pattern_group = QGroupBox("Shotgun Pattern Info")
+        pattern_group = QGroupBox(tr("Shotgun Pattern Info"))
         pattern_layout = QVBoxLayout()
-        self.pattern_info_label = QLabel("Pattern radius will be shown based on range")
+        self.pattern_info_label = QLabel(tr("Pattern radius will be shown based on range"))
         self.pattern_info_label.setWordWrap(True)
         pattern_layout.addWidget(self.pattern_info_label)
         pattern_group.setLayout(pattern_layout)
         layout.addWidget(pattern_group)
 
         # Probability display section
-        prob_group = QGroupBox("Target Hit Probability")
+        prob_group = QGroupBox(tr("Target Hit Probability"))
         prob_layout = QVBoxLayout()
-        self.target_prob_label = QLabel("Configure parameters to see probability")
+        self.target_prob_label = QLabel(tr("Configure parameters to see probability"))
         self.target_prob_label.setWordWrap(True)
         prob_layout.addWidget(self.target_prob_label)
-        calc_prob_btn = QPushButton("Calculate Probability for Current Target")
+        calc_prob_btn = QPushButton(tr("Calculate Probability for Current Target"))
         calc_prob_btn.clicked.connect(self._calculate_target_probability)
         prob_layout.addWidget(calc_prob_btn)
         prob_group.setLayout(prob_layout)
@@ -287,7 +290,7 @@ class ShotgunBurstFireDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        info_label = QLabel("Select secondary targets within each primary target's shotgun pattern radius:")
+        info_label = QLabel(tr("Select secondary targets within each primary target's shotgun pattern radius:"))
         info_label.setWordWrap(True)
         layout.addWidget(info_label)
 
@@ -295,9 +298,9 @@ class ShotgunBurstFireDialog(QDialog):
         layout.addWidget(self.secondary_targets_stack)
 
         nav = QHBoxLayout()
-        self.secondary_group_prev_btn = QPushButton("Previous Primary")
+        self.secondary_group_prev_btn = QPushButton(tr("Previous Primary"))
         self.secondary_group_prev_btn.clicked.connect(self._prev_secondary_group)
-        self.secondary_group_next_btn = QPushButton("Next Primary")
+        self.secondary_group_next_btn = QPushButton(tr("Next Primary"))
         self.secondary_group_next_btn.clicked.connect(self._next_secondary_group)
         self.secondary_group_label = QLabel()
         nav.addWidget(self.secondary_group_prev_btn)
@@ -313,16 +316,16 @@ class ShotgunBurstFireDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        target_group = QGroupBox("Secondary Target Parameters")
+        target_group = QGroupBox(tr("Secondary Target Parameters"))
         target_layout = QVBoxLayout()
 
         self.secondary_params_stack = QStackedWidget()
         target_layout.addWidget(self.secondary_params_stack)
 
         nav = QHBoxLayout()
-        self.secondary_prev_btn = QPushButton("Previous Target")
+        self.secondary_prev_btn = QPushButton(tr("Previous Target"))
         self.secondary_prev_btn.clicked.connect(self._prev_secondary_target)
-        self.secondary_next_btn = QPushButton("Next Target")
+        self.secondary_next_btn = QPushButton(tr("Next Target"))
         self.secondary_next_btn.clicked.connect(self._next_secondary_target)
         self.secondary_target_label = QLabel()
         nav.addWidget(self.secondary_prev_btn)
@@ -341,14 +344,14 @@ class ShotgunBurstFireDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        results_group = QGroupBox("Results")
+        results_group = QGroupBox(tr("Results"))
         results_layout = QVBoxLayout()
         self.results_text = QTextEdit()
         self.results_text.setReadOnly(True)
         results_layout.addWidget(self.results_text)
 
         log_btn_layout = QHBoxLayout()
-        self.show_log_btn = QPushButton("Show Detailed Log")
+        self.show_log_btn = QPushButton(tr("Show Detailed Log"))
         self.show_log_btn.clicked.connect(self._show_log)
         self.show_log_btn.setEnabled(False)
         log_btn_layout.addWidget(self.show_log_btn)
@@ -364,7 +367,7 @@ class ShotgunBurstFireDialog(QDialog):
         """Update step indicator."""
         steps = ["1. Shooter & Weapon", "2. Common Parameters", "3. Primary Targets",
                 "4. Primary Target Params", "5. Secondary Targets", "6. Secondary Target Params", "7. Results"]
-        self.step_label.setText(f"Step {self.current_step + 1} of 7: {steps[self.current_step].split('. ')[1]}")
+        self.step_label.setText(tr('Step {v1} of 7: {v2}', v1=self.current_step + 1, v2=tr(steps[self.current_step].split('. ')[1])))
 
     def _previous_step(self):
         """Go to previous step."""
@@ -380,20 +383,20 @@ class ShotgunBurstFireDialog(QDialog):
             weapon = self.weapon_combo.currentData()
             ammo = self.ammo_combo.currentData()
             if not weapon:
-                QMessageBox.warning(self, "Error", "Please select a weapon")
+                QMessageBox.warning(self, tr("Error"), tr("Please select a weapon"))
                 return
             if not weapon.full_auto or not weapon.full_auto_rof:
-                QMessageBox.warning(self, "Error", "Selected weapon is not full auto capable")
+                QMessageBox.warning(self, tr("Error"), tr("Selected weapon is not full auto capable"))
                 return
             if not ammo or not ammo.pellet_count:
-                QMessageBox.warning(self, "Error", "Please select pellet ammunition")
+                QMessageBox.warning(self, tr("Error"), tr("Please select pellet ammunition"))
                 return
 
         if self.current_step == 2:
             # Validate primary target selection
             selected = self.primary_targets_list.selectedItems()
             if not selected:
-                QMessageBox.warning(self, "Error", "Please select at least one primary target")
+                QMessageBox.warning(self, tr("Error"), tr("Please select at least one primary target"))
                 return
             self._build_primary_params_pages()
 
@@ -429,7 +432,7 @@ class ShotgunBurstFireDialog(QDialog):
             for weapon in weapons:
                 # Only show full auto capable weapons
                 if weapon.full_auto and weapon.full_auto_rof:
-                    self.weapon_combo.addItem(f"{weapon.name} (ROF: {weapon.full_auto_rof})", weapon)
+                    self.weapon_combo.addItem(tr('{name} (ROF: {full_auto_rof})', name=weapon.name, full_auto_rof=weapon.full_auto_rof), weapon)
 
         self._on_weapon_changed()
 
@@ -531,9 +534,9 @@ class ShotgunBurstFireDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        layout.addWidget(QLabel(f"<b>Primary Target: {target.name}</b>"))
+        layout.addWidget(QLabel(tr('<b>Primary Target: {name}</b>', name=target.name)))
 
-        params_group = QGroupBox("Target Parameters")
+        params_group = QGroupBox(tr("Target Parameters"))
         params_layout = QFormLayout()
 
         range_spin = QSpinBox()
@@ -541,29 +544,29 @@ class ShotgunBurstFireDialog(QDialog):
         range_spin.setValue(10)
         range_spin.valueChanged.connect(lambda: self._update_pattern_info_for_target(target))
         self.cover_pf_spin = add_cover_pf_controls(params_layout)
-        params_layout.addRow("Range (hexes):", range_spin)
+        params_layout.addRow(tr("Range (hexes):"), range_spin)
 
         exposure_combo = QComboBox()
         for exp in TargetExposure:
-            exposure_combo.addItem(exp.name, exp)
-        params_layout.addRow("Exposure:", exposure_combo)
+            exposure_combo.addItem(tr(exp.name), exp)
+        params_layout.addRow(tr("Exposure:"), exposure_combo)
 
         front_check = QCheckBox()
         front_check.setChecked(True)
-        params_layout.addRow("Front Shot:", front_check)
+        params_layout.addRow(tr("Front Shot:"), front_check)
 
         orient_combo = QComboBox()
         for orient in TargetOrientation:
-            orient_combo.addItem(orient.name, orient)
-        params_layout.addRow("Orientation:", orient_combo)
+            orient_combo.addItem(tr(orient.name), orient)
+        params_layout.addRow(tr("Orientation:"), orient_combo)
 
         target_speed_spin = QSpinBox()
         target_speed_spin.setRange(0, 20)
         target_speed_spin.setValue(0)
-        params_layout.addRow("Target Speed (hex/imp):", target_speed_spin)
+        params_layout.addRow(tr("Target Speed (hex/imp):"), target_speed_spin)
 
         target_duck_check = QCheckBox()
-        params_layout.addRow("Target Reflexive Duck:", target_duck_check)
+        params_layout.addRow(tr("Target Reflexive Duck:"), target_duck_check)
 
         params_group.setLayout(params_layout)
         layout.addWidget(params_group)
@@ -593,12 +596,12 @@ class ShotgunBurstFireDialog(QDialog):
                 if range_hexes <= bd.range_hexes:
                     if bd.pattern_radius is not None:
                         self.pattern_info_label.setText(
-                            f"Pattern radius at {range_hexes} hex: {bd.pattern_radius} hexes"
+                            tr('Pattern radius at {range_hexes} hex: {pattern_radius} hexes', range_hexes=range_hexes, pattern_radius=bd.pattern_radius)
                         )
                     else:
-                        self.pattern_info_label.setText("No pattern data at this range")
+                        self.pattern_info_label.setText(tr("No pattern data at this range"))
                     return
-            self.pattern_info_label.setText("Out of range")
+            self.pattern_info_label.setText(tr("Out of range"))
 
     def _prev_primary_target(self):
         """Go to previous primary target."""
@@ -621,7 +624,7 @@ class ShotgunBurstFireDialog(QDialog):
         self.primary_prev_btn.setEnabled(idx > 0)
         self.primary_next_btn.setEnabled(idx < count - 1)
         if count > 0 and idx < len(self.primary_targets):
-            self.primary_target_label.setText(f"Primary {idx + 1} of {count}: {self.primary_targets[idx].name}")
+            self.primary_target_label.setText(tr('Primary {v1} of {count}: {v2}', v1=idx + 1, count=count, v2=self.primary_targets[idx].name))
             self._update_pattern_info_for_target(self.primary_targets[idx])
 
     def _build_secondary_targets_pages(self):
@@ -648,10 +651,10 @@ class ShotgunBurstFireDialog(QDialog):
                         pattern_radius = bd.pattern_radius
                         break
 
-            layout.addWidget(QLabel(f"<b>Primary: {primary.name}</b>"))
+            layout.addWidget(QLabel(tr('<b>Primary: {name}</b>', name=primary.name)))
             if pattern_radius:
-                layout.addWidget(QLabel(f"Pattern radius: {pattern_radius} hexes"))
-            layout.addWidget(QLabel("Select secondary targets within pattern:"))
+                layout.addWidget(QLabel(tr('Pattern radius: {pattern_radius} hexes', pattern_radius=pattern_radius)))
+            layout.addWidget(QLabel(tr("Select secondary targets within pattern:")))
 
             secondary_list = QListWidget()
             secondary_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
@@ -690,7 +693,7 @@ class ShotgunBurstFireDialog(QDialog):
         self.secondary_group_prev_btn.setEnabled(idx > 0)
         self.secondary_group_next_btn.setEnabled(idx < count - 1)
         if count > 0 and idx < len(self.primary_targets):
-            self.secondary_group_label.setText(f"Primary {idx + 1} of {count}: {self.primary_targets[idx].name}")
+            self.secondary_group_label.setText(tr('Primary {v1} of {count}: {v2}', v1=idx + 1, count=count, v2=self.primary_targets[idx].name))
 
     def _build_secondary_params_pages(self):
         """Build parameter pages for all secondary targets."""
@@ -727,7 +730,7 @@ class ShotgunBurstFireDialog(QDialog):
             # No secondary targets - create empty page
             empty_page = QWidget()
             empty_layout = QVBoxLayout(empty_page)
-            empty_layout.addWidget(QLabel("No secondary targets selected."))
+            empty_layout.addWidget(QLabel(tr("No secondary targets selected.")))
             empty_layout.addStretch()
             self.secondary_params_stack.addWidget(empty_page)
 
@@ -739,10 +742,10 @@ class ShotgunBurstFireDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        layout.addWidget(QLabel(f"<b>Secondary Target: {secondary.name}</b>"))
-        layout.addWidget(QLabel(f"(In pattern of: {primary.name})"))
+        layout.addWidget(QLabel(tr('<b>Secondary Target: {name}</b>', name=secondary.name)))
+        layout.addWidget(QLabel(tr('(In pattern of: {name})', name=primary.name)))
 
-        params_group = QGroupBox("Target Parameters")
+        params_group = QGroupBox(tr("Target Parameters"))
         params_layout = QFormLayout()
 
         # Use primary's range as default
@@ -751,29 +754,29 @@ class ShotgunBurstFireDialog(QDialog):
         range_spin = QSpinBox()
         range_spin.setRange(1, 500)
         range_spin.setValue(primary_range)
-        params_layout.addRow("Range (hexes):", range_spin)
+        params_layout.addRow(tr("Range (hexes):"), range_spin)
 
         exposure_combo = QComboBox()
         for exp in TargetExposure:
-            exposure_combo.addItem(exp.name, exp)
-        params_layout.addRow("Exposure:", exposure_combo)
+            exposure_combo.addItem(tr(exp.name), exp)
+        params_layout.addRow(tr("Exposure:"), exposure_combo)
 
         front_check = QCheckBox()
         front_check.setChecked(True)
-        params_layout.addRow("Front Shot:", front_check)
+        params_layout.addRow(tr("Front Shot:"), front_check)
 
         orient_combo = QComboBox()
         for orient in TargetOrientation:
-            orient_combo.addItem(orient.name, orient)
-        params_layout.addRow("Orientation:", orient_combo)
+            orient_combo.addItem(tr(orient.name), orient)
+        params_layout.addRow(tr("Orientation:"), orient_combo)
 
         target_speed_spin = QSpinBox()
         target_speed_spin.setRange(0, 20)
         target_speed_spin.setValue(0)
-        params_layout.addRow("Target Speed (hex/imp):", target_speed_spin)
+        params_layout.addRow(tr("Target Speed (hex/imp):"), target_speed_spin)
 
         target_duck_check = QCheckBox()
-        params_layout.addRow("Target Reflexive Duck:", target_duck_check)
+        params_layout.addRow(tr("Target Reflexive Duck:"), target_duck_check)
 
         params_group.setLayout(params_layout)
         layout.addWidget(params_group)
@@ -814,10 +817,10 @@ class ShotgunBurstFireDialog(QDialog):
         if self.all_secondary_targets and idx < len(self.all_secondary_targets):
             primary, secondary = self.all_secondary_targets[idx]
             self.secondary_target_label.setText(
-                f"Secondary {idx + 1} of {count}: {secondary.name} (in {primary.name}'s pattern)"
+                tr("Secondary {v1} of {count}: {name} (in {v2}'s pattern)", v1=idx + 1, count=count, name=secondary.name, v2=primary.name)
             )
         else:
-            self.secondary_target_label.setText("No secondary targets")
+            self.secondary_target_label.setText(tr("No secondary targets"))
 
     def _simulate(self):
         """Run shotgun burst fire simulation."""
@@ -826,7 +829,7 @@ class ShotgunBurstFireDialog(QDialog):
         ammo = self.ammo_combo.currentData()
 
         if not all([shooter, weapon, ammo]) or not self.primary_targets:
-            QMessageBox.warning(self, "Error", "Please select all parameters and targets")
+            QMessageBox.warning(self, tr("Error"), tr("Please select all parameters and targets"))
             return
 
         # Get common parameters
@@ -940,7 +943,13 @@ class ShotgunBurstFireDialog(QDialog):
         if main_window and hasattr(main_window, 'combat_log'):
             target_names = ", ".join([t.name for t in primary_targets])
             main_window.combat_log.append_system(
-                f"{shooter.name} fires shotgun burst from {weapon.name} at {target_names}"
+                f"{shooter.name} fires shotgun burst from {weapon.name} at {target_names}",
+                msg_key="{shooter} fires shotgun burst from {weapon} at {targets}",
+                msg_args={
+                    "shooter": shooter.name,
+                    "weapon": weapon.name,
+                    "targets": target_names,
+                },
             )
             for result in results:
                 main_window._log_shot_result(result)
@@ -1009,7 +1018,7 @@ class ShotgunBurstFireDialog(QDialog):
         """Show detailed log."""
         if hasattr(self, 'last_results') and self.last_results:
             dialog = QDialog(self)
-            dialog.setWindowTitle("Detailed Log")
+            dialog.setWindowTitle(tr("Detailed Log"))
             dialog.setMinimumSize(600, 400)
             layout = QVBoxLayout(dialog)
 
@@ -1018,7 +1027,7 @@ class ShotgunBurstFireDialog(QDialog):
             log_text.setPlainText(self.last_results[0].log if self.last_results[0].log else "No log available")
             layout.addWidget(log_text)
 
-            close_btn = QPushButton("Close")
+            close_btn = QPushButton(tr("Close"))
             close_btn.clicked.connect(dialog.accept)
             layout.addWidget(close_btn)
 
@@ -1030,7 +1039,7 @@ class ShotgunBurstFireDialog(QDialog):
 
         idx = self.primary_params_stack.currentIndex()
         if idx < 0 or idx >= len(self.primary_targets):
-            self.target_prob_label.setText("No target selected")
+            self.target_prob_label.setText(tr("No target selected"))
             return
 
         shooter = self.shooter_combo.currentData()
@@ -1038,7 +1047,7 @@ class ShotgunBurstFireDialog(QDialog):
         ammo = self.ammo_combo.currentData()
 
         if not shooter or not weapon or not ammo:
-            self.target_prob_label.setText("Please select shooter, weapon, and ammo")
+            self.target_prob_label.setText(tr("Please select shooter, weapon, and ammo"))
             return
 
         target = self.primary_targets[idx]

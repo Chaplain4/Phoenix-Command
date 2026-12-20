@@ -153,7 +153,19 @@ def apply_mpc_injury_modifiers_to_preview(
         cleaned.append({"label": label, "alm": int(alm_penalty)})
         note = f"{alm_penalty:+d} ALM ({label})"
         if note not in preview.notes:
-            preview.notes = list(preview.notes) + [note]
+            from phoenix_command.simulations.note_keys import append_keyed_note
+
+            notes = list(preview.notes or [])
+            keys = list(getattr(preview, "note_keys", None) or [])
+            append_keyed_note(
+                notes,
+                keys,
+                "{alm} ALM ({label})",
+                alm=f"{alm_penalty:+d}",
+                label=label,
+            )
+            preview.notes = notes
+            preview.note_keys = keys
     preview.custom_eal_modifiers = cleaned
 
 

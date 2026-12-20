@@ -13,13 +13,16 @@ from phoenix_command.gui.dialogs.cover_pf_controls import add_cover_pf_controls
 from phoenix_command.simulations.combat_simulator import CombatSimulator
 
 
+from phoenix_command.gui.i18n import tr
+from phoenix_command.gui.i18n_widgets import add_enum_list_item
+
 class ThreeRoundBurstDialog(QDialog):
     """Dialog for three round burst simulation."""
     
     def __init__(self, characters: list[Character], parent=None):
         super().__init__(parent)
         self.characters = characters
-        self.setWindowTitle("Three Round Burst")
+        self.setWindowTitle(tr("Three Round Burst"))
         self.setMinimumSize(700, 600)
         self.current_step = 0
         
@@ -43,15 +46,15 @@ class ThreeRoundBurstDialog(QDialog):
         self.stack.addWidget(self._create_results_step())
         
         nav_layout = QHBoxLayout()
-        self.prev_btn = QPushButton("Previous")
+        self.prev_btn = QPushButton(tr("Previous"))
         self.prev_btn.clicked.connect(self._previous_step)
         self.prev_btn.setEnabled(False)
-        self.next_btn = QPushButton("Next")
+        self.next_btn = QPushButton(tr("Next"))
         self.next_btn.clicked.connect(self._next_step)
-        self.simulate_btn = QPushButton("Simulate")
+        self.simulate_btn = QPushButton(tr("Simulate"))
         self.simulate_btn.clicked.connect(self._simulate)
         self.simulate_btn.setVisible(False)
-        self.close_btn = QPushButton("Close")
+        self.close_btn = QPushButton(tr("Close"))
         self.close_btn.clicked.connect(self.accept)
         
         nav_layout.addWidget(self.prev_btn)
@@ -69,28 +72,28 @@ class ThreeRoundBurstDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         
-        shooter_group = QGroupBox("Shooter")
+        shooter_group = QGroupBox(tr("Shooter"))
         shooter_layout = QFormLayout()
         self.shooter_combo = QComboBox()
         for char in self.characters:
             self.shooter_combo.addItem(char.name, char)
         self.shooter_combo.currentIndexChanged.connect(self._on_shooter_changed)
-        shooter_layout.addRow("Character:", self.shooter_combo)
+        shooter_layout.addRow(tr("Character:"), self.shooter_combo)
         shooter_group.setLayout(shooter_layout)
         layout.addWidget(shooter_group)
         
-        weapon_group = QGroupBox("Weapon")
+        weapon_group = QGroupBox(tr("Weapon"))
         weapon_layout = QFormLayout()
         self.weapon_combo = QComboBox()
         self.weapon_combo.currentIndexChanged.connect(self._on_weapon_changed)
-        weapon_layout.addRow("Weapon:", self.weapon_combo)
+        weapon_layout.addRow(tr("Weapon:"), self.weapon_combo)
         weapon_group.setLayout(weapon_layout)
         layout.addWidget(weapon_group)
         
-        ammo_group = QGroupBox("Ammunition")
+        ammo_group = QGroupBox(tr("Ammunition"))
         ammo_layout = QFormLayout()
         self.ammo_combo = QComboBox()
-        ammo_layout.addRow("Ammo:", self.ammo_combo)
+        ammo_layout.addRow(tr("Ammo:"), self.ammo_combo)
         ammo_group.setLayout(ammo_layout)
         layout.addWidget(ammo_group)
         
@@ -102,40 +105,40 @@ class ThreeRoundBurstDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         
-        target_group = QGroupBox("Target")
+        target_group = QGroupBox(tr("Target"))
         target_layout = QFormLayout()
         self.target_combo = QComboBox()
-        target_layout.addRow("Character:", self.target_combo)
+        target_layout.addRow(tr("Character:"), self.target_combo)
         target_group.setLayout(target_layout)
         layout.addWidget(target_group)
         
-        params_group = QGroupBox("Basic Parameters")
+        params_group = QGroupBox(tr("Basic Parameters"))
         params_layout = QFormLayout()
         
         self.range_spin = QSpinBox()
         self.range_spin.setRange(1, 500)
         self.range_spin.setValue(10)
-        params_layout.addRow("Range (hexes):", self.range_spin)
+        params_layout.addRow(tr("Range (hexes):"), self.range_spin)
         
         self.exposure_combo = QComboBox()
         for exp in TargetExposure:
-            self.exposure_combo.addItem(exp.name, exp)
-        params_layout.addRow("Target Exposure:", self.exposure_combo)
+            self.exposure_combo.addItem(tr(exp.name), exp)
+        params_layout.addRow(tr("Target Exposure:"), self.exposure_combo)
         self.cover_pf_spin = add_cover_pf_controls(params_layout)
         
         self.aim_spin = QSpinBox()
         self.aim_spin.setRange(0, 20)
         self.aim_spin.setValue(2)
-        params_layout.addRow("Aim Time (AC):", self.aim_spin)
+        params_layout.addRow(tr("Aim Time (AC):"), self.aim_spin)
         
         self.front_check = QCheckBox()
         self.front_check.setChecked(True)
-        params_layout.addRow("Front Shot:", self.front_check)
+        params_layout.addRow(tr("Front Shot:"), self.front_check)
         
         self.target_orient_combo = QComboBox()
         for orient in TargetOrientation:
-            self.target_orient_combo.addItem(orient.name, orient)
-        params_layout.addRow("Target Orientation:", self.target_orient_combo)
+            self.target_orient_combo.addItem(tr(orient.name), orient)
+        params_layout.addRow(tr("Target Orientation:"), self.target_orient_combo)
         
         params_group.setLayout(params_layout)
         layout.addWidget(params_group)
@@ -148,13 +151,13 @@ class ThreeRoundBurstDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         
-        stance_group = QGroupBox("Situation & Stance Modifiers")
+        stance_group = QGroupBox(tr("Situation & Stance Modifiers"))
         stance_layout = QVBoxLayout()
-        stance_layout.addWidget(QLabel("Select all applicable modifiers:"))
+        stance_layout.addWidget(QLabel(tr("Select all applicable modifiers:")))
         self.stance_list = QListWidget()
         self.stance_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         for stance in SituationStanceModifier4B:
-            self.stance_list.addItem(stance.name)
+            add_enum_list_item(self.stance_list, stance.name)
         stance_layout.addWidget(self.stance_list)
         stance_group.setLayout(stance_layout)
         layout.addWidget(stance_group)
@@ -166,45 +169,45 @@ class ThreeRoundBurstDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         
-        vis_group = QGroupBox("Visibility Modifiers")
+        vis_group = QGroupBox(tr("Visibility Modifiers"))
         vis_layout = QVBoxLayout()
-        vis_layout.addWidget(QLabel("Select all applicable modifiers:"))
+        vis_layout.addWidget(QLabel(tr("Select all applicable modifiers:")))
         self.visibility_list = QListWidget()
         self.visibility_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         for vis in VisibilityModifier4C:
-            self.visibility_list.addItem(vis.name)
+            add_enum_list_item(self.visibility_list, vis.name)
         vis_layout.addWidget(self.visibility_list)
         vis_group.setLayout(vis_layout)
         layout.addWidget(vis_group)
         
-        move_group = QGroupBox("Movement")
+        move_group = QGroupBox(tr("Movement"))
         move_layout = QFormLayout()
         
         self.shooter_speed_spin = QSpinBox()
         self.shooter_speed_spin.setRange(0, 20)
         self.shooter_speed_spin.setValue(0)
-        move_layout.addRow("Shooter Speed (hex/imp):", self.shooter_speed_spin)
+        move_layout.addRow(tr("Shooter Speed (hex/imp):"), self.shooter_speed_spin)
         
         self.target_speed_spin = QSpinBox()
         self.target_speed_spin.setRange(0, 20)
         self.target_speed_spin.setValue(0)
-        move_layout.addRow("Target Speed (hex/imp):", self.target_speed_spin)
+        move_layout.addRow(tr("Target Speed (hex/imp):"), self.target_speed_spin)
         
         self.shooter_duck_check = QCheckBox()
-        move_layout.addRow("Shooter Reflexive Duck:", self.shooter_duck_check)
+        move_layout.addRow(tr("Shooter Reflexive Duck:"), self.shooter_duck_check)
         
         self.target_duck_check = QCheckBox()
-        move_layout.addRow("Target Reflexive Duck:", self.target_duck_check)
+        move_layout.addRow(tr("Target Reflexive Duck:"), self.target_duck_check)
         
         move_group.setLayout(move_layout)
         layout.addWidget(move_group)
         
-        prob_group = QGroupBox("Hit Probabilities")
+        prob_group = QGroupBox(tr("Hit Probabilities"))
         prob_layout = QVBoxLayout()
-        self.prob_label = QLabel("Configure parameters to see probabilities")
+        self.prob_label = QLabel(tr("Configure parameters to see probabilities"))
         self.prob_label.setWordWrap(True)
         prob_layout.addWidget(self.prob_label)
-        calc_prob_btn = QPushButton("Calculate Probabilities")
+        calc_prob_btn = QPushButton(tr("Calculate Probabilities"))
         calc_prob_btn.clicked.connect(self._calculate_probability)
         prob_layout.addWidget(calc_prob_btn)
         prob_group.setLayout(prob_layout)
@@ -217,14 +220,14 @@ class ThreeRoundBurstDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         
-        results_group = QGroupBox("Results")
+        results_group = QGroupBox(tr("Results"))
         results_layout = QVBoxLayout()
         self.results_text = QTextEdit()
         self.results_text.setReadOnly(True)
         results_layout.addWidget(self.results_text)
         
         log_btn_layout = QHBoxLayout()
-        self.show_log_btn = QPushButton("Show Detailed Log")
+        self.show_log_btn = QPushButton(tr("Show Detailed Log"))
         self.show_log_btn.clicked.connect(self._show_log)
         self.show_log_btn.setEnabled(False)
         log_btn_layout.addWidget(self.show_log_btn)
@@ -240,7 +243,7 @@ class ThreeRoundBurstDialog(QDialog):
         """Update step indicator."""
         steps = ["1. Shooter & Weapon", "2. Target & Range", "3. Stance & Situation", 
                 "4. Visibility & Movement", "5. Results"]
-        self.step_label.setText(f"Step {self.current_step + 1} of 5: {steps[self.current_step].split('. ')[1]}")
+        self.step_label.setText(tr('Step {v1} of 5: {v2}', v1=self.current_step + 1, v2=tr(steps[self.current_step].split('. ')[1])))
     
     def _previous_step(self):
         """Go to previous step."""
@@ -258,10 +261,8 @@ class ThreeRoundBurstDialog(QDialog):
             if ammo and ammo.ballistic_data:
                 max_range = max(bd.range_hexes for bd in ammo.ballistic_data if not bd.beyond_max_range)
                 if range_hexes > max_range:
-                    QMessageBox.warning(self, "Out of Range",
-                                       f"Target is beyond effective range for this ammunition.\n"
-                                       f"Effective range: {max_range} hexes\n"
-                                       f"Target range: {range_hexes} hexes")
+                    QMessageBox.warning(self, tr("Out of Range"),
+                                       tr('Target is beyond effective range for this ammunition.\nEffective range: {max_range} hexes\nTarget range: {range_hexes} hexes', max_range=max_range, range_hexes=range_hexes))
                     return
         
         if self.current_step < 3:
@@ -313,7 +314,7 @@ class ThreeRoundBurstDialog(QDialog):
         target = self.target_combo.currentData()
         
         if not all([shooter, weapon, ammo, target]):
-            QMessageBox.warning(self, "Error", "Please select all parameters")
+            QMessageBox.warning(self, tr("Error"), tr("Please select all parameters"))
             return
         
         range_hexes = self.range_spin.value()
@@ -358,7 +359,15 @@ class ThreeRoundBurstDialog(QDialog):
             main_window = main_window.parent()
 
         if main_window and hasattr(main_window, 'combat_log'):
-            main_window.combat_log.append_system(f"{shooter.name} fires 3RB from {weapon.name} at {target.name}")
+            main_window.combat_log.append_system(
+                f"{shooter.name} fires 3RB from {weapon.name} at {target.name}",
+                msg_key="{shooter} fires 3RB from {weapon} at {target}",
+                msg_args={
+                    "shooter": shooter.name,
+                    "weapon": weapon.name,
+                    "target": target.name,
+                },
+            )
             for result in results:
                 main_window._log_shot_result(result)
             # Send detailed logs
@@ -420,7 +429,7 @@ class ThreeRoundBurstDialog(QDialog):
         """Show detailed log."""
         if hasattr(self, 'last_results') and self.last_results:
             dialog = QDialog(self)
-            dialog.setWindowTitle("Detailed Log")
+            dialog.setWindowTitle(tr("Detailed Log"))
             dialog.setMinimumSize(600, 400)
             layout = QVBoxLayout(dialog)
             
@@ -429,7 +438,7 @@ class ThreeRoundBurstDialog(QDialog):
             log_text.setPlainText(self.last_results[0].log if self.last_results[0].log else "No log available")
             layout.addWidget(log_text)
             
-            close_btn = QPushButton("Close")
+            close_btn = QPushButton(tr("Close"))
             close_btn.clicked.connect(dialog.accept)
             layout.addWidget(close_btn)
             
@@ -444,7 +453,7 @@ class ThreeRoundBurstDialog(QDialog):
         target = self.target_combo.currentData()
         
         if not all([shooter, weapon, target]):
-            self.prob_label.setText("Please select shooter, weapon, and target")
+            self.prob_label.setText(tr("Please select shooter, weapon, and target"))
             return
         
         range_hexes = self.range_spin.value()

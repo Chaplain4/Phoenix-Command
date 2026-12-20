@@ -28,6 +28,7 @@ class LosResult:
     through_opening: bool = False
     visible_exposures: list[TargetExposure] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    note_keys: list[dict] = field(default_factory=list)
     cover: CoverAnalysis | None = None
 
 
@@ -56,7 +57,10 @@ def check_los(
     shooter_st = shooter_stance or (
         getattr(shooter_rt, "stance", None) if shooter_rt else None
     ) or "standing"
+    from phoenix_command.simulations.note_keys import append_keyed_note, extend_keyed_notes
+
     notes: list[str] = []
+    note_keys: list[dict] = []
 
     if map_state:
         s_layer = map_state.get_layer(shooter.layer_id)
@@ -64,7 +68,13 @@ def check_los(
         elev_s = s_layer.elevation if s_layer else 0
         elev_t = t_layer.elevation if t_layer else 0
         if elev_s != elev_t:
-            notes.append(f"Cross-layer shot (elev {elev_s} → {elev_t})")
+            append_keyed_note(
+                notes,
+                note_keys,
+                "Cross-layer shot (elev {elev_s} → {elev_t})",
+                elev_s=elev_s,
+                elev_t=elev_t,
+            )
 
     s_ready = "holstered"
     if shooter_rt is not None:
@@ -82,12 +92,13 @@ def check_los(
         shooter_ready=s_ready,
         shooter_weapon=shooter_weapon,
     )
-    notes.extend(analysis.notes)
+    extend_keyed_notes(notes, note_keys, analysis.notes, analysis.note_keys)
 
     if analysis.blocked:
         return LosResult(
             blocked=True,
             notes=notes,
+            note_keys=note_keys,
             cover=analysis,
         )
 
@@ -97,6 +108,7 @@ def check_los(
         through_opening=through,
         visible_exposures=list(analysis.visible_exposures),
         notes=notes,
+        note_keys=note_keys,
         cover=analysis,
     )
 

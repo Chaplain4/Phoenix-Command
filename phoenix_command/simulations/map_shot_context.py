@@ -41,6 +41,7 @@ class MapShotContext:
     target_exposure: TargetExposure
     is_front_shot: bool
     visibility_notes: list[str]
+    visibility_note_keys: list[dict] = field(default_factory=list)
     visible_exposures: list[TargetExposure] = field(default_factory=list)
     los: LosResult | None = None
     orientation_key: str = "front"
@@ -250,33 +251,53 @@ def build_map_shot_context(
         custom_eal_modifiers=custom_eal,
     )
 
-    notes = [f"Range {range_hexes} rule hex ({meters:.1f} m)"]
-    notes.extend(los.notes)
+    from phoenix_command.simulations.note_keys import append_keyed_note, extend_keyed_notes
+
+    notes: list[str] = []
+    note_keys: list[dict] = []
+    append_keyed_note(
+        notes,
+        note_keys,
+        "Range {range_hexes} rule hex ({meters:.1f} m)",
+        range_hexes=range_hexes,
+        meters=meters,
+    )
+    extend_keyed_notes(notes, note_keys, los.notes, getattr(los, "note_keys", None))
     if shooter_rt.moved_this_impulse:
-        notes.append("Shooter moved this impulse")
+        append_keyed_note(notes, note_keys, "Shooter moved this impulse")
     if any(
         m is SituationStanceModifier4B.FIRING_FROM_THE_HIP
         or m is SituationStanceModifier4B.FIRING_PISTOL_WITH_ONE_HAND
         for m in stance_mods
         if m is not stance_mod
     ):
-        notes.append("Hip fire (not in firing stance)")
-    notes.append(f"Aim time {aim_ac}")
+        append_keyed_note(notes, note_keys, "Hip fire (not in firing stance)")
+    append_keyed_note(notes, note_keys, "Aim time {aim_ac}", aim_ac=aim_ac)
     if one_hand is not None:
-        notes.append(f"One-hand fire ({one_hand.name})")
+        append_keyed_note(
+            notes,
+            note_keys,
+            "One-hand fire ({name})",
+            name=one_hand.name,
+        )
     if shooter_rt.aim_impulses:
-        notes.append(f"Aimed {shooter_rt.aim_impulses} impulse(s) at target")
+        append_keyed_note(
+            notes,
+            note_keys,
+            "Aimed {impulses} impulse(s) at target",
+            impulses=shooter_rt.aim_impulses,
+        )
     if shooter_rt.ducking:
-        notes.append("Shooter ducking (−10 SA)")
+        append_keyed_note(notes, note_keys, "Shooter ducking (−10 SA)")
     if target_rt.ducking:
-        notes.append("Target ducking (−5 SA)")
+        append_keyed_note(notes, note_keys, "Target ducking (−5 SA)")
     if shooter_rt.hit_before_fire_this_impulse:
-        notes.append("Hit before fire this impulse (−10 ALM §5.7)")
+        append_keyed_note(notes, note_keys, "Hit before fire this impulse (−10 ALM §5.7)")
     bonus = second_shot_aim_bonus(
         shooter_rt, target.q, target.r, target.layer_id or ""
     )
     if bonus:
-        notes.append("Second shot +1 AC (same hex, stance held)")
+        append_keyed_note(notes, note_keys, "Second shot +1 AC (same hex, stance held)")
 
     return MapShotContext(
         range_rule_hexes=range_hexes,
@@ -284,6 +305,7 @@ def build_map_shot_context(
         target_exposure=exposure,
         is_front_shot=is_front,
         visibility_notes=notes,
+        visibility_note_keys=note_keys,
         visible_exposures=visible,
         los=los,
         orientation_key=rel,

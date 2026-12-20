@@ -15,6 +15,8 @@ from phoenix_command.gui.widgets.body_zones import BODY_ZONES, BodyZone, LOCATIO
 
 from typing import Optional, TYPE_CHECKING
 
+from phoenix_command.gui.i18n import tr
+
 if TYPE_CHECKING:
     from phoenix_command.models.character import Character
 
@@ -323,12 +325,12 @@ class _BodyCanvas(QWidget):
             armor = self._zone_armor.get(self._hovered_zone_idx, 0)
             armor_bpf = self._zone_armor_bpf.get(self._hovered_zone_idx, 0)
             hits = self._zone_hits.get(self._hovered_zone_idx, 0)
-            tip = f"<b>{zone.name}</b><br>"
-            tip += f"Hits: {hits}<br>"
-            tip += f"Total damage: {damage}<br>"
+            tip = f"<b>{tr(zone.name)}</b><br>"
+            tip += f"{tr('Hits')}: {hits}<br>"
+            tip += f"{tr('Total damage')}: {damage}<br>"
             if armor > 0 or armor_bpf > 0:
-                tip += f"Ballistic PF: {armor:.0f}<br>"
-                tip += f"Blunt PF: {armor_bpf:.0f}"
+                tip += tr("Ballistic PF: {armor:.0f}", armor=armor) + "<br>"
+                tip += tr("Blunt PF: {armor_bpf:.0f}", armor_bpf=armor_bpf)
             QToolTip.showText(event.globalPosition().toPoint(), tip, self)
         else:
             QToolTip.hideText()
@@ -356,7 +358,8 @@ class BodyDiagramWidget(QWidget):
         layout.setSpacing(4)
 
         # Title
-        title = QLabel("Body Diagram")
+        self._title_label = QLabel(tr("Body Diagram"))
+        title = self._title_label
         title.setStyleSheet("font-weight: bold; font-size: 12px;")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(title)
@@ -377,6 +380,7 @@ class BodyDiagramWidget(QWidget):
         # Legend
         legend_layout = QHBoxLayout()
         legend_layout.setSpacing(8)
+        self._legend_labels: list[tuple[object, str]] = []
         self._add_legend_item(legend_layout, QColor(200, 200, 200, 60), "No hit")
         self._add_legend_item(legend_layout, QColor(46, 204, 113, 180), "Light")
         self._add_legend_item(legend_layout, QColor(241, 196, 15, 180), "Medium")
@@ -393,9 +397,15 @@ class BodyDiagramWidget(QWidget):
         style += "border: 1px solid #999;"
         swatch.setStyleSheet(style)
         layout.addWidget(swatch)
-        lbl = QLabel(text)
+        lbl = QLabel(tr(text))
         lbl.setStyleSheet("font-size: 9px;")
         layout.addWidget(lbl)
+        self._legend_labels.append((lbl, text))
+
+    def retranslate(self) -> None:
+        self._title_label.setText(tr("Body Diagram"))
+        for lbl, key in self._legend_labels:
+            lbl.setText(tr(key))
 
     # ── public API ─────────────────────────────────────────────────────
     def set_character(self, character: 'Character'):
@@ -463,6 +473,6 @@ class BodyDiagramWidget(QWidget):
 
         locations_str = ", ".join(loc.name for loc in zone.locations[:3])
         if len(zone.locations) > 3:
-            locations_str += f" (+{len(zone.locations) - 3} more)"
-        self._info_label.setText(f"<b>{zone.name}</b>: {locations_str}")
+            locations_str += tr(" (+{n} more)", n=len(zone.locations) - 3)
+        self._info_label.setText(tr('<b>{v1}</b>: {locations_str}', v1=tr(zone.name), locations_str=locations_str))
 

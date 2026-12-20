@@ -153,6 +153,10 @@ class ActionResult:
     max_free_angle_deg: float | None = None
     delta_steps: int | None = None
     token_id: str | None = None
+    message_key: str | None = None
+    message_args: dict = field(default_factory=dict)
+    warning_keys: list[str] = field(default_factory=list)
+    warning_args: list[dict] = field(default_factory=list)
 
 
 class ImpulseCombatEngine:
@@ -169,6 +173,7 @@ class ImpulseCombatEngine:
         self.tokens = tokens
         self.map_state = map_state
         self.characters = characters
+        self.last_wound_log_keys: list[dict] = []
         map_route.bump_passability_revision()
 
     def get_runtime(self, token_id: str) -> TokenCombatRuntime:
@@ -311,6 +316,7 @@ class ImpulseCombatEngine:
             self.impulse_combat.impulse = 0
             self.impulse_combat.phase += 1
         wound_logs = tick_wounds_on_impulse_advance(self)
+        self.last_wound_log_keys = list(getattr(self, "last_wound_log_keys", []) or [])
         self.refill_impulse_ac()
         due_proj = self.pop_due_projectiles()
         due_grenades = hand_booms + self.pop_due_grenade_explosions()
@@ -427,16 +433,16 @@ class ImpulseCombatEngine:
         args = args or {}
         placement = self.tokens.placements.get(token_id)
         if not placement:
-            return ActionResult(False, "Token not found")
+            return ActionResult(False, "Token not found", message_key='Token not found')
         if self.impulse_combat.map_mode != "combat":
-            return ActionResult(False, "Not in combat mode")
+            return ActionResult(False, "Not in combat mode", message_key='Not in combat mode')
         if not self.can_control_token(player_id, placement, is_host):
-            return ActionResult(False, "No control of this token")
+            return ActionResult(False, "No control of this token", message_key='No control of this token')
 
         rt = self.get_runtime(token_id)
         if action == "set_medical_aid":
             if not is_host:
-                return ActionResult(False, "Only host can set medical aid")
+                return ActionResult(False, "Only host can set medical aid", message_key='Only host can set medical aid')
             return self._apply_set_medical_aid(placement, args.get("medical_aid", "No Aid"))
 
         wound_block = can_perform_action(rt, action, args)
@@ -548,7 +554,7 @@ class ImpulseCombatEngine:
             return self._apply_duck_from_firing(placement)
         if action in BUILTIN_ACTIONS and action != "pick_up_grenade":
             return self._apply_catalog_action(placement, action, args)
-        return ActionResult(False, f"Unknown action: {action}")
+        return ActionResult(False, f"Unknown action: {action}", message_key='Unknown action: {action}', message_args={'action': action})
 
     def _pending_conflict(
         self, rt: TokenCombatRuntime, action: str, args: dict[str, Any]
@@ -577,12 +583,10 @@ class ImpulseCombatEngine:
                     and (int(tq) != rt.move_target_q or int(tr) != rt.move_target_r)
                 ):
                     return ActionResult(
-                        False, "Abandon or continue pending move first"
-                    )
+                        False, "Abandon or continue pending move first", message_key='Abandon or continue pending move first')
             return None
         return ActionResult(
-            False, f"Abandon or continue pending {pending} first"
-        )
+            False, f"Abandon or continue pending {pending} first", message_key='Abandon or continue pending {pending} first', message_args={'pending': pending})
 
     def _interrupt_aim_if_needed(self, rt: TokenCombatRuntime, action: str) -> None:
         if action in AIM_INTERRUPT_ACTIONS:
@@ -608,7 +612,7 @@ class ImpulseCombatEngine:
         pending = rt.pending_id()
         has_route = bool(rt.route_steps and rt.route_cursor < len(rt.route_steps))
         if not pending and not has_route:
-            return ActionResult(False, "No pending action")
+            return ActionResult(False, "No pending action", message_key='No pending action')
         parts: list[str] = []
         if pending:
             rt.clear_pending()
@@ -616,7 +620,23 @@ class ImpulseCombatEngine:
         if has_route or rt.route_steps:
             map_route.clear_route(rt)
             parts.append("route cleared")
-        return ActionResult(True, " — ".join(parts) if parts else "Abandoned")
+        if pending and (has_route or "route cleared" in parts):
+            return ActionResult(
+                True,
+                " — ".join(parts),
+                message_key="Abandoned pending {pending} — route cleared",
+                message_args={"pending": pending},
+            )
+        if pending:
+            return ActionResult(
+                True,
+                parts[0],
+                message_key="Abandoned pending {pending}",
+                message_args={"pending": pending},
+            )
+        if parts:
+            return ActionResult(True, parts[0], message_key="route cleared")
+        return ActionResult(True, "Abandoned", message_key="Abandoned")
 
     def _apply_free_duck(self, placement: TokenPlacement) -> ActionResult:
         rt = self.get_runtime(placement.token_id)
@@ -630,12 +650,19 @@ class ImpulseCombatEngine:
         msg = "Duck (0 AC)"
         if pending:
             msg += f" — interrupted {pending}"
-        return ActionResult(True, msg, 0.0)
+            return ActionResult(
+                True,
+                msg,
+                0.0,
+                message_key="Duck (0 AC) — interrupted {pending}",
+                message_args={"pending": pending},
+            )
+        return ActionResult(True, msg, 0.0, message_key="Duck (0 AC)")
 
     def _apply_duck_from_firing(self, placement: TokenPlacement) -> ActionResult:
         rt = self.get_runtime(placement.token_id)
         if not (rt.firing_stance_held or rt.looking_over_cover):
-            return ActionResult(False, "Not in firing stance or looking over cover")
+            return ActionResult(False, "Not in firing stance or looking over cover", message_key='Not in firing stance or looking over cover')
 
         def _complete(runtime: TokenCombatRuntime) -> None:
             runtime.firing_stance_held = False
@@ -667,14 +694,26 @@ class ImpulseCombatEngine:
         rt = self.get_runtime(placement.token_id)
         total_cost = float(total_cost)
 
-        def _done_message(done_cost: float | None = None) -> str:
+        def _done_message(done_cost: float | None = None) -> tuple[str, str, dict]:
             if complete_label is not None:
-                return complete_label
+                if complete_label.endswith(": door moved"):
+                    who = complete_label[: -len(": door moved")]
+                    return complete_label, "{name}: door moved", {"name": who}
+                if complete_label.endswith(": door opened"):
+                    who = complete_label[: -len(": door opened")]
+                    return complete_label, "{name}: door opened", {"name": who}
+                return complete_label, complete_label, {}
             if done_cost is None:
-                return f"{label} complete"
+                text = f"{label} complete"
+                return text, "{label} complete", {"label": label}
             if done_cost <= 0:
-                return f"{label} (0 AC)"
-            return f"{label} complete ({done_cost:.0f} AC)"
+                text = f"{label} (0 AC)"
+                return text, "{label} (0 AC)", {"label": label}
+            text = f"{label} complete ({done_cost:.0f} AC)"
+            return text, "{label} complete ({done_cost:.0f} AC)", {
+                "label": label,
+                "done_cost": done_cost,
+            }
 
         if total_cost <= 0:
             if interrupt_aim:
@@ -682,7 +721,10 @@ class ImpulseCombatEngine:
             failed = self._finish_pending_complete(rt, on_complete(rt))
             if failed is not None:
                 return failed
-            return ActionResult(True, _done_message(0.0), 0.0)
+            done_text, done_key, done_args = _done_message(0.0)
+            return ActionResult(
+                True, done_text, 0.0, message_key=done_key, message_args=done_args
+            )
 
         starting = rt.pending_action_id != action_id
         if starting:
@@ -699,11 +741,14 @@ class ImpulseCombatEngine:
             rt.pending_progress_ac = 0.0
             rt.pending_total_cost_ac = 0.0
             rt.pending_args = {}
-            return ActionResult(True, _done_message(), 0.0)
+            done_text, done_key, done_args = _done_message()
+            return ActionResult(
+                True, done_text, 0.0, message_key=done_key, message_args=done_args
+            )
 
         spend = min(rt.ac_remaining, remaining)
         if spend <= 0:
-            return ActionResult(False, "No AC remaining")
+            return ActionResult(False, "No AC remaining", message_key='No AC remaining')
         rt.ac_remaining -= spend
         shot_timing.record_ac_spend(rt, spend)
         rt.pending_progress_ac += spend
@@ -716,12 +761,18 @@ class ImpulseCombatEngine:
             rt.pending_progress_ac = 0.0
             rt.pending_total_cost_ac = 0.0
             rt.pending_args = {}
-            return ActionResult(True, _done_message(done_cost), spend)
+            done_text, done_key, done_args = _done_message(done_cost)
+            return ActionResult(
+                True,
+                done_text,
+                spend,
+                message_key=done_key,
+                message_args=done_args,
+            )
         return ActionResult(
             True,
             f"{label} {rt.pending_progress_ac:.0f}/{rt.pending_total_cost_ac:.0f} AC",
-            spend,
-        )
+            spend, message_key='{label} {rt_pending_progress_ac:.0f}/{rt_pending_total_cost_ac:.0f} AC', message_args={'label': label, 'rt_pending_progress_ac': rt.pending_progress_ac, 'rt_pending_total_cost_ac': rt.pending_total_cost_ac})
 
     def _finish_pending_complete(
         self, rt: TokenCombatRuntime, outcome: ActionResult | None
@@ -745,6 +796,13 @@ class ImpulseCombatEngine:
             warnings=list(outcome.warnings),
             reason_code=outcome.reason_code,
             blocked_by=list(outcome.blocked_by),
+            message_key=outcome.message_key,
+            message_args=dict(outcome.message_args or {}),
+            warning_keys=list(outcome.warning_keys or []),
+            warning_args=list(outcome.warning_args or []),
+            max_free_angle_deg=outcome.max_free_angle_deg,
+            delta_steps=outcome.delta_steps,
+            token_id=outcome.token_id,
         )
 
     def _apply_catalog_action(
@@ -753,7 +811,7 @@ class ImpulseCombatEngine:
         args = args or {}
         action_def = BUILTIN_ACTIONS.get(action_id)
         if not action_def:
-            return ActionResult(False, "Unknown action")
+            return ActionResult(False, "Unknown action", message_key='Unknown action')
         if action_id == "assume_firing_stance_cover":
             rt0 = self.get_runtime(placement.token_id)
             char0 = self.characters.get(placement.character_name or "")
@@ -764,8 +822,7 @@ class ImpulseCombatEngine:
                     False,
                     "Cannot assume firing stance — weapon not in aiming ready",
                     0.0,
-                    reason_code=REASON_READY_NOT_AIMING,
-                )
+                    reason_code=REASON_READY_NOT_AIMING, message_key='Cannot assume firing stance — weapon not in aiming ready')
         if action_id in cat_fx.WINDOW_ACTIONS:
             layer = self._get_layer(placement.layer_id)
             orientation = (
@@ -783,12 +840,17 @@ class ImpulseCombatEngine:
                 rules=self._house_rules(),
             )
             if not ok:
+                from phoenix_command.simulations.note_keys import phrase_key
+
+                win_key, win_args = phrase_key(msg) if msg else (None, {})
                 return ActionResult(
                     False,
                     msg,
                     0.0,
                     reason_code=code or None,
                     token_id=placement.token_id,
+                    message_key=win_key,
+                    message_args=win_args,
                 )
 
         cost_raw = action_def.cost
@@ -796,7 +858,7 @@ class ImpulseCombatEngine:
             char = self.characters.get(placement.character_name or "")
             weapon = self._held_weapon(char, self.get_runtime(placement.token_id))
             if not weapon:
-                return ActionResult(False, "No weapon for RT action")
+                return ActionResult(False, "No weapon for RT action", message_key='No weapon for RT action')
             cost = float(weapon.reload_time)
         else:
             cost = float(cost_raw)
@@ -898,7 +960,7 @@ class ImpulseCombatEngine:
         cost = float(BUILTIN_ACTIONS[action_id].cost)
         rt0 = self.get_runtime(placement.token_id)
         if rt0.disabled_leg and STANCE_ACTION_MAP[action_id] != "prone":
-            return ActionResult(False, "Disabled leg — crawl only (prone)")
+            return ActionResult(False, "Disabled leg — crawl only (prone)", message_key='Disabled leg — crawl only (prone)')
         new_stance = STANCE_ACTION_MAP[action_id]
         from phoenix_command.geometry.placement import why_not_stand
 
@@ -921,8 +983,7 @@ class ImpulseCombatEngine:
                 0.0,
                 reason_code=code,
                 blocked_by=[body.blocked_by] if body.blocked_by else [],
-                token_id=placement.token_id,
-            )
+                token_id=placement.token_id, message_key='[BLOCK] {v0}', message_args={'v0': body.message or 'Stance change blocked'})
         char = self.characters.get(placement.character_name or "")
         weapon = self._held_weapon(char, rt0) if char else None
         gate = check_stance_weapon(
@@ -941,8 +1002,7 @@ class ImpulseCombatEngine:
                 0.0,
                 reason_code="stance_weapon_blocked",
                 blocked_by=list(gate.blocked_by),
-                token_id=placement.token_id,
-            )
+                token_id=placement.token_id, message_key='[BLOCK] {v0}', message_args={'v0': gate.message or 'Stance change blocked'})
 
         def _complete(rt: TokenCombatRuntime) -> None:
             rt.stance = new_stance
@@ -978,7 +1038,7 @@ class ImpulseCombatEngine:
         rt = self.get_runtime(placement.token_id)
         char = self.characters.get(placement.character_name or "")
         if not char:
-            return ActionResult(False, "Token has no character")
+            return ActionResult(False, "Token has no character", message_key='Token has no character')
         weapon = self._held_weapon(char, rt)
         ensure_weapon_ready_default(rt, weapon)
         if not can_accumulate_aim(rt, weapon):
@@ -987,8 +1047,7 @@ class ImpulseCombatEngine:
                 False,
                 f"Cannot Aim from {ready.value}; change_weapon_ready to aiming ready first",
                 0.0,
-                reason_code=REASON_READY_NOT_AIMING,
-            )
+                reason_code=REASON_READY_NOT_AIMING, message_key='Cannot Aim from {ready_value}; change_weapon_ready to aiming ready first', message_args={'ready_value': ready.value})
         if target_token_id and target_token_id != rt.aim_target_token_id:
             rt.aim_target_token_id = target_token_id
             rt.aim_ac_accumulated = 0.0
@@ -998,47 +1057,60 @@ class ImpulseCombatEngine:
             if rt.aim_ac_this_impulse + ac > max_ac:
                 allowed = max(0.0, max_ac - rt.aim_ac_this_impulse)
                 if allowed <= 0:
-                    return ActionResult(False, "Cannot aim more than 1 impulse AC while moving")
+                    return ActionResult(False, "Cannot aim more than 1 impulse AC while moving", message_key='Cannot aim more than 1 impulse AC while moving')
                 ac = allowed
         if rt.ac_remaining < ac:
-            return ActionResult(False, f"Need {ac} AC, have {rt.ac_remaining:.1f}")
+            return ActionResult(False, f"Need {ac} AC, have {rt.ac_remaining:.1f}", message_key='Need {ac} AC, have {rt_ac_remaining:.1f}', message_args={'ac': ac, 'rt_ac_remaining': rt.ac_remaining})
         rt.ac_remaining -= ac
         shot_timing.record_ac_spend(rt, ac)
         shot_timing.apply_aim_toward_mpc(rt, ac)
         rt.aim_ac_this_impulse += ac
         rt.aim_ac_accumulated += ac
         rt.aimed_this_impulse = True
-        return ActionResult(True, f"Aim {ac} AC", ac)
+        return ActionResult(True, f"Aim {ac} AC", ac, message_key='Aim {ac} AC', message_args={'ac': ac})
 
     def _apply_cook_grenade(self, placement: TokenPlacement) -> ActionResult:
         rt = self.get_runtime(placement.token_id)
         char = self.characters.get(placement.character_name or "")
         g = self._held_grenade(char, rt)
         if not g:
-            return ActionResult(False, "No grenade in hand")
+            return ActionResult(False, "No grenade in hand", message_key='No grenade in hand')
         ok, msg = grenade_fuse.start_cook(rt, g)
-        return ActionResult(ok, msg)
+        if ok:
+            return ActionResult(
+                True,
+                msg,
+                message_key="Cooking {name} ({impulses} impulses)",
+                message_args={
+                    "name": g.name,
+                    "impulses": rt.grenade_fuse_remaining_impulses,
+                },
+            )
+        from phoenix_command.simulations.note_keys import phrase_key
+
+        cook_key, cook_args = phrase_key(msg)
+        return ActionResult(False, msg, message_key=cook_key, message_args=cook_args)
 
     def _apply_free_break_stance(self, placement: TokenPlacement) -> ActionResult:
         rt = self.get_runtime(placement.token_id)
         if rt.pending_id() not in STANCE_ACTION_MAP:
-            return ActionResult(False, "Free break stance only during stance change")
+            return ActionResult(False, "Free break stance only during stance change", message_key='Free break stance only during stance change')
         if not rt.firing_stance_held:
-            return ActionResult(False, "Not in firing stance")
+            return ActionResult(False, "Not in firing stance", message_key='Not in firing stance')
         rt.firing_stance_held = False
-        return ActionResult(True, "Broke firing stance (free)")
+        return ActionResult(True, "Broke firing stance (free)", message_key='Broke firing stance (free)')
 
     def _apply_select_weapon(self, placement: TokenPlacement, weapon_name: str) -> ActionResult:
         char = self.characters.get(placement.character_name or "")
         if not char:
-            return ActionResult(False, "No character")
+            return ActionResult(False, "No character", message_key='No character')
         found = None
         for item in char.equipment:
             if isinstance(item, Weapon) and item.name == weapon_name:
                 found = item
                 break
         if not found:
-            return ActionResult(False, f"Weapon not found: {weapon_name}")
+            return ActionResult(False, f"Weapon not found: {weapon_name}", message_key='Weapon not found: {weapon_name}', message_args={'weapon_name': weapon_name})
         rt = self.get_runtime(placement.token_id)
         self._interrupt_aim_if_needed(rt, "select_weapon")
         rt.held_weapon_name = found.name
@@ -1047,32 +1119,32 @@ class ImpulseCombatEngine:
         set_firing_stance(rt, False)
         rt.weapon_ready = default_ready_for_weapon(found).value
         rt.looking_over_cover = False
-        return ActionResult(True, f"Selected {found.name}")
+        return ActionResult(True, f"Selected {found.name}", message_key='Selected {found_name}', message_args={'found_name': found.name})
 
     def _apply_set_fire_mode(self, placement: TokenPlacement, mode: str) -> ActionResult:
         if mode not in ("single", "3rb", "auto"):
-            return ActionResult(False, f"Invalid fire mode: {mode}")
+            return ActionResult(False, f"Invalid fire mode: {mode}", message_key='Invalid fire mode: {mode}', message_args={'mode': mode})
         rt = self.get_runtime(placement.token_id)
         char = self.characters.get(placement.character_name or "")
         weapon = self._held_weapon(char, rt)
         if mode == "3rb" and weapon and (
             not weapon.ballistic_data or not weapon.ballistic_data.three_round_burst
         ):
-            return ActionResult(False, "Weapon has no 3RB")
+            return ActionResult(False, "Weapon has no 3RB", message_key='Weapon has no 3RB')
         if mode == "auto" and weapon and not weapon.full_auto:
-            return ActionResult(False, "Weapon is not full-auto")
+            return ActionResult(False, "Weapon is not full-auto", message_key='Weapon is not full-auto')
         rt.fire_mode = mode
-        return ActionResult(True, f"Fire mode: {mode}")
+        return ActionResult(True, f"Fire mode: {mode}", message_key='Fire mode: {mode}', message_args={'mode': mode})
 
     def _apply_pick_up_grenade(
         self, placement: TokenPlacement, grenade_name: str | None
     ) -> ActionResult:
         char = self.characters.get(placement.character_name or "")
         if not char:
-            return ActionResult(False, "No character")
+            return ActionResult(False, "No character", message_key='No character')
         grenades = [i for i in char.equipment if isinstance(i, Grenade)]
         if not grenades:
-            return ActionResult(False, "No grenade in equipment")
+            return ActionResult(False, "No grenade in equipment", message_key='No grenade in equipment')
         found = None
         if grenade_name:
             for g in grenades:
@@ -1082,7 +1154,7 @@ class ImpulseCombatEngine:
         else:
             found = grenades[0]
         if not found:
-            return ActionResult(False, f"Grenade not found: {grenade_name}")
+            return ActionResult(False, f"Grenade not found: {grenade_name}", message_key='Grenade not found: {grenade_name}', message_args={'grenade_name': grenade_name})
         cost = float(BUILTIN_ACTIONS["pick_up_grenade"].cost)
         name = found.name
         arm_ready = found.arm_time <= 0
@@ -1104,21 +1176,21 @@ class ImpulseCombatEngine:
     def _apply_arm_grenade(self, placement: TokenPlacement) -> ActionResult:
         char = self.characters.get(placement.character_name or "")
         if not char:
-            return ActionResult(False, "No character")
+            return ActionResult(False, "No character", message_key='No character')
         rt = self.get_runtime(placement.token_id)
         if not rt.held_grenade_name:
-            return ActionResult(False, "No grenade in hand")
+            return ActionResult(False, "No grenade in hand", message_key='No grenade in hand')
         found = None
         for item in char.equipment:
             if isinstance(item, Grenade) and item.name == rt.held_grenade_name:
                 found = item
                 break
         if not found:
-            return ActionResult(False, "Grenade no longer in equipment")
+            return ActionResult(False, "Grenade no longer in equipment", message_key='Grenade no longer in equipment')
         cost = float(found.arm_time or 0)
         if cost <= 0:
             rt.grenade_armed = True
-            return ActionResult(True, f"{found.name} ready (no arm time)")
+            return ActionResult(True, f"{found.name} ready (no arm time)", message_key='{found_name} ready (no arm time)', message_args={'found_name': found.name})
         name = found.name
         return self._partial_spend(
             placement,
@@ -1135,7 +1207,7 @@ class ImpulseCombatEngine:
     ) -> ActionResult:
         ac = max(0.0, ac)
         if ac <= 0:
-            return ActionResult(False, "Custom action needs AC > 0")
+            return ActionResult(False, "Custom action needs AC > 0", message_key='Custom action needs AC > 0')
         return self._partial_spend(
             placement,
             "custom_action",
@@ -1152,15 +1224,14 @@ class ImpulseCombatEngine:
         rt.ac_remaining = 0.0
         name = placement.label or placement.character_name or placement.token_id
         return ActionResult(
-            True, f"{name}: Skipped impulse (discarded {leftover:.1f} AC)", leftover
-        )
+            True, f"{name}: Skipped impulse (discarded {leftover:.1f} AC)", leftover, message_key='{name}: Skipped impulse (discarded {leftover:.1f} AC)', message_args={'name': name, 'leftover': leftover})
 
     def _apply_reload(self, placement: TokenPlacement) -> ActionResult:
         char = self.characters.get(placement.character_name or "")
         rt = self.get_runtime(placement.token_id)
         weapon = self._held_weapon(char, rt)
         if not weapon:
-            return ActionResult(False, "No weapon in hands")
+            return ActionResult(False, "No weapon in hands", message_key='No weapon in hands')
         cost = float(weapon.reload_time)
         return self._partial_spend(
             placement,
@@ -1177,7 +1248,7 @@ class ImpulseCombatEngine:
         rt = self.get_runtime(placement.token_id)
         weapon = self._held_weapon(char, rt)
         if not weapon or weapon.actions_to_cycle is None:
-            return ActionResult(False, "Weapon does not require cycling")
+            return ActionResult(False, "Weapon does not require cycling", message_key='Weapon does not require cycling')
         cost = float(weapon.actions_to_cycle)
         return self._partial_spend(
             placement,
@@ -1203,7 +1274,7 @@ class ImpulseCombatEngine:
             rt.braced = False
             prone_warn = self._fit_forced_prone(placement)
             if braced:
-                return ActionResult(False, "Disabled leg — crawl only (cannot brace)")
+                return ActionResult(False, "Disabled leg — crawl only (cannot brace)", message_key='Disabled leg — crawl only (cannot brace)')
         if rt.incap_effect in ("Dazed", "Disoriented"):
             if move_closes_on_enemy(
                 placement.q,
@@ -1217,8 +1288,7 @@ class ImpulseCombatEngine:
             ):
                 return ActionResult(
                     False,
-                    f"{rt.incap_effect} — cannot move closer to an enemy",
-                )
+                    f"{rt.incap_effect} — cannot move closer to an enemy", message_key='{rt_incap_effect} — cannot move closer to an enemy', message_args={'rt_incap_effect': rt.incap_effect})
         orientation = (
             self.map_state.grid.orientation if self.map_state else "flat"
         )
@@ -1227,13 +1297,13 @@ class ImpulseCombatEngine:
             placement.q, placement.r, target_q, target_r, orientation
         )
         if dir_idx is None:
-            return ActionResult(False, "Target is not an adjacent hex")
+            return ActionResult(False, "Target is not an adjacent hex", message_key='Target is not an adjacent hex')
 
         if self.map_state is not None:
             from phoenix_command.gui.utils.hex_geometry import is_in_bounds
 
             if not is_in_bounds(target_q, target_r, self.map_state.grid):
-                return ActionResult(False, "Target hex is out of bounds")
+                return ActionResult(False, "Target hex is out of bounds", message_key='Target hex is out of bounds')
 
         layer = self._get_layer(placement.layer_id)
         if layer:
@@ -1241,10 +1311,10 @@ class ImpulseCombatEngine:
 
             key = f"{target_q},{target_r}"
             if key in layer.obstacles and layer.obstacles[key].blocks_movement:
-                return ActionResult(False, "Hex blocked by obstacle")
+                return ActionResult(False, "Hex blocked by obstacle", message_key='Hex blocked by obstacle')
             from phoenix_command.session.domains.map_state import hex_wall_key
             if hex_wall_key(target_q, target_r) in layer.walls:
-                return ActionResult(False, "Hex blocked by wall")
+                return ActionResult(False, "Hex blocked by wall", message_key='Hex blocked by wall')
             if edge_blocks_movement(
                 layer,
                 placement.q,
@@ -1253,7 +1323,7 @@ class ImpulseCombatEngine:
                 target_r,
                 orientation,
             ):
-                return ActionResult(False, "Hex blocked by wall")
+                return ActionResult(False, "Hex blocked by wall", message_key='Hex blocked by wall')
 
         # Book: free ≤60° on enter — cost uses facing after the start-hex gate.
         # The facing actually applied is chosen again at the destination pose.
@@ -1294,7 +1364,7 @@ class ImpulseCombatEngine:
             modifier_ids.append("injury_below_waist")
         rule_cost = compute_movement_cost(base_id, modifier_ids, terrain_cost)
         if rule_cost < 0:
-            return ActionResult(False, "Impassable terrain")
+            return ActionResult(False, "Impassable terrain", message_key='Impassable terrain')
         hex_cost = rule_cost * map_route.hex_movement_scale(mph)
         if braced:
             hex_cost += 1.0  # brace while moving
@@ -1310,13 +1380,13 @@ class ImpulseCombatEngine:
 
         ac_available = rt.ac_remaining
         if ac_available <= 0 and rt.move_progress <= 0:
-            return ActionResult(False, "No AC remaining")
+            return ActionResult(False, "No AC remaining", message_key='No AC remaining')
 
         # Dest pose already chosen with the accepted facing, before AC spend.
 
         if rt.move_target_q != target_q or rt.move_target_r != target_r:
             if rt.move_progress > 0:
-                return ActionResult(False, "Finish current move first")
+                return ActionResult(False, "Finish current move first", message_key='Finish current move first')
             self._interrupt_aim_if_needed(rt, "move")
             rt.move_target_q = target_q
             rt.move_target_r = target_r
@@ -1334,7 +1404,7 @@ class ImpulseCombatEngine:
         remaining_ac = remaining_frac * hex_cost if hex_cost else 0.0
         spend = min(ac_available, remaining_ac)
         if spend <= 0 and remaining_frac > 0:
-            return ActionResult(False, "No AC remaining")
+            return ActionResult(False, "No AC remaining", message_key='No AC remaining')
 
         rt.ac_remaining -= spend
         if hex_cost > 0:
@@ -1385,12 +1455,41 @@ class ImpulseCombatEngine:
                 warn_notes.append(prone_warn)
             for wmsg in warn_notes:
                 msg = f"{msg} [WARN] {wmsg}"
-            return ActionResult(True, msg, spend, warnings=list(warn_notes))
-        else:
-            name = placement.label or placement.character_name or placement.token_id
-            msg = f"{name}: Moving ({rt.move_progress * 100:.0f}% to {target_q},{target_r})"
-
-        return ActionResult(True, msg, spend)
+            key = "{name}: Moved to ({target_q},{target_r})"
+            args: dict[str, Any] = {
+                "name": name,
+                "target_q": target_q,
+                "target_r": target_r,
+            }
+            if block_note:
+                key = "{name}: Moved to ({target_q},{target_r}) [BLOCK] {block_note}"
+                args["block_note"] = block_note
+            if warn_notes:
+                key = key + " [WARN] {warn}"
+                args["warn"] = warn_notes[0]
+            return ActionResult(
+                True,
+                msg,
+                spend,
+                warnings=list(warn_notes),
+                message_key=key,
+                message_args=args,
+                warning_keys=list(warn_notes),
+            )
+        name = placement.label or placement.character_name or placement.token_id
+        msg = f"{name}: Moving ({rt.move_progress * 100:.0f}% to {target_q},{target_r})"
+        return ActionResult(
+            True,
+            msg,
+            spend,
+            message_key="{name}: Moving ({pct}% to {target_q},{target_r})",
+            message_args={
+                "name": name,
+                "pct": f"{rt.move_progress * 100:.0f}",
+                "target_q": target_q,
+                "target_r": target_r,
+            },
+        )
 
     def _terrain_modifiers(
         self,
@@ -1467,9 +1566,9 @@ class ImpulseCombatEngine:
         if action in ("skip_impulse", "set_fire_mode", "duck", "abandon_pending"):
             return None
         if rt.knockdown_phase == "falling":
-            return ActionResult(False, "Knocked off feet this impulse")
+            return ActionResult(False, "Knocked off feet this impulse", message_key='Knocked off feet this impulse')
         if rt.knockdown_phase == "grounded" and not rt.hands_free:
-            return ActionResult(False, "Must spend 3 AC to use hands first")
+            return ActionResult(False, "Must spend 3 AC to use hands first", message_key='Must spend 3 AC to use hands first')
         return None
 
     def _auto_pay_owed(self, rt: TokenCombatRuntime, action: str) -> ActionResult | None:
@@ -1486,7 +1585,7 @@ class ImpulseCombatEngine:
         if owed <= 0:
             return None
         if rt.ac_remaining < owed:
-            return ActionResult(False, f"Need {owed:.0f} AC to recover (recoil/balance) first")
+            return ActionResult(False, f"Need {owed:.0f} AC to recover (recoil/balance) first", message_key='Need {owed:.0f} AC to recover (recoil/balance) first', message_args={'owed': owed})
         spent = self._consume_owed(rt, owed)
         rt.ac_remaining -= spent
         return None
@@ -1494,44 +1593,44 @@ class ImpulseCombatEngine:
     def _apply_recover(self, placement: TokenPlacement, ac: float) -> ActionResult:
         rt = self.get_runtime(placement.token_id)
         if rt.knockdown_phase == "falling":
-            return ActionResult(False, "Knocked off feet this impulse")
+            return ActionResult(False, "Knocked off feet this impulse", message_key='Knocked off feet this impulse')
         owed = self._owed(rt)
         if owed <= 0:
-            return ActionResult(False, "Nothing to recover")
+            return ActionResult(False, "Nothing to recover", message_key='Nothing to recover')
         ac = max(0.0, ac)
         spend = min(ac, owed, rt.ac_remaining)
         if spend <= 0:
-            return ActionResult(False, "No AC remaining")
+            return ActionResult(False, "No AC remaining", message_key='No AC remaining')
         paid = self._consume_owed(rt, spend)
         rt.ac_remaining -= paid
-        return ActionResult(True, f"Recover {paid:.1f} AC", paid)
+        return ActionResult(True, f"Recover {paid:.1f} AC", paid, message_key='Recover {paid:.1f} AC', message_args={'paid': paid})
 
     def _apply_recover_hands(self, placement: TokenPlacement) -> ActionResult:
         rt = self.get_runtime(placement.token_id)
         if rt.knockdown_phase == "falling":
-            return ActionResult(False, "Knocked off feet this impulse")
+            return ActionResult(False, "Knocked off feet this impulse", message_key='Knocked off feet this impulse')
         if rt.hands_free:
-            return ActionResult(False, "Hands already free")
+            return ActionResult(False, "Hands already free", message_key='Hands already free')
         if rt.ac_remaining < HANDS_FREE_AC:
-            return ActionResult(False, f"Need {HANDS_FREE_AC:.0f} AC to use hands")
+            return ActionResult(False, f"Need {HANDS_FREE_AC:.0f} AC to use hands", message_key='Need {HANDS_FREE_AC:.0f} AC to use hands', message_args={'HANDS_FREE_AC': HANDS_FREE_AC})
         rt.ac_remaining -= HANDS_FREE_AC
         rt.hands_free = True
-        return ActionResult(True, "Rolled to use hands (3 AC)", HANDS_FREE_AC)
+        return ActionResult(True, "Rolled to use hands (3 AC)", HANDS_FREE_AC, message_key='Rolled to use hands (3 AC)')
 
     def _apply_set_medical_aid(self, placement: TokenPlacement, aid_name: str) -> ActionResult:
         rt = self.get_runtime(placement.token_id)
         char = self.characters.get(placement.character_name or "")
         if not char:
-            return ActionResult(False, "Token has no character")
+            return ActionResult(False, "Token has no character", message_key='Token has no character')
         if rt.is_dead:
-            return ActionResult(False, "Character is dead")
+            return ActionResult(False, "Character is dead", message_key='Character is dead')
         aid = MedicalAid.NO_AID
         for candidate in MedicalAid:
             if candidate.value == aid_name or candidate.name == aid_name:
                 aid = candidate
                 break
         set_medical_aid(rt, char, aid, self.absolute_impulse_index())
-        return ActionResult(True, f"Medical aid set to {rt.medical_aid}")
+        return ActionResult(True, f"Medical aid set to {rt.medical_aid}", message_key='Medical aid set to {rt_medical_aid}', message_args={'rt_medical_aid': rt.medical_aid})
 
     def _house_rules(self) -> dict[str, Any]:
         # Prefer session rules set by host; empty → sweep helpers use HOUSE_RULE_DEFAULTS.
@@ -1749,6 +1848,9 @@ class ImpulseCombatEngine:
             message = fail.message or message
             if fail.blocked_by:
                 blocked = [str(fail.blocked_by)]
+        from phoenix_command.simulations.note_keys import infer_geometry_key
+
+        geo_key, geo_args = infer_geometry_key(message)
         return ActionResult(
             False,
             message,
@@ -1756,6 +1858,8 @@ class ImpulseCombatEngine:
             reason_code=code,
             blocked_by=blocked,
             token_id=placement.token_id,
+            message_key=geo_key or message,
+            message_args=geo_args,
         )
 
     def _resolve_dest_pose(
@@ -1850,12 +1954,12 @@ class ImpulseCombatEngine:
         rt = self.get_runtime(placement.token_id)
         delta = int(delta_steps)
         if delta == 0:
-            return ActionResult(False, "Facing delta must be nonzero")
+            return ActionResult(False, "Facing delta must be nonzero", message_key='Facing delta must be nonzero')
         if abs(delta) > 4:
-            return ActionResult(False, "Facing change capped at ±4 steps (120°) per action")
+            return ActionResult(False, "Facing change capped at ±4 steps (120°) per action", message_key='Facing change capped at ±4 steps (120°) per action')
         if action_id == "facing_change_60_firing":
             if not proper_firing_stance(rt):
-                return ActionResult(False, "Need proper firing stance for this facing change")
+                return ActionResult(False, "Need proper firing stance for this facing change", message_key='Need proper firing stance for this facing change')
             cost = float(BUILTIN_ACTIONS["facing_change_60_firing"].cost)
             keep_stance = True
         else:
@@ -1885,8 +1989,7 @@ class ImpulseCombatEngine:
                 blocked_by=list(gate.blocked_by),
                 max_free_angle_deg=gate.max_free_turn_deg,
                 delta_steps=delta,
-                token_id=placement.token_id,
-            )
+                token_id=placement.token_id, message_key='[BLOCK] {v0}', message_args={'v0': gate.message or 'Sweep blocked'})
         from phoenix_command.geometry.placement import why_not_rotate
 
         new_facing = (placement.facing + delta) % 12
@@ -1908,8 +2011,7 @@ class ImpulseCombatEngine:
                 reason_code="body_rotate_blocked",
                 blocked_by=[body.blocked_by] if body.blocked_by else [],
                 delta_steps=delta,
-                token_id=placement.token_id,
-            )
+                token_id=placement.token_id, message_key='[BLOCK] {v0}', message_args={'v0': body.message or 'Body rotate blocked'})
         warnings = list(gate.warnings)
 
         name = placement.label or placement.character_name or placement.token_id
@@ -1941,11 +2043,11 @@ class ImpulseCombatEngine:
         rt = self.get_runtime(placement.token_id)
         new_ready = parse_weapon_ready(ready_raw)
         if new_ready is None:
-            return ActionResult(False, f"Unknown weapon ready: {ready_raw}")
+            return ActionResult(False, f"Unknown weapon ready: {ready_raw}", message_key='Unknown weapon ready: {ready_raw}', message_args={'ready_raw': ready_raw})
         char = self.characters.get(placement.character_name or "")
         weapon = self._held_weapon(char, rt) if char else None
         if weapon is None and new_ready != WeaponReady.HOLSTERED:
-            return ActionResult(False, "No weapon held")
+            return ActionResult(False, "No weapon held", message_key='No weapon held')
         from phoenix_command.geometry.weapon_ready import allowed_ready_for_weapon
 
         allowed = allowed_ready_for_weapon(weapon)
@@ -1954,8 +2056,7 @@ class ImpulseCombatEngine:
                 False,
                 f"[BLOCK] Ready pose {new_ready.value} not legal for held weapon",
                 0.0,
-                reason_code="ready_class_mismatch",
-            )
+                reason_code="ready_class_mismatch", message_key='[BLOCK] Ready pose {new_ready_value} not legal for held weapon', message_args={'new_ready_value': new_ready.value})
         gate = check_ready_change(
             placement,
             rt,
@@ -1971,11 +2072,10 @@ class ImpulseCombatEngine:
                 f"[BLOCK] {gate.message or 'Ready pose blocked'}",
                 0.0,
                 reason_code=gate.reason_code or "ready_blocked",
-                blocked_by=list(gate.blocked_by),
-            )
+                blocked_by=list(gate.blocked_by), message_key='[BLOCK] {v0}', message_args={'v0': gate.message or 'Ready pose blocked'})
         cost = float(BUILTIN_ACTIONS["change_weapon_ready"].cost)
         if rt.ac_remaining < cost:
-            return ActionResult(False, f"Need {cost:.0f} AC, have {rt.ac_remaining:.1f}")
+            return ActionResult(False, f"Need {cost:.0f} AC, have {rt.ac_remaining:.1f}", message_key='Need {cost:.0f} AC, have {rt_ac_remaining:.1f}', message_args={'cost': cost, 'rt_ac_remaining': rt.ac_remaining})
 
         def _complete(runtime: TokenCombatRuntime) -> None:
             on_weapon_ready_changed(runtime, new_ready)
@@ -1998,21 +2098,21 @@ class ImpulseCombatEngine:
         self, placement: TokenPlacement, target_token_id: str | None
     ) -> ActionResult:
         if not target_token_id:
-            return ActionResult(False, "No target token")
+            return ActionResult(False, "No target token", message_key='No target token')
         target = self.tokens.placements.get(target_token_id)
         if not target:
-            return ActionResult(False, "Target token not found")
+            return ActionResult(False, "Target token not found", message_key='Target token not found')
         if target.side_id == placement.side_id:
-            return ActionResult(False, "Target must be an enemy")
+            return ActionResult(False, "Target must be an enemy", message_key='Target must be an enemy')
         rt = self.get_runtime(placement.token_id)
         rt.declared_target_token_id = target_token_id
         label = target.character_name or target.label or target_token_id
-        return ActionResult(True, f"Target: {label}")
+        return ActionResult(True, f"Target: {label}", message_key='Target: {label}', message_args={'label': label})
 
     def _apply_clear_declared_target(self, placement: TokenPlacement) -> ActionResult:
         rt = self.get_runtime(placement.token_id)
         rt.declared_target_token_id = None
-        return ActionResult(True, "Target cleared")
+        return ActionResult(True, "Target cleared", message_key='Target cleared')
 
     def _route_origin(self, placement: TokenPlacement, rt: TokenCombatRuntime) -> tuple[int, int, int]:
         steps = rt.route_steps[: rt.route_cursor] if rt.route_steps else []
@@ -2273,12 +2373,22 @@ class ImpulseCombatEngine:
             pose=pose,
         )
         if err:
-            return ActionResult(False, err)
+            from phoenix_command.simulations.note_keys import phrase_key
+
+            err_key, err_args = phrase_key(err)
+            return ActionResult(
+                False, err, message_key=err_key, message_args=err_args
+            )
         closing = self._incap_route_closing_msg(
             placement, rt, q, r, new_route[len(rt.route_steps):]
         )
         if closing:
-            return ActionResult(False, closing)
+            return ActionResult(
+                False,
+                closing,
+                message_key="{effect} — route would close on an enemy",
+                message_args={"effect": rt.incap_effect},
+            )
         rt.route_steps = new_route
         rt.route_braced = braced
         self._refresh_route_costs(placement, rt)
@@ -2286,7 +2396,7 @@ class ImpulseCombatEngine:
             rt, self.characters.get(placement.character_name or ""),
             current_impulse=self.impulse_combat.impulse,
         )
-        return ActionResult(True, f"Route +1 hex — {est.label()}")
+        return ActionResult(True, f"Route +1 hex — {est.label()}", message_key='Route +1 hex — {v0}', message_args={'v0': est.label()})
 
     def _apply_plan_route_pathfind(
         self,
@@ -2348,12 +2458,21 @@ class ImpulseCombatEngine:
             ):
                 return ActionResult(
                     False,
-                    f"{rt.incap_effect} — no route that does not close on an enemy",
-                )
-            return ActionResult(False, err)
+                    f"{rt.incap_effect} — no route that does not close on an enemy", message_key='{rt_incap_effect} — no route that does not close on an enemy', message_args={'rt_incap_effect': rt.incap_effect})
+            from phoenix_command.simulations.note_keys import phrase_key
+
+            err_key, err_args = phrase_key(err)
+            return ActionResult(
+                False, err, message_key=err_key, message_args=err_args
+            )
         closing = self._incap_route_closing_msg(placement, rt, q, r, steps)
         if closing:
-            return ActionResult(False, closing)
+            return ActionResult(
+                False,
+                closing,
+                message_key="{effect} — route would close on an enemy",
+                message_args={"effect": rt.incap_effect},
+            )
         rt.route_steps = prefix + steps
         rt.route_braced = braced
         if not prefix:
@@ -2363,12 +2482,12 @@ class ImpulseCombatEngine:
             rt, self.characters.get(placement.character_name or ""),
             current_impulse=self.impulse_combat.impulse,
         )
-        return ActionResult(True, f"Route set — {est.label()}")
+        return ActionResult(True, f"Route set — {est.label()}", message_key='Route set — {v0}', message_args={'v0': est.label()})
 
     def _apply_clear_route(self, placement: TokenPlacement) -> ActionResult:
         rt = self.get_runtime(placement.token_id)
         map_route.clear_route(rt)
-        return ActionResult(True, "Route cleared")
+        return ActionResult(True, "Route cleared", message_key='Route cleared')
 
     def _apply_edit_route(
         self, placement: TokenPlacement, target_q: int, target_r: int
@@ -2376,7 +2495,7 @@ class ImpulseCombatEngine:
         """Truncate route after the last step that lands on (target_q, target_r)."""
         rt = self.get_runtime(placement.token_id)
         if not rt.route_steps:
-            return ActionResult(False, "No route to edit")
+            return ActionResult(False, "No route to edit", message_key='No route to edit')
         q, r = placement.q, placement.r
         keep_idx = -1
         for i, step in enumerate(rt.route_steps):
@@ -2386,16 +2505,16 @@ class ImpulseCombatEngine:
                 if q == target_q and r == target_r:
                     keep_idx = i
         if keep_idx < 0:
-            return ActionResult(False, "Clicked hex is not on the route")
+            return ActionResult(False, "Clicked hex is not on the route", message_key='Clicked hex is not on the route')
         map_route.truncate_from_cursor(rt, keep_idx)
         if rt.route_cursor > len(rt.route_steps):
             rt.route_cursor = len(rt.route_steps)
-        return ActionResult(True, f"Route truncated to ({target_q},{target_r})")
+        return ActionResult(True, f"Route truncated to ({target_q},{target_r})", message_key='Route truncated to ({target_q},{target_r})', message_args={'target_q': target_q, 'target_r': target_r})
 
     def _apply_continue_route(self, placement: TokenPlacement) -> ActionResult:
         rt = self.get_runtime(placement.token_id)
         if not rt.route_steps or rt.route_cursor >= len(rt.route_steps):
-            return ActionResult(False, "No remaining route steps")
+            return ActionResult(False, "No remaining route steps", message_key='No remaining route steps')
         total_spent = 0.0
         messages: list[str] = []
         braced = bool(rt.route_braced)
@@ -2473,13 +2592,21 @@ class ImpulseCombatEngine:
                             revision=map_route.passability_revision(),
                         )
                         if not stand.ok:
+                            from phoenix_command.simulations.note_keys import (
+                                infer_geometry_key,
+                            )
+
+                            pose_msg = stand.message or "Body pose invalid"
+                            pose_key, pose_args = infer_geometry_key(pose_msg)
                             return ActionResult(
                                 False,
-                                stand.message or "Body pose invalid",
+                                pose_msg,
                                 total_spent,
                                 reason_code=stand.reason_code or "body_blocked",
                                 blocked_by=[stand.blocked_by] if stand.blocked_by else [],
                                 token_id=placement.token_id,
+                                message_key=pose_key,
+                                message_args=pose_args,
                             )
                         # Snap refused, current facing still valid: keep it.
                 rt.route_cursor += 1
@@ -2491,6 +2618,16 @@ class ImpulseCombatEngine:
             map_route.clear_route(rt)
             messages.append("Route complete")
         msg = "; ".join(messages) if messages else "Continue Route"
+        if not messages:
+            return ActionResult(
+                True, msg, total_spent, message_key="Continue Route"
+            )
+        if messages == ["Route complete"]:
+            return ActionResult(
+                True, msg, total_spent, message_key="Route complete"
+            )
+        # Composite route log stays the English join; clients without a key
+        # render ``message`` as stored.
         return ActionResult(True, msg, total_spent)
 
     def _find_adjacent_door(
@@ -2541,7 +2678,8 @@ class ImpulseCombatEngine:
         )
         if not hits:
             return None
-        msg = f"Door swing blocked by {', '.join(hits)}"
+        who = ", ".join(hits)
+        msg = f"Door swing blocked by {who}"
         if mode == "block":
             return ActionResult(
                 False,
@@ -2549,8 +2687,20 @@ class ImpulseCombatEngine:
                 0.0,
                 reason_code="door_swing_blocked",
                 blocked_by=[*hits, geo.wall_id],
+                message_key="Door swing blocked by {who}",
+                message_args={"who": who},
             )
-        return ActionResult(True, msg, 0.0, warnings=[msg], blocked_by=list(hits))
+        return ActionResult(
+            True,
+            msg,
+            0.0,
+            warnings=[msg],
+            blocked_by=list(hits),
+            message_key="Door swing blocked by {who}",
+            message_args={"who": who},
+            warning_keys=["Door swing blocked by {who}"],
+            warning_args=[{"who": who}],
+        )
 
     def _opener_leaf_block(
         self, placement: TokenPlacement, geo, action_id: str, target_angle: float
@@ -2578,8 +2728,7 @@ class ImpulseCombatEngine:
             f"Door swing blocked by {placement.token_id}",
             0.0,
             reason_code="door_swing_blocked",
-            blocked_by=[placement.token_id, geo.wall_id],
-        )
+            blocked_by=[placement.token_id, geo.wall_id], message_key='Door swing blocked by {placement_token_id}', message_args={'placement_token_id': placement.token_id})
 
     def _door_motion_block(
         self, placement: TokenPlacement, geo, action_id: str, target_angle: float
@@ -2601,8 +2750,7 @@ class ImpulseCombatEngine:
                     f"Door swing blocked by {', '.join(who)}",
                     0.0,
                     reason_code="door_swing_blocked",
-                    blocked_by=ids,
-                ),
+                    blocked_by=ids, message_key='Door swing blocked by {v0}', message_args={'v0': ', '.join(who)}),
                 [],
             )
         warn = list(swing.warnings) if swing is not None else []
@@ -2613,9 +2761,9 @@ class ImpulseCombatEngine:
     ) -> ActionResult:
         found = self._find_adjacent_door(placement)
         if not found:
-            return ActionResult(False, "No closed door on an adjacent edge")
+            return ActionResult(False, "No closed door on an adjacent edge", message_key='No closed door on an adjacent edge')
         if action_id == "crack_door" and found[0] != "geo":
-            return ActionResult(False, "Crack door applies to a geo door")
+            return ActionResult(False, "Crack door applies to a geo door", message_key='Crack door applies to a geo door')
 
         if found[0] == "geo":
             geo = found[1]
@@ -2628,16 +2776,16 @@ class ImpulseCombatEngine:
 
             leaf = effective_leaf(opening, geo.wall)
             if leaf is None:
-                return ActionResult(False, "No closed door on an adjacent edge")
+                return ActionResult(False, "No closed door on an adjacent edge", message_key='No closed door on an adjacent edge')
             if action_id == "crack_door":
                 if opening.state == "locked":
-                    return ActionResult(False, "Door is locked — kick it open")
+                    return ActionResult(False, "Door is locked — kick it open", message_key='Door is locked — kick it open')
                 if opening.state != "closed" or float(leaf.angle_deg) > 1e-6:
-                    return ActionResult(False, "Door is not closed")
+                    return ActionResult(False, "Door is not closed", message_key='Door is not closed')
                 target = CRACK_ANGLE_DEG
             else:
                 if action_id == "open_door" and opening.state == "locked":
-                    return ActionResult(False, "Door is locked — kick it open")
+                    return ActionResult(False, "Door is locked — kick it open", message_key='Door is locked — kick it open')
                 target = float(leaf.open_angle_deg)
             had_door = opening.door is not None
             # Swing samples read opening.door; keep a throwaway leaf only for the check.
@@ -2692,7 +2840,7 @@ class ImpulseCombatEngine:
         if action_id == "kick_open_door" and opening.state == "locked":
             pass
         elif action_id == "open_door" and opening.state == "locked":
-            return ActionResult(False, "Door is locked — kick it open")
+            return ActionResult(False, "Door is locked — kick it open", message_key='Door is locked — kick it open')
 
         cost = float(BUILTIN_ACTIONS[action_id].cost)
 

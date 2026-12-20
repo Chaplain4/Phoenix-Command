@@ -8,6 +8,8 @@ from phoenix_command.models.character import Character
 from phoenix_command.models.gear import Weapon, AmmoType
 
 
+from phoenix_command.gui.i18n import tr
+
 class EquipmentDialog(QDialog):
     """Dialog for managing character equipment."""
 
@@ -16,7 +18,7 @@ class EquipmentDialog(QDialog):
     def __init__(self, character: Character, parent=None):
         super().__init__(parent)
         self.character = character
-        self.setWindowTitle(f"Equipment - {character.name}")
+        self.setWindowTitle(tr('Equipment - {name}', name=character.name))
         self.setMinimumSize(900, 600)
         self._ammo_by_name: dict[str, AmmoType] = {}
         self._setup_ui()
@@ -30,14 +32,14 @@ class EquipmentDialog(QDialog):
 
         left_widget = QWidget()
         left_layout = QVBoxLayout(left_widget)
-        left_layout.addWidget(QLabel("<b>Item Database</b>"))
+        left_layout.addWidget(QLabel(tr("<b>Item Database</b>")))
 
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("Search...")
+        self.search_input.setPlaceholderText(tr("Search..."))
         self.search_input.textChanged.connect(self._filter_items)
         left_layout.addWidget(self.search_input)
 
-        self.ammo_weapon_filter = QCheckBox("Only ammo for equipped weapons")
+        self.ammo_weapon_filter = QCheckBox(tr("Only ammo for equipped weapons"))
         self.ammo_weapon_filter.setVisible(False)
         self.ammo_weapon_filter.toggled.connect(self._filter_items)
         left_layout.addWidget(self.ammo_weapon_filter)
@@ -49,24 +51,25 @@ class EquipmentDialog(QDialog):
         self.grenades_list = QListWidget()
         self.gear_list = QListWidget()
 
-        self.tabs.addTab(self.weapons_list, "Weapons")
-        self.tabs.addTab(self.armor_list, "Armor")
-        self.tabs.addTab(self.ammo_list, "Ammo")
-        self.tabs.addTab(self.grenades_list, "Grenades")
-        self.tabs.addTab(self.gear_list, "Equipment")
+        self.tabs.addTab(self.weapons_list, tr("Weapons"))
+        self.tabs.addTab(self.armor_list, tr("Armor"))
+        self.tabs.addTab(self.ammo_list, tr("Ammo"))
+        self.tabs.addTab(self.grenades_list, tr("Grenades"))
+        self.tabs.addTab(self.gear_list, tr("Equipment"))
         self.tabs.currentChanged.connect(self._on_tab_changed)
 
         left_layout.addWidget(self.tabs)
 
-        add_btn = QPushButton("Add to Character →")
+        add_btn = QPushButton(tr("Add to Character →"))
         add_btn.clicked.connect(self._add_item)
+
         left_layout.addWidget(add_btn)
 
         splitter.addWidget(left_widget)
 
         center_widget = QWidget()
         center_layout = QVBoxLayout(center_widget)
-        center_layout.addWidget(QLabel("<b>Item Details</b>"))
+        center_layout.addWidget(QLabel(tr("<b>Item Details</b>")))
         self.details_text = QTextEdit()
         self.details_text.setReadOnly(True)
         center_layout.addWidget(self.details_text)
@@ -74,7 +77,7 @@ class EquipmentDialog(QDialog):
 
         right_widget = QWidget()
         right_layout = QVBoxLayout(right_widget)
-        right_layout.addWidget(QLabel("<b>Character Equipment</b>"))
+        right_layout.addWidget(QLabel(tr("<b>Character Equipment</b>")))
 
         self.equipment_list = QListWidget()
         right_layout.addWidget(self.equipment_list)
@@ -82,7 +85,7 @@ class EquipmentDialog(QDialog):
         self.weight_label = QLabel()
         right_layout.addWidget(self.weight_label)
 
-        remove_btn = QPushButton("Remove Selected")
+        remove_btn = QPushButton(tr("Remove Selected"))
         remove_btn.clicked.connect(self._remove_item)
         right_layout.addWidget(remove_btn)
 
@@ -204,15 +207,15 @@ class EquipmentDialog(QDialog):
 
         if item:
             details = f"<b>{item.name}</b><br><br>"
-            details += f"Weight: {item.weight} lbs<br>"
+            details += tr("Weight: {weight} lbs", weight=item.weight) + "<br>"
             if hasattr(item, 'description') and item.description:
                 details += f"<br>{item.description}<br>"
 
             if isinstance(item, Weapon):
-                details += f"<br>Type: {item.weapon_type.value}<br>"
-                details += f"Caliber: {item.caliber.value}<br>"
+                details += f"<br>{tr('Type:')} {item.weapon_type.value}<br>"
+                details += f"{tr('Caliber:')} {item.caliber.value}<br>"
                 if item.full_auto:
-                    details += f"Full Auto ROF: {item.full_auto_rof}<br>"
+                    details += f"{tr('Full Auto ROF:')} {item.full_auto_rof}<br>"
 
             self.details_text.setHtml(details)
 
@@ -257,7 +260,7 @@ class EquipmentDialog(QDialog):
         """Refresh character equipment list."""
         self.equipment_list.clear()
         for item in self.character.equipment:
-            self.equipment_list.addItem(f"{item.name} ({item.weight} lbs)")
+            self.equipment_list.addItem(tr('{name} ({weight} lbs)', name=item.name, weight=item.weight))
 
-        self.weight_label.setText(f"<b>Total Weight: {self.character.encumbrance:.1f} lbs</b>")
+        self.weight_label.setText(tr('<b>Total Weight: {v1:.1f} lbs</b>', v1=self.character.encumbrance))
         self._filter_items()

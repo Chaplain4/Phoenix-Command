@@ -302,7 +302,7 @@ def test_k13_queue_status_has_fire_queued_and_warn(monkeypatch) -> None:
     win = _two_token_win()
     statuses: list[str] = []
     win.statusBar().showMessage = lambda m, *a: statuses.append(m)  # type: ignore[method-assign]
-    win.combat_log.append_system = lambda m: None  # type: ignore[method-assign]
+    win.combat_log.append_system = lambda m, **k: None  # type: ignore[method-assign]
 
     # Exercise _status_with_warn composition used by queue path
     from phoenix_command.gui import main_window as mw

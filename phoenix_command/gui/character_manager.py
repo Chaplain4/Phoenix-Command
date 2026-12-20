@@ -6,6 +6,8 @@ from phoenix_command.models.character import Character
 from phoenix_command.gui.dialogs.character_dialog import CharacterDialog
 
 
+from phoenix_command.gui.i18n import tr
+
 class CharacterManager(QWidget):
     """Widget for managing characters."""
     
@@ -20,7 +22,7 @@ class CharacterManager(QWidget):
         """Setup UI components."""
         layout = QVBoxLayout(self)
         
-        add_btn = QPushButton("Add Character")
+        add_btn = QPushButton(tr("Add Character"))
         add_btn.clicked.connect(self._add_character)
         layout.addWidget(add_btn)
         
@@ -28,7 +30,7 @@ class CharacterManager(QWidget):
         self.list_widget.currentItemChanged.connect(self._on_selection_changed)
         layout.addWidget(self.list_widget)
         
-        remove_btn = QPushButton("Remove Character")
+        remove_btn = QPushButton(tr("Remove Character"))
         remove_btn.clicked.connect(self._remove_character)
         layout.addWidget(remove_btn)
     
@@ -52,8 +54,10 @@ class CharacterManager(QWidget):
         """Refresh the character list."""
         self.list_widget.clear()
         for char in self.characters:
-            name = char.name or "Unnamed"
-            item = QListWidgetItem(f"{name} (SKL {char.gun_combat_skill_level})")
+            name = char.name or tr("Unnamed")
+            item = QListWidgetItem(
+                tr("{name} (SKL {skl})", name=name, skl=char.gun_combat_skill_level)
+            )
             self.list_widget.addItem(item)
     
     def _on_selection_changed(self, current, previous):

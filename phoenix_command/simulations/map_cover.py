@@ -169,6 +169,7 @@ class CoverAnalysis:
     visible_exposures: list[TargetExposure] = field(default_factory=list)
     crossings: list[BarrierCrossing] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    note_keys: list[dict] = field(default_factory=list)
     estimated_cover_pf: float = 0.0
     # §5.5 / Phase 1b lateral occlusion (3 columns × 5 heights)
     visibility_fraction: float = 1.0
@@ -790,10 +791,21 @@ def classify_cover_for_shot(
     ``source_height`` overrides muzzle height (e.g. grenade on floor ≈ 0.2 m).
     ``muzzle_z`` is stance + ready dz when ``source_height`` is unset.
     """
+    from phoenix_command.simulations.note_keys import append_keyed_note
+
     notes: list[str] = []
+    note_keys: list[dict] = []
     for c in crossings:
         vision = "opaque" if c.blocks_vision else "transparent"
-        notes.append(f"{c.label} [{c.z_low:.1f}-{c.z_high:.1f}m, {vision}]")
+        append_keyed_note(
+            notes,
+            note_keys,
+            "{label} [{z_low:.1f}-{z_high:.1f}m, {vision}]",
+            label=c.label,
+            z_low=c.z_low,
+            z_high=c.z_high,
+            vision=vision,
+        )
 
     body_low, body_high = stance_height_range(target_stance)
     muzzle = _effective_cover_muzzle(
@@ -815,6 +827,7 @@ def classify_cover_for_shot(
     analysis = CoverAnalysis(
         crossings=list(crossings),
         notes=notes,
+        note_keys=note_keys,
         estimated_cover_pf=max_pf_on_body,
         visibility_fraction=1.0 if any_clear and not (any_opaque_block or any_penetrable) else (
             0.0 if not any_clear else sum(1 for x in sample_clear if x) / len(sample_clear)
@@ -828,7 +841,11 @@ def classify_cover_for_shot(
             analysis.through_cover = True
             analysis.clear_silhouette = False
             analysis.visible_exposures = _cover_exposures()
-            analysis.notes.append("Partial body visible over/through cover")
+            append_keyed_note(
+                analysis.notes,
+                analysis.note_keys,
+                "Partial body visible over/through cover",
+            )
         else:
             # Fully clear optically (may still have transparent glass PF on hit)
             analysis.clear_silhouette = True
@@ -836,7 +853,7 @@ def classify_cover_for_shot(
             if moved and target_stance == "standing":
                 exposures = [TargetExposure.RUNNING] + exposures
             analysis.visible_exposures = exposures
-            analysis.notes.append("Clear silhouette")
+            append_keyed_note(analysis.notes, analysis.note_keys, "Clear silhouette")
         return analysis
 
     if any_penetrable or (pen is not None and max_pf_on_body > 0 and pen > max_pf_on_body):
@@ -845,14 +862,20 @@ def classify_cover_for_shot(
         analysis.through_cover = True
         analysis.clear_silhouette = False
         analysis.visible_exposures = _stance_exposures(target_stance)
-        analysis.notes.append("Nonblocking cover (PEN > PF); full target size")
+        append_keyed_note(
+            analysis.notes,
+            analysis.note_keys,
+            "Nonblocking cover (PEN > PF); full target size",
+        )
         return analysis
 
     # Fully opaque / blocking with no clear band
     analysis.blocked = True
     analysis.clear_silhouette = False
     analysis.visibility_fraction = 0.0
-    analysis.notes.append("LOS blocked by opaque cover")
+    append_keyed_note(
+        analysis.notes, analysis.note_keys, "LOS blocked by opaque cover"
+    )
     return analysis
 
 
@@ -1060,6 +1083,7 @@ def classify_cover_for_shot_lateral(
                 lateral_table4e=None,
                 muzzle_z=muzzle_z,
                 notes=["LOS blocked on all lateral columns"],
+                note_keys=[{"key": "LOS blocked on all lateral columns", "args": {}}],
             )
             return out
         nb_cols = [c for c, v in verdicts.items() if v == "nonblocking"]
@@ -1087,6 +1111,12 @@ def classify_cover_for_shot_lateral(
                     "Nonblocking cover on lateral columns (PEN > PF); "
                     "no optical clear"
                 ],
+                note_keys=[
+                    {
+                        "key": "Nonblocking cover on lateral columns (PEN > PF); no optical clear",
+                        "args": {},
+                    }
+                ],
             )
             return out
         # Fallback: treat as blocked if somehow no clear and no nonblocking
@@ -1102,6 +1132,7 @@ def classify_cover_for_shot_lateral(
             lateral_table4e=None,
             muzzle_z=muzzle_z,
             notes=["LOS blocked on all lateral columns"],
+            note_keys=[{"key": "LOS blocked on all lateral columns", "args": {}}],
         )
         return out
 
@@ -1144,6 +1175,13 @@ def classify_cover_for_shot_lateral(
         lateral_table4e=mode,
         muzzle_z=muzzle_z,
         notes=[note, f"visible_columns={n_visible}/3 fire_clear={n_fire}"],
+        note_keys=[
+            {"key": note, "args": {}},
+            {
+                "key": "visible_columns={n_visible}/3 fire_clear={n_fire}",
+                "args": {"n_visible": n_visible, "n_fire": n_fire},
+            },
+        ],
     )
     return out
 

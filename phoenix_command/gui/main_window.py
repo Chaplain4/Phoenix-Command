@@ -44,12 +44,19 @@ from phoenix_command.session.domains.player_info import PlayerInfo
 from phoenix_command.simulations.impulse_combat_engine import ImpulseCombatEngine
 
 
+from phoenix_command.gui.i18n import localize_en_phrase, render_keyed, render_parts, tr
+from phoenix_command.msg_format import format_en, json_args
+from phoenix_command.simulations.note_keys import phrase_key
+
 class MainWindow(QMainWindow):
     """Main application window."""
 
     def __init__(self):
         super().__init__()
         self.characters = []
+        from phoenix_command.gui.app_settings import apply_saved_ui_language
+
+        apply_saved_ui_language()
         self.setWindowTitle("Phoenix Command")
 
         self._session_role: str | None = None  # "host", "guest", or None
@@ -81,98 +88,199 @@ class MainWindow(QMainWindow):
         self._create_status_bar()
         self.showMaximized()
 
+    def _on_ui_language(self, code: str) -> None:
+        from phoenix_command.gui.app_settings import set_ui_language
+
+        set_ui_language(code)
+        self.retranslate()
+
+    def retranslate(self) -> None:
+        """Apply the current UI language to menus and persistent widgets."""
+        from phoenix_command.gui.i18n import current_language, tr
+
+        self._file_menu.setTitle(tr("&File"))
+        self._new_session_action.setText(tr("&New Session"))
+        self._save_session_action.setText(tr("&Save Session"))
+        self._load_session_action.setText(tr("&Load Session"))
+        self._host_session_action.setText(tr("&Host Session..."))
+        self._join_session_action.setText(tr("&Join Session..."))
+        self._disconnect_action.setText(tr("&Disconnect"))
+        self._exit_action.setText(tr("E&xit"))
+        self.char_menu.setTitle(tr("&Characters"))
+        self._add_char_action.setText(tr("&Add Character"))
+        self._edit_char_action.setText(tr("&Edit Character"))
+        self._remove_char_action.setText(tr("&Remove Character"))
+        self._equip_action.setText(tr("Manage &Equipment"))
+        self._save_char_action.setText(tr("&Save Character..."))
+        self._load_char_action.setText(tr("&Load Character..."))
+        self._import_template_action.setText(tr("&Import Template"))
+        self.combat_menu.setTitle(tr("C&ombat"))
+        self._combat_shot_action.setText(tr("&Single Shot"))
+        self._combat_3rb_action.setText(tr("&Three Round Burst"))
+        self._combat_burst_action.setText(tr("&Burst Fire"))
+        self._combat_grenade_action.setText(tr("Thrown &Grenade"))
+        self._combat_explosion_action.setText(tr("&Explosion Damage"))
+        self._combat_history_action.setText(tr("Combat &History"))
+        self.map_menu.setTitle(tr("&Map"))
+        self._new_map_action.setText(tr("&New Map"))
+        self._save_map_action.setText(tr("&Save Map..."))
+        self._load_map_action.setText(tr("&Load Map..."))
+        self._manage_layers_action.setText(tr("&Manage Layers..."))
+        self._action_catalog_action.setText(tr("&Action Catalog..."))
+        self._custom_barrier_action.setText(tr("&Custom Barrier Material..."))
+        self._options_menu.setTitle(tr("&Options"))
+        self._blast_review_action.setText(tr("Review &blast modifiers before damage"))
+        self._geo_los_action.setText(tr("Free-geometry &LOS (geometry.los)"))
+        self._sweep_menu.setTitle(tr("Weapon &sweep (hr.weapon_sweep)"))
+        self._ready_menu.setTitle(tr("Ready &positions ALM (hr.ready_positions)"))
+        self._lateral_menu.setTitle(tr("Lateral &occlusion (hr.lateral_occlusion)"))
+        self._aim_point_menu.setTitle(tr("Aim &point (hr.aim_point)"))
+        self._aim_drift_menu.setTitle(tr("Aim &drift (hr.aim_drift)"))
+        self._stray_menu.setTitle(tr("Stray &rounds (hr.stray_rounds)"))
+        self._body_menu.setTitle(tr("Body &footprint (hr.body_footprint)"))
+        self._cap_menu.setTitle(tr("Hex &capacity (hr.hex_capacity)"))
+        self._ff_menu.setTitle(tr("Friendly &fire (hr.friendly_fire)"))
+        self._door_menu.setTitle(tr("Door &swing (hr.door_swing)"))
+        for mapping in (
+            self._weapon_sweep_actions,
+            self._ready_positions_actions,
+            self._lateral_occlusion_actions,
+            self._aim_point_actions,
+            self._aim_drift_actions,
+            self._stray_rounds_actions,
+            self._body_footprint_actions,
+            self._hex_capacity_actions,
+            self._friendly_fire_actions,
+            self._door_swing_actions,
+        ):
+            for mode, act in mapping.items():
+                act.setText(tr(mode))
+        self._language_menu.setTitle(tr("Language"))
+        self._language_actions["en"].setText(tr("lang.en"))
+        self._language_actions["ru"].setText(tr("lang.ru"))
+        lang = current_language()
+        for code, act in self._language_actions.items():
+            act.setChecked(code == lang)
+        self._help_menu.setTitle(tr("&Help"))
+        self._help_docs_action.setText(tr("&Documentation"))
+        self._help_about_action.setText(tr("&About"))
+        self._center_tabs.setTabText(0, tr("Combat"))
+        self._center_tabs.setTabText(1, tr("Map"))
+        for widget in (
+            getattr(self, "combat_log", None),
+            getattr(self, "stats_display", None),
+            getattr(self, "combat_zone", None),
+            getattr(self, "hex_map_view", None),
+            getattr(self, "body_diagram", None),
+        ):
+            retranslate = getattr(widget, "retranslate", None)
+            if callable(retranslate):
+                retranslate()
+        for dialog in (
+            getattr(self, "_host_dialog", None),
+            getattr(self, "_join_dialog", None),
+            getattr(self, "_shot_preview_dialog", None),
+        ):
+            retranslate = getattr(dialog, "retranslate", None)
+            if callable(retranslate):
+                retranslate()
+        current = self.statusBar().currentMessage()
+        from phoenix_command.gui.i18n import catalog_values
+
+        if current in catalog_values("Ready") or current == "":
+            self.statusBar().showMessage(tr("Ready"))
+
     def _create_menu_bar(self):
         """Create menu bar."""
         menubar = self.menuBar()
 
-        file_menu = menubar.addMenu("&File")
-        self._new_session_action = file_menu.addAction("&New Session")
+        file_menu = menubar.addMenu(tr("&File"))
+        self._new_session_action = file_menu.addAction(tr("&New Session"))
         self._new_session_action.triggered.connect(self._new_session)
-        self._save_session_action = file_menu.addAction("&Save Session")
+        self._save_session_action = file_menu.addAction(tr("&Save Session"))
         self._save_session_action.triggered.connect(self._save_session)
-        self._load_session_action = file_menu.addAction("&Load Session")
+        self._load_session_action = file_menu.addAction(tr("&Load Session"))
         self._load_session_action.triggered.connect(self._load_session)
         file_menu.addSeparator()
-        self._host_session_action = file_menu.addAction("&Host Session...")
+        self._host_session_action = file_menu.addAction(tr("&Host Session..."))
         self._host_session_action.triggered.connect(self._host_session)
-        self._join_session_action = file_menu.addAction("&Join Session...")
+        self._join_session_action = file_menu.addAction(tr("&Join Session..."))
         self._join_session_action.triggered.connect(self._join_session)
-        self._disconnect_action = file_menu.addAction("&Disconnect")
+        self._disconnect_action = file_menu.addAction(tr("&Disconnect"))
         self._disconnect_action.triggered.connect(self._disconnect_session)
         self._disconnect_action.setEnabled(False)
         file_menu.addSeparator()
-        file_menu.addAction("E&xit", self.close)
+        self._exit_action = file_menu.addAction(tr("E&xit"), self.close)
 
-        self.char_menu = menubar.addMenu("&Characters")
-        self._add_char_action = self.char_menu.addAction("&Add Character")
+        self.char_menu = menubar.addMenu(tr("&Characters"))
+        self._add_char_action = self.char_menu.addAction(tr("&Add Character"))
         self._add_char_action.triggered.connect(self._add_character)
-        self._edit_char_action = self.char_menu.addAction("&Edit Character")
+        self._edit_char_action = self.char_menu.addAction(tr("&Edit Character"))
         self._edit_char_action.triggered.connect(self._edit_character)
-        self._remove_char_action = self.char_menu.addAction("&Remove Character")
+        self._remove_char_action = self.char_menu.addAction(tr("&Remove Character"))
         self._remove_char_action.triggered.connect(self._remove_character)
-        self._equip_action = self.char_menu.addAction("Manage &Equipment")
+        self._equip_action = self.char_menu.addAction(tr("Manage &Equipment"))
         self._equip_action.triggered.connect(self._manage_equipment)
         self.char_menu.addSeparator()
-        self._save_char_action = self.char_menu.addAction("&Save Character...")
+        self._save_char_action = self.char_menu.addAction(tr("&Save Character..."))
         self._save_char_action.triggered.connect(self._save_character)
-        self._load_char_action = self.char_menu.addAction("&Load Character...")
+        self._load_char_action = self.char_menu.addAction(tr("&Load Character..."))
         self._load_char_action.triggered.connect(self._load_character)
         self.char_menu.addSeparator()
-        self.char_menu.addAction("&Import Template")
+        self._import_template_action = self.char_menu.addAction(tr("&Import Template"))
 
-        self.combat_menu = menubar.addMenu("C&ombat")
-        shot_action = self.combat_menu.addAction("&Single Shot")
+        self.combat_menu = menubar.addMenu(tr("C&ombat"))
+        shot_action = self.combat_menu.addAction(tr("&Single Shot"))
         shot_action.triggered.connect(self._single_shot)
-        three_rb_action = self.combat_menu.addAction("&Three Round Burst")
+        three_rb_action = self.combat_menu.addAction(tr("&Three Round Burst"))
         three_rb_action.triggered.connect(self._three_round_burst)
-        burst_action = self.combat_menu.addAction("&Burst Fire")
+        burst_action = self.combat_menu.addAction(tr("&Burst Fire"))
         burst_action.triggered.connect(self._burst_fire)
         self.combat_menu.addSeparator()
-        thrown_grenade_action = self.combat_menu.addAction("Thrown &Grenade")
+        thrown_grenade_action = self.combat_menu.addAction(tr("Thrown &Grenade"))
         thrown_grenade_action.triggered.connect(self._thrown_grenade)
-        explosion_action = self.combat_menu.addAction("&Explosion Damage")
+        explosion_action = self.combat_menu.addAction(tr("&Explosion Damage"))
         explosion_action.triggered.connect(self._explosion_damage)
         self.combat_menu.addSeparator()
-        self.combat_menu.addAction("Combat &History")
+        self._combat_history_action = self.combat_menu.addAction(tr("Combat &History"))
 
-        self.map_menu = menubar.addMenu("&Map")
-        self._new_map_action = self.map_menu.addAction("&New Map")
+        self.map_menu = menubar.addMenu(tr("&Map"))
+        self._new_map_action = self.map_menu.addAction(tr("&New Map"))
         self._new_map_action.triggered.connect(self._new_map)
-        self._save_map_action = self.map_menu.addAction("&Save Map...")
+        self._save_map_action = self.map_menu.addAction(tr("&Save Map..."))
         self._save_map_action.triggered.connect(self._save_map)
-        self._load_map_action = self.map_menu.addAction("&Load Map...")
+        self._load_map_action = self.map_menu.addAction(tr("&Load Map..."))
         self._load_map_action.triggered.connect(self._load_map)
         self.map_menu.addSeparator()
-        self._manage_layers_action = self.map_menu.addAction("&Manage Layers...")
+        self._manage_layers_action = self.map_menu.addAction(tr("&Manage Layers..."))
         self._manage_layers_action.triggered.connect(self._manage_layers)
-        self._action_catalog_action = self.map_menu.addAction("&Action Catalog...")
+        self._action_catalog_action = self.map_menu.addAction(tr("&Action Catalog..."))
         self._action_catalog_action.triggered.connect(self._show_action_catalog)
-        self._custom_barrier_action = self.map_menu.addAction("&Custom Barrier Material...")
+        self._custom_barrier_action = self.map_menu.addAction(tr("&Custom Barrier Material..."))
         self._custom_barrier_action.triggered.connect(self._add_custom_barrier)
 
-        options_menu = menubar.addMenu("&Options")
+        options_menu = menubar.addMenu(tr("&Options"))
         from phoenix_command.gui.app_settings import get_show_blast_modifier_dialog
 
         self._blast_review_action = options_menu.addAction(
-            "Review &blast modifiers before damage"
-        )
+            tr("Review &blast modifiers before damage"))
         self._blast_review_action.setCheckable(True)
         self._blast_review_action.setChecked(get_show_blast_modifier_dialog())
         self._blast_review_action.toggled.connect(self._on_blast_review_toggled)
 
-        self._geo_los_action = options_menu.addAction("Free-geometry &LOS (geometry.los)")
+        self._geo_los_action = options_menu.addAction(tr("Free-geometry &LOS (geometry.los)"))
         self._geo_los_action.setCheckable(True)
         self._geo_los_action.toggled.connect(self._on_geometry_los_toggled)
         self._sync_geometry_los_action()
 
-        sweep_menu = options_menu.addMenu("Weapon &sweep (hr.weapon_sweep)")
+        sweep_menu = options_menu.addMenu(tr("Weapon &sweep (hr.weapon_sweep)"))
         self._weapon_sweep_actions: dict[str, object] = {}
         from PyQt6.QtGui import QActionGroup
 
         sweep_group = QActionGroup(self)
         sweep_group.setExclusive(True)
         for mode in ("off", "warn", "block"):
-            act = sweep_menu.addAction(mode)
+            act = sweep_menu.addAction(tr(mode))
             act.setCheckable(True)
             act.setData(mode)
             sweep_group.addAction(act)
@@ -181,12 +289,12 @@ class MainWindow(QMainWindow):
             )
             self._weapon_sweep_actions[mode] = act
 
-        ready_menu = options_menu.addMenu("Ready &positions ALM (hr.ready_positions)")
+        ready_menu = options_menu.addMenu(tr("Ready &positions ALM (hr.ready_positions)"))
         self._ready_positions_actions: dict[str, object] = {}
         ready_group = QActionGroup(self)
         ready_group.setExclusive(True)
         for mode in ("on", "off"):
-            act = ready_menu.addAction(mode)
+            act = ready_menu.addAction(tr(mode))
             act.setCheckable(True)
             act.setData(mode)
             ready_group.addAction(act)
@@ -196,13 +304,12 @@ class MainWindow(QMainWindow):
             self._ready_positions_actions[mode] = act
 
         lateral_menu = options_menu.addMenu(
-            "Lateral &occlusion (hr.lateral_occlusion)"
-        )
+            tr("Lateral &occlusion (hr.lateral_occlusion)"))
         self._lateral_occlusion_actions: dict[str, object] = {}
         lateral_group = QActionGroup(self)
         lateral_group.setExclusive(True)
         for mode in ("on", "off"):
-            act = lateral_menu.addAction(mode)
+            act = lateral_menu.addAction(tr(mode))
             act.setCheckable(True)
             act.setData(mode)
             lateral_group.addAction(act)
@@ -211,12 +318,12 @@ class MainWindow(QMainWindow):
             )
             self._lateral_occlusion_actions[mode] = act
 
-        aim_point_menu = options_menu.addMenu("Aim &point (hr.aim_point)")
+        aim_point_menu = options_menu.addMenu(tr("Aim &point (hr.aim_point)"))
         self._aim_point_actions: dict[str, object] = {}
         aim_point_group = QActionGroup(self)
         aim_point_group.setExclusive(True)
         for mode in ("off", "on"):
-            act = aim_point_menu.addAction(mode)
+            act = aim_point_menu.addAction(tr(mode))
             act.setCheckable(True)
             act.setData(mode)
             aim_point_group.addAction(act)
@@ -225,12 +332,12 @@ class MainWindow(QMainWindow):
             )
             self._aim_point_actions[mode] = act
 
-        aim_drift_menu = options_menu.addMenu("Aim &drift (hr.aim_drift)")
+        aim_drift_menu = options_menu.addMenu(tr("Aim &drift (hr.aim_drift)"))
         self._aim_drift_actions: dict[str, object] = {}
         aim_drift_group = QActionGroup(self)
         aim_drift_group.setExclusive(True)
         for mode in ("off", "tables"):
-            act = aim_drift_menu.addAction(mode)
+            act = aim_drift_menu.addAction(tr(mode))
             act.setCheckable(True)
             act.setData(mode)
             aim_drift_group.addAction(act)
@@ -239,12 +346,12 @@ class MainWindow(QMainWindow):
             )
             self._aim_drift_actions[mode] = act
 
-        stray_menu = options_menu.addMenu("Stray &rounds (hr.stray_rounds)")
+        stray_menu = options_menu.addMenu(tr("Stray &rounds (hr.stray_rounds)"))
         self._stray_rounds_actions: dict[str, object] = {}
         stray_group = QActionGroup(self)
         stray_group.setExclusive(True)
         for mode in ("off", "simple"):
-            act = stray_menu.addAction(mode)
+            act = stray_menu.addAction(tr(mode))
             act.setCheckable(True)
             act.setData(mode)
             stray_group.addAction(act)
@@ -253,12 +360,12 @@ class MainWindow(QMainWindow):
             )
             self._stray_rounds_actions[mode] = act
 
-        body_menu = options_menu.addMenu("Body &footprint (hr.body_footprint)")
+        body_menu = options_menu.addMenu(tr("Body &footprint (hr.body_footprint)"))
         self._body_footprint_actions: dict[str, object] = {}
         body_group = QActionGroup(self)
         body_group.setExclusive(True)
         for mode in ("off", "on"):
-            act = body_menu.addAction(mode)
+            act = body_menu.addAction(tr(mode))
             act.setCheckable(True)
             act.setData(mode)
             body_group.addAction(act)
@@ -268,12 +375,12 @@ class MainWindow(QMainWindow):
             )
             self._body_footprint_actions[mode] = act
 
-        cap_menu = options_menu.addMenu("Hex &capacity (hr.hex_capacity)")
+        cap_menu = options_menu.addMenu(tr("Hex &capacity (hr.hex_capacity)"))
         self._hex_capacity_actions: dict[str, object] = {}
         cap_group = QActionGroup(self)
         cap_group.setExclusive(True)
         for mode in ("off", "geometric"):
-            act = cap_menu.addAction(mode)
+            act = cap_menu.addAction(tr(mode))
             act.setCheckable(True)
             act.setData(mode)
             cap_group.addAction(act)
@@ -283,12 +390,12 @@ class MainWindow(QMainWindow):
             )
             self._hex_capacity_actions[mode] = act
 
-        ff_menu = options_menu.addMenu("Friendly &fire (hr.friendly_fire)")
+        ff_menu = options_menu.addMenu(tr("Friendly &fire (hr.friendly_fire)"))
         self._friendly_fire_actions: dict[str, object] = {}
         ff_group = QActionGroup(self)
         ff_group.setExclusive(True)
         for mode in ("off", "confirm"):
-            act = ff_menu.addAction(mode)
+            act = ff_menu.addAction(tr(mode))
             act.setCheckable(True)
             act.setData(mode)
             ff_group.addAction(act)
@@ -298,12 +405,12 @@ class MainWindow(QMainWindow):
             )
             self._friendly_fire_actions[mode] = act
 
-        door_menu = options_menu.addMenu("Door &swing (hr.door_swing)")
+        door_menu = options_menu.addMenu(tr("Door &swing (hr.door_swing)"))
         self._door_swing_actions: dict[str, object] = {}
         door_group = QActionGroup(self)
         door_group.setExclusive(True)
         for mode in ("off", "warn", "block"):
-            act = door_menu.addAction(mode)
+            act = door_menu.addAction(tr(mode))
             act.setCheckable(True)
             act.setData(mode)
             door_group.addAction(act)
@@ -318,9 +425,46 @@ class MainWindow(QMainWindow):
         self._sync_lateral_occlusion_actions()
         self._sync_aim_house_rule_actions()
 
-        help_menu = menubar.addMenu("&Help")
-        help_menu.addAction("&Documentation")
-        help_menu.addAction("&About")
+        help_menu = menubar.addMenu(tr("&Help"))
+        self._help_docs_action = help_menu.addAction(tr("&Documentation"))
+        self._help_about_action = help_menu.addAction(tr("&About"))
+
+        lang_menu = options_menu.addMenu(tr("Language"))
+        self._language_actions: dict[str, object] = {}
+        lang_group = QActionGroup(self)
+        lang_group.setExclusive(True)
+        from phoenix_command.gui.i18n import current_language
+
+        for code, key in (("en", "lang.en"), ("ru", "lang.ru")):
+            act = lang_menu.addAction(tr(key))
+            act.setCheckable(True)
+            act.setData(code)
+            act.setChecked(current_language() == code)
+            lang_group.addAction(act)
+            act.triggered.connect(
+                lambda checked, c=code: checked and self._on_ui_language(c)
+            )
+            self._language_actions[code] = act
+        self._language_menu = lang_menu
+        self._language_group = lang_group
+        self._file_menu = file_menu
+        self._options_menu = options_menu
+        self._help_menu = help_menu
+        self._sweep_menu = sweep_menu
+        self._ready_menu = ready_menu
+        self._lateral_menu = lateral_menu
+        self._aim_point_menu = aim_point_menu
+        self._aim_drift_menu = aim_drift_menu
+        self._stray_menu = stray_menu
+        self._body_menu = body_menu
+        self._cap_menu = cap_menu
+        self._ff_menu = ff_menu
+        self._door_menu = door_menu
+        self._combat_shot_action = shot_action
+        self._combat_3rb_action = three_rb_action
+        self._combat_burst_action = burst_action
+        self._combat_grenade_action = thrown_grenade_action
+        self._combat_explosion_action = explosion_action
 
     def _create_central_widget(self):
         """Create central widget with panels."""
@@ -357,8 +501,8 @@ class MainWindow(QMainWindow):
             lambda: dict(self._game_bridge.state.meta.house_rules)
         )
         self._shot_preview_dialog = None
-        self._center_tabs.addTab(self.combat_zone, "Combat")
-        self._center_tabs.addTab(self.hex_map_view, "Map")
+        self._center_tabs.addTab(self.combat_zone, tr("Combat"))
+        self._center_tabs.addTab(self.hex_map_view, tr("Map"))
         center_splitter.addWidget(self._center_tabs)
 
         self.combat_log = CombatLogWidget()
@@ -386,7 +530,7 @@ class MainWindow(QMainWindow):
 
     def _create_status_bar(self):
         """Create status bar."""
-        self.statusBar().showMessage("Ready")
+        self.statusBar().showMessage(tr("Ready"))
         from PyQt6.QtWidgets import QLabel
 
         self._guest_player_label = QLabel("")
@@ -397,8 +541,12 @@ class MainWindow(QMainWindow):
         label = getattr(self, "_guest_player_label", None)
         if label is not None:
             label.setVisible(self._session_role == "guest" and bool(self._player_id))
-            label.setText(f"Player: {self._player_id}" if self._player_id else "")
-            label.setToolTip("Host-confirmed guest player_id")
+            label.setText(
+                tr("Player: {player_id}", player_id=self._player_id)
+                if self._player_id
+                else ""
+            )
+            label.setToolTip(tr("Host-confirmed guest player_id"))
 
     def _set_guest_mode(self, guest: bool) -> None:
         """Enable or disable editing when connected as guest."""
@@ -474,7 +622,10 @@ class MainWindow(QMainWindow):
         max_free_angle_deg: float | None = None,
         delta_steps: int | None = None,
         token_id: str | None = None,
+        reason_key: str | None = None,
+        reason_args: dict | None = None,
     ) -> None:
+        key, packed = self._nack_reason_key(reason, reason_key, reason_args)
         nack = make_intent_nack(
             intent_id,
             reason,
@@ -485,6 +636,8 @@ class MainWindow(QMainWindow):
             max_free_angle_deg=max_free_angle_deg,
             delta_steps=delta_steps,
             token_id=token_id,
+            reason_key=key,
+            reason_args=packed,
         )
         if self._p2p_host:
             self._p2p_host.send_to_player(player_id, nack)
@@ -504,7 +657,10 @@ class MainWindow(QMainWindow):
         max_free_angle_deg: float | None = None,
         delta_steps: int | None = None,
         token_id: str | None = None,
+        reason_key: str | None = None,
+        reason_args: dict | None = None,
     ) -> None:
+        key, packed = self._nack_reason_key(reason, reason_key, reason_args)
         nack = make_intent_nack(
             intent_id,
             reason,
@@ -515,11 +671,26 @@ class MainWindow(QMainWindow):
             max_free_angle_deg=max_free_angle_deg,
             delta_steps=delta_steps,
             token_id=token_id,
+            reason_key=key,
+            reason_args=packed,
         )
         if self._p2p_host:
             self._p2p_host.send_message_to_slot(slot_id, nack)
         else:
             self._broadcast_sync_message(nack)
+
+    @staticmethod
+    def _nack_reason_key(
+        reason: str,
+        reason_key: str | None,
+        reason_args: dict | None,
+    ) -> tuple[str | None, dict | None]:
+        """Keep EN ``reason``; attach a catalog key for local guest render."""
+        if reason_key and reason_key != reason:
+            return reason_key, dict(reason_args or {})
+        key, args = phrase_key(reason)
+        packed = dict(reason_args or {}) or args
+        return (key or None), packed
 
     def _nack_from_action_result(
         self, player_id: str, intent_id: str, result, *, token_id: str | None = None
@@ -537,6 +708,8 @@ class MainWindow(QMainWindow):
             max_free_angle_deg=getattr(result, "max_free_angle_deg", None),
             delta_steps=getattr(result, "delta_steps", None),
             token_id=tid,
+            reason_key=getattr(result, "message_key", None) or result.message,
+            reason_args=dict(getattr(result, "message_args", None) or {}),
         )
 
     def _on_host_sync_message(self, slot_id: str, message: SyncMessage) -> None:
@@ -599,11 +772,16 @@ class MainWindow(QMainWindow):
                     return
                 reason = message.payload.get("reason", "Action rejected")
                 code = message.payload.get("reason_code")
-                # Old guests ignore optional fields; new guests surface code in status.
-                display = f"[{code}] {reason}" if code else reason
+                reason_key = message.payload.get("reason_key")
+                reason_args = message.payload.get("reason_args") or {}
+                display = render_keyed(
+                    reason,
+                    reason_key if isinstance(reason_key, str) else None,
+                    reason_args if isinstance(reason_args, dict) else {},
+                )
                 if self._shot_preview_dialog is not None:
-                    self._shot_preview_dialog.reject_confirm_keep_open(reason)
-                self.statusBar().showMessage(f"Guest: {display}")
+                    self._shot_preview_dialog.reject_confirm_keep_open(display)
+                self.statusBar().showMessage(tr("Guest: {display}", display=display))
                 # BUG-11: facing arc only for sweep_* reasons; never guess delta.
                 intent_id = message.payload.get("intent_id")
                 pending = None
@@ -644,41 +822,47 @@ class MainWindow(QMainWindow):
             return ""
         rt = ic.token_runtime.get(sel)
         if rt and rt.pending_id() == "move":
-            tq, tr = rt.move_target_q, rt.move_target_r
-            hex_txt = f" to ({tq},{tr})" if tq is not None and tr is not None else ""
-            return (
-                f"Continue Move{hex_txt} (Do Action → Move / pick hex) — "
-                "Next Impulse does not finish pending movement"
+            tq, row = rt.move_target_q, rt.move_target_r
+            hex_txt = (
+                tr(" to ({q},{r})", q=tq, r=row)
+                if tq is not None and row is not None
+                else ""
+            )
+            return tr(
+                "Continue Move{hex_txt} (Do Action → Move / pick hex) — "
+                "Next Impulse does not finish pending movement",
+                hex_txt=hex_txt,
             )
         return ""
 
     def _show_guest_sync_status(self, revision: int) -> None:
         """Status line after sync; honest empty-session and Continue Move hints."""
-        from phoenix_command.session.game_state import guest_sync_status_message
-
         state = self._game_bridge.state
         has_tokens = bool(state.tokens and state.tokens.placements)
         has_characters = bool(state.combat and state.combat.characters)
-        self.statusBar().showMessage(
-            guest_sync_status_message(
-                revision,
-                has_characters=has_characters,
-                has_tokens=has_tokens,
-                pending_move_hint=self._pending_move_hint_text(),
+        hint = self._pending_move_hint_text()
+        if hint:
+            msg = tr("Guest: synced r{revision} — {hint}", revision=revision, hint=hint)
+        elif not has_characters and not has_tokens:
+            msg = tr(
+                "Guest: synced r{revision} — empty session "
+                "(waiting for host Load Session / map)",
+                revision=revision,
             )
-        )
+        else:
+            msg = tr("Guest: synced revision {revision}", revision=revision)
+        self.statusBar().showMessage(msg)
 
     def _maybe_hint_pending_move(self) -> None:
         """Remind guest that Next Impulse does not finish a pending move."""
         hint = self._pending_move_hint_text()
         if hint:
-            self.statusBar().showMessage(f"Guest: {hint}")
+            self.statusBar().showMessage(tr('Guest: {hint}', hint=hint))
 
     def _new_session(self) -> None:
         if self._session_role:
             QMessageBox.warning(
-                self, "Session Active", "Disconnect before starting a new session."
-            )
+                self, tr("Session Active"), tr("Disconnect before starting a new session."))
             return
         self.characters.clear()
         self.combat_zone.clear_all()
@@ -689,12 +873,12 @@ class MainWindow(QMainWindow):
         self._refresh_character_list()
         self.stats_display.clear()
         self.body_diagram.clear()
-        self.statusBar().showMessage("New session")
+        self.statusBar().showMessage(tr("New session"))
 
     def _save_session(self) -> None:
         from phoenix_command.gui.dialogs.session_dialog import SaveLoadSessionDialog
 
-        dialog = SaveLoadSessionDialog("Save Session", "session.json", parent=self)
+        dialog = SaveLoadSessionDialog(tr("Save Session"), "session.json", parent=self)
         if not dialog.exec():
             return
         path = dialog.file_path
@@ -703,15 +887,14 @@ class MainWindow(QMainWindow):
             save_game_state(path, self._game_bridge.state)
         except Exception as exc:
             # Never let a write error abort the app or drop the live network session.
-            QMessageBox.critical(self, "Save Session", f"Could not save session:\n{exc}")
-            self.statusBar().showMessage("Save failed")
+            QMessageBox.critical(self, tr("Save Session"), tr('Could not save session:\n{exc}', exc=exc))
+            self.statusBar().showMessage(tr("Save failed"))
             return
-        self.statusBar().showMessage(f"Session saved: {path}")
+        self.statusBar().showMessage(tr('Session saved: {path}', path=path))
 
     def _load_session(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self, "Load Session", "", "JSON (*.json)"
-        )
+            self, tr("Load Session"), "", tr("JSON (*.json)"))
         if not path:
             return
         try:
@@ -744,10 +927,10 @@ class MainWindow(QMainWindow):
                 self.hex_map_view.set_session_context(
                     self._session_role, self._player_id, self._game_bridge.state.meta.players
                 )
-            self.statusBar().showMessage(f"Session loaded: {path}")
+            self.statusBar().showMessage(tr('Session loaded: {path}', path=path))
             self._notify_game_state_changed(immediate=True)
         except Exception as exc:
-            QMessageBox.critical(self, "Load Failed", str(exc))
+            QMessageBox.critical(self, tr("Load Failed"), str(exc))
 
     def _host_session(self) -> None:
         # Live host session: reopen invite dialog so guests can reconnect.
@@ -761,10 +944,11 @@ class MainWindow(QMainWindow):
             self._host_dialog.show()
             self._host_dialog.raise_()
             self._host_dialog.activateWindow()
-            self.statusBar().showMessage("Host: session active — create/send a new invite")
+            self.statusBar().showMessage(tr("Host: session active — create/send a new invite"))
             return
+
         if self._session_role:
-            QMessageBox.warning(self, "Session Active", "Disconnect first.")
+            QMessageBox.warning(self, tr("Session Active"), tr("Disconnect first."))
             return
 
         from phoenix_command.gui.dialogs.session_dialog import HostSessionDialog
@@ -813,7 +997,7 @@ class MainWindow(QMainWindow):
             ]:
                 self._host_dialog.remove_slot(stale_id)
             self._host_dialog.set_invite_code(code, slot_id=slot_id)
-        self.statusBar().showMessage(f"Host: invite ready ({slot_id}) — send via Discord")
+        self.statusBar().showMessage(tr('Host: invite ready ({slot_id}) — send via Discord', slot_id=slot_id))
 
     def _on_new_invite_requested(self) -> None:
         if self._host_dialog and hasattr(self._host_dialog, "mark_creating_invite"):
@@ -837,7 +1021,7 @@ class MainWindow(QMainWindow):
     def _expire_temporary_host_status(self, message: str) -> None:
         if self._sticky_host_status == message:
             self._sticky_host_status = None
-            self.statusBar().showMessage("Host: session active — create/send a new invite")
+            self.statusBar().showMessage(tr("Host: session active — create/send a new invite"))
 
     def _clear_temporary_host_status(self) -> None:
         timer = self.__dict__.get("_sticky_host_status_timer")
@@ -866,7 +1050,7 @@ class MainWindow(QMainWindow):
         self.hex_map_view.set_session_context(
             self._session_role, self._player_id, self._game_bridge.state.meta.players
         )
-        self.statusBar().showMessage(f"Host: guest slot {slot_id} connected")
+        self.statusBar().showMessage(tr('Host: guest slot {slot_id} connected', slot_id=slot_id))
         self._maybe_qa_auto_hello(slot_id)
 
     def _on_host_slot_error(self, slot_id: str, error: str) -> None:
@@ -877,7 +1061,7 @@ class MainWindow(QMainWindow):
         if timer is not None:
             timer.stop()
             self._host_answer_timers.pop(slot_id, None)
-        msg = f"Host slot {slot_id}: {error}"
+        msg = tr("Host slot {slot_id}: {error}", slot_id=slot_id, error=error)
         self._set_temporary_host_status(msg)
         if self._host_dialog:
             self._host_dialog.set_slot_status(slot_id, f"answer invalid: {error}")
@@ -885,7 +1069,10 @@ class MainWindow(QMainWindow):
 
     def _on_host_answer_timeout(self, slot_id: str) -> None:
         self._host_answer_timers.pop(slot_id, None)
-        msg = f"Host slot {slot_id}: answer timeout — create a new invite"
+        msg = tr(
+            "Host slot {slot_id}: answer timeout — create a new invite",
+            slot_id=slot_id,
+        )
         self._set_temporary_host_status(msg)
         if self._host_dialog:
             self._host_dialog.set_slot_status(slot_id, "answer timeout — create a new invite")
@@ -1052,10 +1239,10 @@ class MainWindow(QMainWindow):
                     if not tok.controlled_by:
                         tok.controlled_by = player_id
                         self.statusBar().showMessage(
-                            f"Host: auto-assigned {tok.character_name or tok.token_id} → {display_name}"
+                            tr('Host: auto-assigned {v1} → {display_name}', v1=tok.character_name or tok.token_id, display_name=display_name)
                         )
                         break
-        self.statusBar().showMessage(f"Host: hello from {display_name} ({player_id})")
+        self.statusBar().showMessage(tr('Host: hello from {display_name} ({player_id})', display_name=display_name, player_id=player_id))
         self._notify_game_state_changed(domain="meta", immediate=True)
         self._notify_game_state_changed(domain="tokens", immediate=True)
 
@@ -1072,9 +1259,16 @@ class MainWindow(QMainWindow):
             self._host_dialog.set_slot_status(
                 slot_id, f"rejected: {reason}", player_id
             )
-        self.statusBar().showMessage(f"Host: rejected {display_name} — {reason}")
+        self.statusBar().showMessage(tr('Host: rejected {display_name} — {reason}', display_name=display_name, reason=reason))
         if self._p2p_host:
-            nack = make_intent_nack("hello", reason, player_id=player_id or client_id)
+            hello_key, hello_args = phrase_key(reason)
+            nack = make_intent_nack(
+                "hello",
+                reason,
+                player_id=player_id or client_id,
+                reason_key=hello_key or reason,
+                reason_args=hello_args or None,
+            )
             self._p2p_host.reject_slot(slot_id, nack)
 
     def _handle_player_intent(self, slot_id: str, payload: dict) -> None:
@@ -1166,8 +1360,8 @@ class MainWindow(QMainWindow):
                     player_id, intent_id, result, token_id=token_id
                 )
             else:
-                self.statusBar().showMessage(result.message)
-                self.combat_log.append_system(result.message)
+                shown = self._log_action_result(result)
+                self.statusBar().showMessage(shown)
                 self._notify_game_state_changed(domain="impulse_combat", immediate=True)
             return
         result = self._apply_combat_action(token_id, action, args, player_id, is_host=False)
@@ -1185,9 +1379,8 @@ class MainWindow(QMainWindow):
                 player_id, intent_id, result, token_id=token_id
             )
         else:
-            msg = self._combat_message_with_warn(result)
-            self.statusBar().showMessage(msg)
-            self.combat_log.append_system(msg)
+            shown = self._log_action_result(result)
+            self.statusBar().showMessage(shown)
             self._notify_game_state_changed(domain="impulse_combat", immediate=True)
 
     def _on_host_answer_submitted(self, slot_id: str, answer: str) -> None:
@@ -1207,7 +1400,7 @@ class MainWindow(QMainWindow):
 
     def _join_session(self) -> None:
         if self._session_role:
-            QMessageBox.warning(self, "Session Active", "Disconnect first.")
+            QMessageBox.warning(self, tr("Session Active"), tr("Disconnect first."))
             return
 
         from phoenix_command.gui.dialogs.session_dialog import JoinSessionDialog
@@ -1280,7 +1473,7 @@ class MainWindow(QMainWindow):
     def _on_answer_ready(self, code: str) -> None:
         if self._join_dialog:
             self._join_dialog.set_answer_code(code)
-        self.statusBar().showMessage("Guest: send answer code to host via Discord")
+        self.statusBar().showMessage(tr("Guest: send answer code to host via Discord"))
         from phoenix_command.session.p2p_guest import HOST_CONNECT_TIMEOUT_MS
 
         self._guest_host_connect_timer.start(HOST_CONNECT_TIMEOUT_MS)
@@ -1299,13 +1492,13 @@ class MainWindow(QMainWindow):
     def _on_guest_connected_to_host(self) -> None:
         # Do not stop the host-connect timer here: ICE connected only means the
         # peer connection negotiated, not that the data channel is open yet.
-        self.statusBar().showMessage("Guest: ICE connected — waiting for data channel")
+        self.statusBar().showMessage(tr("Guest: ICE connected — waiting for data channel"))
 
     def _on_guest_channel_open(self) -> None:
         self._stop_guest_host_connect_timeout()
         # Do not spend the pending legacy record or persisted guest_player_id yet:
         # only a host HELLO_ACK proves the host still assigns this id to us.
-        self.statusBar().showMessage(f"Guest: connected to host (player {self._player_id})")
+        self.statusBar().showMessage(tr('Guest: connected to host (player {_player_id})', _player_id=self._player_id))
         if self._join_dialog:
             self._join_dialog.close()
             self._join_dialog = None
@@ -1334,7 +1527,7 @@ class MainWindow(QMainWindow):
             )
 
     def _on_guest_send_failed(self, error: str) -> None:
-        self.statusBar().showMessage("Guest: uplink send failed — retry")
+        self.statusBar().showMessage(tr("Guest: uplink send failed — retry"))
 
     def _on_guest_disconnected(self) -> None:
         """ICE/channel drop on guest side — leave guest mode entirely."""
@@ -1376,7 +1569,10 @@ class MainWindow(QMainWindow):
         self.hex_map_view.set_session_context(
             self._session_role, self._player_id, meta.players
         )
-        msg = f"Host: guest slot {slot_id} disconnected — File → Host Session for a new invite"
+        msg = tr(
+            "Host: guest slot {slot_id} disconnected — File → Host Session for a new invite",
+            slot_id=slot_id,
+        )
         self._guest_disconnect_status = msg
         # Host-only disconnect hint must not enter the shared Combat Log (BUG-19-04).
         self.statusBar().showMessage(msg)
@@ -1396,7 +1592,7 @@ class MainWindow(QMainWindow):
             return
         if guest is not None and getattr(guest, "_shutting_down", False):
             return
-        QMessageBox.critical(self, "Connection Failed", error)
+        QMessageBox.critical(self, tr("Connection Failed"), error)
         self._disconnect_session()
 
     def _on_ice_state(self, state: str) -> None:
@@ -1419,7 +1615,7 @@ class MainWindow(QMainWindow):
         ):
             self.statusBar().showMessage(self._guest_disconnect_status)
             return
-        self.statusBar().showMessage(f"{role.title()}: ICE {state}")
+        self.statusBar().showMessage(tr('{v1}: ICE {state}', v1=role.title(), state=state))
 
     def _detach_p2p_signals(self, host=None, guest=None) -> None:
         """Drop queued network signals before stop so they cannot rewrite status."""
@@ -1498,7 +1694,7 @@ class MainWindow(QMainWindow):
             self._join_dialog.close()
             self._join_dialog = None
         # Final status — must be last so late ICE/guest_disconnected cannot win.
-        self.statusBar().showMessage("Disconnected")
+        self.statusBar().showMessage(tr("Disconnected"))
 
     def closeEvent(self, event) -> None:
         if getattr(self, "_close_in_progress", False):
@@ -1638,6 +1834,55 @@ class MainWindow(QMainWindow):
             msg = f"{msg} [WARN] {result.warnings[0]}"
         return msg
 
+    def _action_log_parts(self, result, *, with_code: bool = False) -> tuple[str, list[dict]]:
+        """English stored line plus keyed fragments for local Combat Log render."""
+        en = self._combat_message_with_warn(result)
+        parts: list[dict] = []
+        code = getattr(result, "reason_code", None)
+        if with_code and code and not getattr(result, "success", True):
+            if f"[{code}]" not in en:
+                en = f"[{code}] {en}"
+            parts.append({"en": f"[{code}]", "key": "[{code}]", "args": {"code": code}})
+        base = result.message if result.message else "Action applied"
+        warn_in_base = "[WARN]" in base
+        if warn_in_base:
+            base_only, warn_tail = base.split("[WARN]", 1)
+            base_only = base_only.rstrip()
+            warn_tail = warn_tail.strip()
+        else:
+            base_only = base
+            warn_tail = ""
+        parts.append(
+            {
+                "en": base_only,
+                "key": getattr(result, "message_key", None),
+                "args": dict(getattr(result, "message_args", None) or {}),
+            }
+        )
+        warnings = list(getattr(result, "warnings", None) or [])
+        if warnings and "[WARN]" not in (result.message or ""):
+            warn_tail = warnings[0]
+        if warn_tail:
+            parts.append(
+                {
+                    "en": f"[WARN] {warn_tail}",
+                    "key": "[WARN] {warn}",
+                    "args": {"warn": warn_tail},
+                }
+            )
+        return en, parts
+
+    def _log_action_result(self, result, *, with_code: bool = False) -> str:
+        en, parts = self._action_log_parts(result, with_code=with_code)
+        self.combat_log.append_system(en, msg_parts=parts)
+        return render_parts(en, parts)
+
+    def _log_keyed(self, category: str, key: str, **args) -> str:
+        packed = json_args(args)
+        text = format_en(key, packed)
+        self.combat_log.append_keyed(category, key, **packed)
+        return text
+
     def _on_combat_action_requested(self, token_id: str, action: str, args: dict) -> None:
         from PyQt6.QtWidgets import QMessageBox
 
@@ -1666,8 +1911,8 @@ class MainWindow(QMainWindow):
             pending = rt.pending_id() or "action"
             reply = QMessageBox.question(
                 self,
-                "Duck interrupts action",
-                f"Duck will abandon pending {pending} and clear aim. Continue?",
+                tr("Duck interrupts action"),
+                tr('Duck will abandon pending {pending} and clear aim. Continue?', pending=pending),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if reply != QMessageBox.StandardButton.Yes:
@@ -1680,8 +1925,8 @@ class MainWindow(QMainWindow):
             what = pending or ("route" if has_route else "action")
             reply = QMessageBox.question(
                 self,
-                "Abandon",
-                f"Abandon {what}? Progress / route will be lost.",
+                tr("Abandon"),
+                tr('Abandon {what}? Progress / route will be lost.', what=what),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if reply != QMessageBox.StandardButton.Yes:
@@ -1712,25 +1957,21 @@ class MainWindow(QMainWindow):
             pending = rt.pending_id() or "action"
             reply = QMessageBox.question(
                 self,
-                "Pending action",
-                f"{result.message}\nAbandon {pending} and retry?",
+                tr("Pending action"),
+                tr('{message}\nAbandon {pending} and retry?', message=result.message, pending=pending),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if reply == QMessageBox.StandardButton.Yes:
                 abandon = self._apply_combat_action(
                     token_id, "abandon_pending", {}, self._player_id, is_host=True
                 )
-                self.combat_log.append_system(abandon.message)
+                self._log_action_result(abandon)
                 if abandon.success:
                     result = self._apply_combat_action(
                         token_id, action, args, self._player_id, is_host=True
                     )
-        msg = self._combat_message_with_warn(result)
-        if not result.success and getattr(result, "reason_code", None):
-            if f"[{result.reason_code}]" not in msg:
-                msg = f"[{result.reason_code}] {msg}"
-        self.statusBar().showMessage(msg)
-        self.combat_log.append_system(msg)
+        shown = self._log_action_result(result, with_code=True)
+        self.statusBar().showMessage(shown)
         if action == "pick_up_grenade" and result.success:
             ic = self.hex_map_view.get_impulse_combat_state()
             rt = ic.token_runtime.get(token_id)
@@ -1745,9 +1986,17 @@ class MainWindow(QMainWindow):
                             arm_cost = int(item.arm_time or 0)
                             break
                 if arm_cost > 0:
-                    hint = f"Grenade in hand — Arm ({arm_cost} AC) then Declare Shot"
-                    self.statusBar().showMessage(hint)
-                    self.combat_log.append_system(hint)
+                    self.statusBar().showMessage(
+                        tr(
+                            "Grenade in hand — Arm ({arm_cost} AC) then Declare Shot",
+                            arm_cost=arm_cost,
+                        )
+                    )
+                    self._log_keyed(
+                        "system",
+                        "Grenade in hand — Arm ({arm_cost} AC) then Declare Shot",
+                        arm_cost=arm_cost,
+                    )
         if result.success:
             self.hex_map_view._refresh_combat_ui()
             if action == "abandon_pending" and hasattr(
@@ -1769,7 +2018,7 @@ class MainWindow(QMainWindow):
         names = [i.name for i in char.equipment if isinstance(i, Weapon)]
         if not names:
             return None
-        choice, ok = QInputDialog.getItem(self, "Select Weapon", "Weapon:", names, 0, False)
+        choice, ok = QInputDialog.getItem(self, tr("Select Weapon"), tr("Weapon:"), names, 0, False)
         return choice if ok else None
 
     def _prompt_select_grenade(self, token_id: str) -> str | None:
@@ -1790,7 +2039,7 @@ class MainWindow(QMainWindow):
         if len(names) == 1:
             return names[0]
         choice, ok = QInputDialog.getItem(
-            self, "Select Grenade", "Grenade:", names, 0, False
+            self, tr("Select Grenade"), tr("Grenade:"), names, 0, False
         )
         return choice if ok else None
 
@@ -1832,20 +2081,19 @@ class MainWindow(QMainWindow):
                 return weapons[0], None
             from PyQt6.QtWidgets import QInputDialog
 
-            options = [f"Weapon: {w.name}" for w in weapons] + [
-                f"Grenade: {g.name}" for g in grenades
+            options = [tr("Weapon: {name}", name=w.name) for w in weapons] + [
+                tr("Grenade: {name}", name=g.name) for g in grenades
             ]
             choice, ok = QInputDialog.getItem(
-                self, "Declare Shot", "Fire with:", options, 0, False
+                self, tr("Declare Shot"), tr("Fire with:"), options, 0, False
             )
             if not ok:
                 return None, None
-            if choice.startswith("Grenade:"):
-                gname = choice.split(": ", 1)[1]
-                g = next(x for x in grenades if x.name == gname)
+            idx = options.index(choice)
+            if idx >= len(weapons):
+                g = grenades[idx - len(weapons)]
                 return g, g
-            wname = choice.split(": ", 1)[1]
-            w = next(x for x in weapons if x.name == wname)
+            w = weapons[idx]
             return w, None
         if weapons:
             w = weapons[0]
@@ -1883,22 +2131,23 @@ class MainWindow(QMainWindow):
         grenades = [i for i in char.equipment if isinstance(i, Grenade)]
         if not (weapons and grenades):
             return {}
-        options = [f"Weapon: {w.name}" for w in weapons] + [
-            f"Grenade: {g.name}" for g in grenades
+        options = [tr("Weapon: {name}", name=w.name) for w in weapons] + [
+            tr("Grenade: {name}", name=g.name) for g in grenades
         ]
         choice, ok = QInputDialog.getItem(
-            self, "Declare Shot", "Fire with:", options, 0, False
+            self, tr("Declare Shot"), tr("Fire with:"), options, 0, False
         )
         if not ok:
             return None
-        if choice.startswith("Grenade:"):
+        idx = options.index(choice)
+        if idx >= len(weapons):
             return {
                 "fire_with": "grenade",
-                "gear_name": choice.split(": ", 1)[1],
+                "gear_name": grenades[idx - len(weapons)].name,
             }
         return {
             "fire_with": "weapon",
-            "gear_name": choice.split(": ", 1)[1],
+            "gear_name": weapons[idx].name,
         }
 
     def _ammo_options_for_weapon(self, weapon) -> list[str]:
@@ -1966,8 +2215,14 @@ class MainWindow(QMainWindow):
         self._sync_combat_bridge_from_view()
         ic = self._game_bridge.state.impulse_combat
         self.hex_map_view.set_impulse_combat_state(ic, rebuild=False)
-        for line in wound_logs:
-            self.combat_log.append_system(line)
+        wound_keys = list(getattr(engine, "last_wound_log_keys", []) or [])
+        for i, line in enumerate(wound_logs):
+            row = wound_keys[i] if i < len(wound_keys) else {}
+            self.combat_log.append_system(
+                line,
+                msg_key=row.get("key") if isinstance(row, dict) else None,
+                msg_args=row.get("args") if isinstance(row, dict) else None,
+            )
         for proj in due_proj:
             self._resolve_pending_projectile(proj)
         for expl in due_grenades:
@@ -1981,7 +2236,7 @@ class MainWindow(QMainWindow):
         rt = ic.token_runtime.get(sel or "")
         ac_txt = f" AC {rt.ac_remaining:.1f}" if rt else ""
         self.statusBar().showMessage(
-            f"Impulse {ic.impulse + 1}/4 (Phase {ic.phase}){ac_txt}"
+            tr('Impulse {v1}/4 (Phase {phase}){ac_txt}', v1=ic.impulse + 1, phase=ic.phase, ac_txt=ac_txt)
         )
         self._notify_game_state_changed(immediate=True)
 
@@ -1994,8 +2249,8 @@ class MainWindow(QMainWindow):
             pending = rt.pending_id() or "action"
             reply = QMessageBox.question(
                 self,
-                "Pending action",
-                f"Token has pending {pending}. Abandon it to declare a shot?",
+                tr("Pending action"),
+                tr('Token has pending {pending}. Abandon it to declare a shot?', pending=pending),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if reply != QMessageBox.StandardButton.Yes:
@@ -2014,9 +2269,9 @@ class MainWindow(QMainWindow):
                 result = self._apply_combat_action(
                     shooter_token_id, "abandon_pending", {}, self._player_id, is_host=True
                 )
-                self.combat_log.append_system(result.message)
+                shown = self._log_action_result(result)
                 if not result.success:
-                    self.statusBar().showMessage(result.message)
+                    self.statusBar().showMessage(shown)
                     return
                 self.hex_map_view._refresh_combat_ui()
 
@@ -2036,7 +2291,7 @@ class MainWindow(QMainWindow):
             return
         ok, msg = self._host_open_shot_preview(shooter_token_id, self._player_id)
         if not ok:
-            self.statusBar().showMessage(msg)
+            self.statusBar().showMessage(localize_en_phrase(msg))
             return
         self._notify_game_state_changed(domain="impulse_combat", immediate=True)
         self._maybe_show_shot_preview()
@@ -2161,11 +2416,13 @@ class MainWindow(QMainWindow):
             selected_exposure=ctx.target_exposure.name,
             tof_impulses=tof,
             notes=list(ctx.visibility_notes),
+            note_keys=list(getattr(ctx, "visibility_note_keys", None) or []),
             shooter_speed=ctx.shot_params.shooter_speed_hex_per_impulse,
             target_speed=ctx.shot_params.target_speed_hex_per_impulse,
             is_front=ctx.is_front_shot,
             target_token_ids=[target_id],
             cover_notes=list(cover.notes) if cover else [],
+            cover_note_keys=list(getattr(cover, "note_keys", None) or []) if cover else [],
             estimated_cover_pf=float(cover.estimated_cover_pf) if cover else 0.0,
             custom_eal_modifiers=[
                 {"label": str(lab), "alm": int(val)}
@@ -2312,10 +2569,10 @@ class MainWindow(QMainWindow):
     def _ask_friendly_fire(self, names: list[str]) -> bool:
         from PyQt6.QtWidgets import QMessageBox
 
-        text = "Выстрел может поразить " + ", ".join(names) + ". Продолжить?"
+        text = tr("Shot may hit {names}. Continue?", names=", ".join(names))
         answer = QMessageBox.question(
             self,
-            "Friendly fire",
+            tr("Friendly fire"),
             text,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
@@ -2424,7 +2681,20 @@ class MainWindow(QMainWindow):
                 if warn_txt.startswith("[WARN]")
                 else f"[WARN] {warn_txt}"
             )
-            self.combat_log.append_system(fire_warn_tagged)
+            warn_body = fire_warns[0]
+            if warn_body.startswith("[WARN]"):
+                warn_body = warn_body[len("[WARN]") :].strip()
+            self.combat_log.append_parts(
+                "system",
+                fire_warn_tagged,
+                [
+                    {
+                        "en": fire_warn_tagged,
+                        "key": "[WARN] {warn}",
+                        "args": {"warn": warn_body},
+                    }
+                ],
+            )
 
         from phoenix_command.simulations import impulse_fire_queue
         from phoenix_command.models.gear import Grenade
@@ -2487,13 +2757,20 @@ class MainWindow(QMainWindow):
             )
             _finish_grenade_hand()
             label = ", ".join(target_names.values()) or "aim hex"
-            self.combat_log.append_system(
-                f"Shot in flight: {shooter.name} → {label}, TOF {preview.tof_impulses} impulse(s) "
-                f"(MPC={mpc_stamp:g})"
+            self._log_keyed(
+                "system",
+                "Shot in flight: {shooter} → {label}, TOF {tof} impulse(s) (MPC={mpc})",
+                shooter=shooter.name,
+                label=label,
+                tof=preview.tof_impulses,
+                mpc=f"{mpc_stamp:g}",
             )
             self.statusBar().showMessage(
                 _status_with_warn(
-                    f"Projectile in flight ({preview.tof_impulses} impulses)"
+                    tr(
+                        "Projectile in flight ({tof} impulses)",
+                        tof=preview.tof_impulses,
+                    )
                 )
             )
             self._notify_game_state_changed(domain="impulse_combat", immediate=True)
@@ -2541,10 +2818,38 @@ class MainWindow(QMainWindow):
         queue_msg = (
             f"Fire queued (MPC={mpc_stamp:g}) — resolves on Advance Impulse"
         )
-        self.combat_log.append_system(
-            f"Fire queued for end of impulse at MPC={mpc_stamp:g} ({shooter.name})"
-            + (f" {fire_warn_tagged}" if fire_warn_tagged else "")
+        queue_en = format_en(
+            "Fire queued for end of impulse at MPC={mpc} ({name})",
+            {"mpc": f"{mpc_stamp:g}", "name": shooter.name},
         )
+        if fire_warn_tagged:
+            self.combat_log.append_parts(
+                "system",
+                f"{queue_en} {fire_warn_tagged}",
+                [
+                    {
+                        "en": queue_en,
+                        "key": "Fire queued for end of impulse at MPC={mpc} ({name})",
+                        "args": {"mpc": f"{mpc_stamp:g}", "name": shooter.name},
+                    },
+                    {
+                        "en": fire_warn_tagged,
+                        "key": "[WARN] {warn}",
+                        "args": {
+                            "warn": fire_warn_tagged[len("[WARN]") :].strip()
+                            if fire_warn_tagged.startswith("[WARN]")
+                            else fire_warn_tagged
+                        },
+                    },
+                ],
+            )
+        else:
+            self._log_keyed(
+                "system",
+                "Fire queued for end of impulse at MPC={mpc} ({name})",
+                mpc=f"{mpc_stamp:g}",
+                name=shooter.name,
+            )
         self.statusBar().showMessage(_status_with_warn(queue_msg))
         _finish_grenade_hand()
         self.hex_map_view._refresh_combat_ui()
@@ -2571,29 +2876,41 @@ class MainWindow(QMainWindow):
             shooter_rt, shot_mpc=pf.mpc_stamp
         )
         if cancel:
-            self.combat_log.append_system(
-                f"Fire cancelled (MPC={pf.mpc_stamp:g}): {reason}"
+            self._log_keyed(
+                "system",
+                "Fire cancelled (MPC={mpc}): {reason}",
+                mpc=f"{pf.mpc_stamp:g}",
+                reason=reason,
             )
             return
 
         tokens = self.hex_map_view.get_token_state()
         shooter_tok = tokens.placements.get(pf.shooter_token_id)
         if not shooter_tok:
-            self.combat_log.append_system(
-                f"Fire cancelled (MPC={pf.mpc_stamp:g}): shooter token missing"
+            self._log_keyed(
+                "system",
+                "Fire cancelled (MPC={mpc}): {reason}",
+                mpc=f"{pf.mpc_stamp:g}",
+                reason="shooter token missing",
             )
             return
         chars = self._characters_by_name()
         shooter = chars.get(shooter_tok.character_name or "")
         if not shooter:
-            self.combat_log.append_system(
-                f"Fire cancelled (MPC={pf.mpc_stamp:g}): shooter character missing"
+            self._log_keyed(
+                "system",
+                "Fire cancelled (MPC={mpc}): {reason}",
+                mpc=f"{pf.mpc_stamp:g}",
+                reason="shooter character missing",
             )
             return
         weapon, ammo, err = self._resolve_weapon_ammo(shooter, preview)
         if err:
-            self.combat_log.append_system(
-                f"Fire cancelled (MPC={pf.mpc_stamp:g}): {err}"
+            self._log_keyed(
+                "system",
+                "Fire cancelled (MPC={mpc}): {reason}",
+                mpc=f"{pf.mpc_stamp:g}",
+                reason=err,
             )
             return
 
@@ -2617,15 +2934,22 @@ class MainWindow(QMainWindow):
             ignore_token_ids=ignore_ids or None,
         )
         if not geom.ok:
-            self.combat_log.append_system(
-                f"Fire cancelled (MPC={pf.mpc_stamp:g}): "
-                f"{geom.message or geom.reason_code or 'geometry'}"
+            self._log_keyed(
+                "system",
+                "Fire cancelled (MPC={mpc}): {reason}",
+                mpc=f"{pf.mpc_stamp:g}",
+                reason=geom.message or geom.reason_code or "geometry",
             )
             return
         if geom.warnings:
             w0 = geom.warnings[0]
             tagged = w0 if w0.startswith("[WARN]") else f"[WARN] {w0}"
-            self.combat_log.append_system(tagged)
+            warn_body = w0[len("[WARN]") :].strip() if w0.startswith("[WARN]") else w0
+            self.combat_log.append_parts(
+                "system",
+                tagged,
+                [{"en": tagged, "key": "[WARN] {warn}", "args": {"warn": warn_body}}],
+            )
 
         impulse_fire_queue.apply_mpc_injury_modifiers_to_preview(preview, alm_penalty)
 
@@ -2864,7 +3188,7 @@ class MainWindow(QMainWindow):
                                 [m.name for m in spec.derived_mods],
                             )
                     outcome.blast_mod_derived = derived
-                    outcome.messages.append(
+                    outcome.add_message(
                         "Blast modifiers saved; damage deferred until fuse expires"
                     )
                 else:
@@ -2884,36 +3208,68 @@ class MainWindow(QMainWindow):
                         )
                     )
             else:
-                outcome.messages.append("Blast damage cancelled")
+                outcome.add_message("Blast damage cancelled")
                 if fuse_deferred:
                     outcome.blast_cancelled = True
                     outcome.fuse_impulses = 0
         return outcome
 
     def _apply_map_fire_outcome(self, outcome) -> None:
-        for reason in outcome.miss_reasons:
-            self.combat_log.append_miss(f"Miss: {reason}")
-        for msg in outcome.messages:
-            self.combat_log.append_system(msg)
+        miss_keys = list(getattr(outcome, "miss_reason_keys", None) or [])
+        for i, reason in enumerate(outcome.miss_reasons):
+            row = miss_keys[i] if i < len(miss_keys) else {}
+            inner_key = row.get("key") if isinstance(row, dict) else None
+            inner_args = row.get("args") if isinstance(row, dict) else {}
+            inner_en = (
+                format_en(inner_key, inner_args) if inner_key else reason
+            )
+            self.combat_log.append_parts(
+                "miss",
+                f"Miss: {reason}",
+                [
+                    {"en": "Miss:", "key": "Miss:", "args": {}},
+                    {
+                        "en": inner_en,
+                        "key": inner_key or reason,
+                        "args": dict(inner_args or {}),
+                    },
+                ],
+            )
+        msg_keys = list(getattr(outcome, "message_keys", None) or [])
+        for i, msg in enumerate(outcome.messages):
+            row = msg_keys[i] if i < len(msg_keys) else {}
+            self.combat_log.append_system(
+                msg,
+                msg_key=row.get("key") if isinstance(row, dict) else None,
+                msg_args=row.get("args") if isinstance(row, dict) else None,
+            )
         # Grenade accuracy already in messages (Grenade HIT/scatter with roll).
         if getattr(outcome, "kind", "") != "grenade":
             for expl in outcome.explosive_results:
                 if expl.hit:
-                    self.combat_log.append_hit(
-                        f"Explosive HIT (roll {expl.roll} vs {expl.odds}%)"
+                    self._log_keyed(
+                        "hit",
+                        "Explosive HIT (roll {roll} vs {odds}%)",
+                        roll=expl.roll,
+                        odds=expl.odds,
                     )
                 else:
                     if expl.scatter_hexes == 1 and expl.scatter_direction is not None:
                         dir_note = f"hex {expl.scatter_direction}"
                     else:
                         dir_note = "long" if expl.is_long else "short"
-                    self.combat_log.append_miss(
-                        f"Explosive miss — scatter {expl.scatter_hexes} ({dir_note})"
+                    self._log_keyed(
+                        "miss",
+                        "Explosive miss — scatter {hexes} ({dir_note})",
+                        hexes=expl.scatter_hexes,
+                        dir_note=dir_note,
                     )
         for result in outcome.shot_results:
             self._append_shot_result(result)
         if not outcome.shot_results and not outcome.explosive_results and not outcome.miss_reasons:
-            self.combat_log.append_system(f"Fire ({outcome.kind}): no results")
+            self._log_keyed(
+                "system", "Fire ({kind}): no results", kind=outcome.kind
+            )
         self.body_diagram.refresh()
         self.combat_zone.refresh_cards()
 
@@ -2933,43 +3289,98 @@ class MainWindow(QMainWindow):
         is_shrapnel = source == "shrapnel"
 
         if is_blast and result.hit and dr is not None:
-            msg = (
-                f"{target_name} - blast: {dr.damage} damage, {dr.shock} shock"
-            )
             if getattr(result, "incapacitation_effect", None):
-                msg += f" ({result.incapacitation_effect.name})"
-                self.combat_log.append_critical(msg)
+                self.combat_log.append_critical(
+                    f"{target_name} - blast: {dr.damage} damage, {dr.shock} shock ({result.incapacitation_effect.name})",
+                    msg_key="{name} - blast: {damage} damage, {shock} shock ({incap})",
+                    msg_args={
+                        "name": target_name,
+                        "damage": dr.damage,
+                        "shock": dr.shock,
+                        "incap": result.incapacitation_effect.name,
+                    },
+                )
             else:
-                self.combat_log.append_hit(msg)
+                self.combat_log.append_hit(
+                    f"{target_name} - blast: {dr.damage} damage, {dr.shock} shock",
+                    msg_key="{name} - blast: {damage} damage, {shock} shock",
+                    msg_args={
+                        "name": target_name,
+                        "damage": dr.damage,
+                        "shock": dr.shock,
+                    },
+                )
         elif is_shrapnel and result.hit and dr is not None:
             loc_name = loc.name if loc is not None else "?"
-            msg = (
-                f"{target_name} - shrapnel HIT ({loc_name}): "
-                f"{dr.damage} damage, {dr.shock} shock"
-            )
             if getattr(result, "incapacitation_effect", None):
-                msg += f" ({result.incapacitation_effect.name})"
-                self.combat_log.append_critical(msg)
+                self.combat_log.append_critical(
+                    f"{target_name} - shrapnel HIT ({loc_name}): {dr.damage} damage, {dr.shock} shock ({result.incapacitation_effect.name})",
+                    msg_key="{name} - shrapnel HIT ({loc}): {damage} damage, {shock} shock ({incap})",
+                    msg_args={
+                        "name": target_name,
+                        "loc": loc_name,
+                        "damage": dr.damage,
+                        "shock": dr.shock,
+                        "incap": result.incapacitation_effect.name,
+                    },
+                )
             else:
-                self.combat_log.append_hit(msg)
+                self.combat_log.append_hit(
+                    f"{target_name} - shrapnel HIT ({loc_name}): {dr.damage} damage, {dr.shock} shock",
+                    msg_key="{name} - shrapnel HIT ({loc}): {damage} damage, {shock} shock",
+                    msg_args={
+                        "name": target_name,
+                        "loc": loc_name,
+                        "damage": dr.damage,
+                        "shock": dr.shock,
+                    },
+                )
         elif is_shrapnel and not result.hit:
-            self.combat_log.append_miss(f"{target_name} - shrapnel MISS")
+            self.combat_log.append_miss(
+                f"{target_name} - shrapnel MISS",
+                msg_key="{name} - shrapnel MISS",
+                msg_args={"name": target_name},
+            )
         elif result.hit:
             if dr is not None:
-                msg = (
-                    f"{target_name} - {dr.location.name}: "
-                    f"{dr.damage} damage, {dr.shock} shock"
-                )
                 if getattr(result, "incapacitation_effect", None):
-                    msg += f" ({result.incapacitation_effect.name})"
-                    self.combat_log.append_critical(msg)
+                    self.combat_log.append_critical(
+                        f"{target_name} - {dr.location.name}: {dr.damage} damage, {dr.shock} shock ({result.incapacitation_effect.name})",
+                        msg_key="{name} - {loc}: {damage} damage, {shock} shock ({incap})",
+                        msg_args={
+                            "name": target_name,
+                            "loc": dr.location.name,
+                            "damage": dr.damage,
+                            "shock": dr.shock,
+                            "incap": result.incapacitation_effect.name,
+                        },
+                    )
                 else:
-                    self.combat_log.append_hit(msg)
+                    self.combat_log.append_hit(
+                        f"{target_name} - {dr.location.name}: {dr.damage} damage, {dr.shock} shock",
+                        msg_key="{name} - {loc}: {damage} damage, {shock} shock",
+                        msg_args={
+                            "name": target_name,
+                            "loc": dr.location.name,
+                            "damage": dr.damage,
+                            "shock": dr.shock,
+                        },
+                    )
             else:
-                self.combat_log.append_hit(f"{target_name} - Hit")
+                self.combat_log.append_hit(
+                    f"{target_name} - Hit",
+                    msg_key="{name} - Hit",
+                    msg_args={"name": target_name},
+                )
         else:
             self.combat_log.append_miss(
-                f"{target_name} - Miss (Roll: {result.roll} vs {result.odds}%)"
+                f"{target_name} - Miss (Roll: {result.roll} vs {result.odds}%)",
+                msg_key="{name} - Miss (Roll: {roll} vs {odds}%)",
+                msg_args={
+                    "name": target_name,
+                    "roll": result.roll,
+                    "odds": result.odds,
+                },
             )
         if result.log:
             self.combat_log.append_detailed(result.log)
@@ -2989,12 +3400,12 @@ class MainWindow(QMainWindow):
         tokens = self.hex_map_view.get_token_state()
         shooter_tok = tokens.placements.get(proj.shooter_token_id)
         if not shooter_tok:
-            self.combat_log.append_system("In-flight shot: shooter gone — miss")
+            self._log_keyed("system", "In-flight shot: shooter gone — miss")
             return
         chars = self._characters_by_name()
         shooter = chars.get(snap.get("shooter_name", "") or shooter_tok.character_name or "")
         if not shooter:
-            self.combat_log.append_system("In-flight shot: shooter character missing")
+            self._log_keyed("system", "In-flight shot: shooter character missing")
             return
 
         class _P:
@@ -3003,7 +3414,7 @@ class MainWindow(QMainWindow):
 
         weapon, ammo, err = self._resolve_weapon_ammo(shooter, _P())
         if err:
-            self.combat_log.append_system(f"In-flight shot: {err}")
+            self._log_keyed("system", "In-flight shot: {err}", err=err)
             return
 
         preview = preview_from_snapshot(snap, proj.shooter_token_id, proj.target_token_id)
@@ -3053,12 +3464,12 @@ class MainWindow(QMainWindow):
         tokens = self.hex_map_view.get_token_state()
         shooter_tok = tokens.placements.get(expl.shooter_token_id)
         if not shooter_tok:
-            self.combat_log.append_system("Fused grenade: shooter gone")
+            self._log_keyed("system", "Fused grenade: shooter gone")
             return
         chars = self._characters_by_name()
         shooter = chars.get(shooter_tok.character_name or "")
         if not shooter:
-            self.combat_log.append_system("Fused grenade: shooter character missing")
+            self._log_keyed("system", "Fused grenade: shooter character missing")
             return
 
         class _P:
@@ -3067,7 +3478,7 @@ class MainWindow(QMainWindow):
 
         weapon, ammo, err = self._resolve_weapon_ammo(shooter, _P())
         if err:
-            self.combat_log.append_system(f"Fused grenade: {err}")
+            self._log_keyed("system", "Fused grenade: {err}", err=err)
             return
         ic = self.hex_map_view.get_impulse_combat_state()
         outcome = resolve_pending_grenade_explosion(
@@ -3162,14 +3573,15 @@ class MainWindow(QMainWindow):
         self.hex_map_view.set_fire_overlay(preview)
 
     def _on_pick_aim_hex(self) -> None:
-        self.statusBar().showMessage("Click a hex on the map for aim point…")
+        self.statusBar().showMessage(tr("Click a hex on the map for aim point…"))
         self.hex_map_view.begin_pick_aim_hex()
+
 
     def _on_aim_hex_picked(self, q: int, r: int, layer_id: str) -> None:
         if self._shot_preview_dialog is None:
             return
         self._shot_preview_dialog.set_aim_hex(q, r, layer_id)
-        self.statusBar().showMessage(f"Aim hex set to ({q}, {r})")
+        self.statusBar().showMessage(tr('Aim hex set to ({q}, {r})', q=q, r=r))
 
     def _on_preview_overlay(self, preview) -> None:
         self.hex_map_view.set_fire_overlay(preview)
@@ -3218,8 +3630,9 @@ class MainWindow(QMainWindow):
             if self._p2p_guest:
                 self._p2p_guest.send_message(intent_u)
                 self._p2p_guest.send_message(intent_c)
-            self.statusBar().showMessage("Guest: shot submitted — waiting for host")
+            self.statusBar().showMessage(tr("Guest: shot submitted — waiting for host"))
             return
+
         self._sync_combat_bridge_from_view()
         self._game_bridge.state.impulse_combat.shot_preview = preview
         preview = self._re_enrich_shot_preview(preview)
@@ -3227,19 +3640,34 @@ class MainWindow(QMainWindow):
             preview, friendly_fire_ack=ff_ack
         )
         if not ok:
-            fail = f"Shot failed: {msg}"
-            self.statusBar().showMessage(fail)
-            self.combat_log.append_system(fail)
+            fail = format_en("Shot failed: {msg}", {"msg": msg})
+            shown = tr("Shot failed: {msg}", msg=localize_en_phrase(msg))
+            self.statusBar().showMessage(shown)
+            inner_key, inner_args = phrase_key(msg)
+            self.combat_log.append_parts(
+                "system",
+                fail,
+                [
+                    {"en": "Shot failed:", "key": "Shot failed:", "args": {}},
+                    {
+                        "en": msg,
+                        "key": inner_key or msg,
+                        "args": dict(inner_args or {}),
+                    },
+                ],
+            )
             preview.status = "open"
             self._sync_combat_bridge_from_view()
             self._game_bridge.state.impulse_combat.shot_preview = preview
             if self._shot_preview_dialog is not None:
-                self._shot_preview_dialog.reject_confirm_keep_open(msg)
+                self._shot_preview_dialog.reject_confirm_keep_open(
+                    localize_en_phrase(msg)
+                )
             return
         if self._shot_preview_dialog is not None:
             self._shot_preview_dialog.accept_after_confirm()
         self._shot_preview_dialog = None
-        self.statusBar().showMessage(msg)
+        self.statusBar().showMessage(localize_en_phrase(msg) if msg else msg)
         self._notify_game_state_changed(immediate=True)
 
     def _on_preview_cancelled(self, preview_id: str) -> None:
@@ -3283,7 +3711,7 @@ class MainWindow(QMainWindow):
             sel = self.hex_map_view.get_selected_token_id()
             rt = ic.token_runtime.get(sel or "")
             ac_txt = f" — AC {rt.ac_remaining:.1f}" if rt else ""
-            self.statusBar().showMessage(f"Combat mode (Impulse {ic.impulse + 1}/4){ac_txt}")
+            self.statusBar().showMessage(tr('Combat mode (Impulse {v1}/4){ac_txt}', v1=ic.impulse + 1, ac_txt=ac_txt))
         self._notify_game_state_changed(domain="impulse_combat")
 
     def _map_shot_context_for_tokens(self):
@@ -3331,9 +3759,9 @@ class MainWindow(QMainWindow):
     def _save_map(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
             self,
-            "Save Map",
-            "map.json",
-            "Phoenix Command Map (*.json)",
+            tr("Save Map"),
+            tr("map.json"),
+            tr("Phoenix Command Map (*.json)"),
         )
         if not path:
             return
@@ -3346,16 +3774,16 @@ class MainWindow(QMainWindow):
             )
             self._game_bridge.state.map = self.hex_map_view.get_map_state()
             self._game_bridge.state.tokens = self.hex_map_view.get_token_state()
-            self.statusBar().showMessage(f"Map saved: {path}")
+            self.statusBar().showMessage(tr('Map saved: {path}', path=path))
         except Exception as exc:
-            QMessageBox.critical(self, "Save Map Failed", str(exc))
+            QMessageBox.critical(self, tr("Save Map Failed"), str(exc))
 
     def _load_map(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Load Map",
+            tr("Load Map"),
             "",
-            "Phoenix Command Map (*.json)",
+            tr("Phoenix Command Map (*.json)"),
         )
         if not path:
             return
@@ -3371,37 +3799,37 @@ class MainWindow(QMainWindow):
             self._notify_game_state_changed(domain="map")
             loaded_names = ", ".join(sorted(map_characters)) or "none"
             self.statusBar().showMessage(
-                f"Map loaded: {path} (characters: {loaded_names})"
+                tr('Map loaded: {path} (characters: {loaded_names})', path=path, loaded_names=loaded_names)
             )
         except Exception as exc:
-            QMessageBox.critical(self, "Load Map Failed", str(exc))
+            QMessageBox.critical(self, tr("Load Map Failed"), str(exc))
 
     def _save_character(self) -> None:
         current_row = self.character_list.currentRow()
         if current_row < 0:
-            self.statusBar().showMessage("No character selected")
+            self.statusBar().showMessage(tr("No character selected"))
             return
         char = self.characters[current_row]
         path, _ = QFileDialog.getSaveFileName(
             self,
-            "Save Character",
+            tr("Save Character"),
             default_character_filename(char),
-            "Phoenix Command Character (*.json)",
+            tr("Phoenix Command Character (*.json)"),
         )
         if not path:
             return
         try:
             save_character_file(path, char)
-            self.statusBar().showMessage(f"Character saved: {path}")
+            self.statusBar().showMessage(tr('Character saved: {path}', path=path))
         except Exception as exc:
-            QMessageBox.critical(self, "Save Character Failed", str(exc))
+            QMessageBox.critical(self, tr("Save Character Failed"), str(exc))
 
     def _load_character(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Load Character",
+            tr("Load Character"),
             "",
-            "Phoenix Command Character (*.json)",
+            tr("Phoenix Command Character (*.json)"),
         )
         if not path:
             return
@@ -3411,8 +3839,8 @@ class MainWindow(QMainWindow):
             if character.name in existing:
                 reply = QMessageBox.question(
                     self,
-                    "Duplicate Name",
-                    f"A character named '{character.name}' already exists. Add anyway?",
+                    tr("Duplicate Name"),
+                    tr("A character named '{name}' already exists. Add anyway?", name=character.name),
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.No,
                 )
@@ -3424,9 +3852,9 @@ class MainWindow(QMainWindow):
             self.character_list.setCurrentRow(len(self.characters) - 1)
             self._game_bridge.capture_from_window(self)
             self._notify_game_state_changed()
-            self.statusBar().showMessage(f"Character loaded: {character.name}")
+            self.statusBar().showMessage(tr('Character loaded: {name}', name=character.name))
         except Exception as exc:
-            QMessageBox.critical(self, "Load Character Failed", str(exc))
+            QMessageBox.critical(self, tr("Load Character Failed"), str(exc))
 
     def _manage_layers(self) -> None:
         from phoenix_command.gui.dialogs.map_dialogs import MapLayerManagerDialog
@@ -3462,7 +3890,7 @@ class MainWindow(QMainWindow):
                 self.characters.append(character)
                 self.hex_map_view.set_character_names([c.name for c in self.characters])
                 self._refresh_character_list()
-                self.statusBar().showMessage(f"Added character: {character.name}")
+                self.statusBar().showMessage(tr('Added character: {name}', name=character.name))
                 self._notify_game_state_changed()
 
     def _refresh_character_list(self):
@@ -3552,7 +3980,7 @@ class MainWindow(QMainWindow):
         """Edit selected character stats."""
         current_row = self.character_list.currentRow()
         if current_row < 0:
-            self.statusBar().showMessage("No character selected")
+            self.statusBar().showMessage(tr("No character selected"))
             return
 
         from phoenix_command.gui.dialogs.character_dialog import CharacterDialog
@@ -3567,7 +3995,7 @@ class MainWindow(QMainWindow):
             self._refresh_character_list()
             self._on_character_selected(current_row)
             self.combat_zone.refresh_cards()
-            self.statusBar().showMessage(f"Updated character: {char.name}")
+            self.statusBar().showMessage(tr('Updated character: {name}', name=char.name))
             self._notify_game_state_changed(
                 domain="tokens" if renamed else "combat",
                 immediate=renamed,
@@ -3577,14 +4005,14 @@ class MainWindow(QMainWindow):
         """Remove selected character from the session."""
         current_row = self.character_list.currentRow()
         if current_row < 0:
-            self.statusBar().showMessage("No character selected")
+            self.statusBar().showMessage(tr("No character selected"))
             return
 
         char = self.characters[current_row]
         reply = QMessageBox.question(
             self,
-            "Remove Character",
-            f"Remove {char.name} from the session?",
+            tr("Remove Character"),
+            tr('Remove {name} from the session?', name=char.name),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -3603,14 +4031,14 @@ class MainWindow(QMainWindow):
             self.stats_display.clear()
             self.body_diagram.clear()
 
-        self.statusBar().showMessage(f"Removed character: {char.name}")
+        self.statusBar().showMessage(tr('Removed character: {name}', name=char.name))
         self._notify_game_state_changed()
 
     def _manage_equipment(self):
         """Open equipment management dialog."""
         current_row = self.character_list.currentRow()
         if current_row < 0:
-            self.statusBar().showMessage("No character selected")
+            self.statusBar().showMessage(tr("No character selected"))
             return
 
         from phoenix_command.gui.dialogs.equipment_dialog import EquipmentDialog
@@ -3621,7 +4049,7 @@ class MainWindow(QMainWindow):
         self.combat_zone.refresh_cards()
         if hasattr(self.hex_map_view, "_refresh_combat_ui"):
             self.hex_map_view._refresh_combat_ui()
-        self.statusBar().showMessage(f"Equipment updated for {char.name}")
+        self.statusBar().showMessage(tr('Equipment updated for {name}', name=char.name))
         self._notify_game_state_changed()
 
     def _after_combat_dialog(self) -> None:
@@ -3632,7 +4060,7 @@ class MainWindow(QMainWindow):
     def _single_shot(self):
         """Open single shot dialog."""
         if len(self.characters) < 2:
-            self.statusBar().showMessage("Need at least 2 characters for combat")
+            self.statusBar().showMessage(tr("Need at least 2 characters for combat"))
             return
 
         from phoenix_command.gui.dialogs.shot_dialog import ShotDialog
@@ -3655,7 +4083,7 @@ class MainWindow(QMainWindow):
     def _three_round_burst(self):
         """Open three round burst dialog."""
         if len(self.characters) < 2:
-            self.statusBar().showMessage("Need at least 2 characters for combat")
+            self.statusBar().showMessage(tr("Need at least 2 characters for combat"))
             return
 
         from phoenix_command.models.gear import Weapon
@@ -3669,7 +4097,7 @@ class MainWindow(QMainWindow):
                 break
 
         if not has_3rb_weapon:
-            self.statusBar().showMessage("No character has a weapon with three round burst capability")
+            self.statusBar().showMessage(tr("No character has a weapon with three round burst capability"))
             return
 
         from phoenix_command.gui.dialogs.three_round_burst_dialog import ThreeRoundBurstDialog
@@ -3680,7 +4108,7 @@ class MainWindow(QMainWindow):
     def _burst_fire(self):
         """Open burst fire dialog."""
         if len(self.characters) < 2:
-            self.statusBar().showMessage("Need at least 2 characters for combat")
+            self.statusBar().showMessage(tr("Need at least 2 characters for combat"))
             return
 
         from phoenix_command.models.gear import Weapon
@@ -3694,7 +4122,7 @@ class MainWindow(QMainWindow):
                 break
 
         if not has_full_auto_weapon:
-            self.statusBar().showMessage("No character has a full auto capable weapon")
+            self.statusBar().showMessage(tr("No character has a full auto capable weapon"))
             return
 
         from phoenix_command.gui.dialogs.burst_fire_dialog import BurstFireDialog
@@ -3705,7 +4133,7 @@ class MainWindow(QMainWindow):
     def _explosion_damage(self):
         """Open explosion damage dialog."""
         if len(self.characters) < 1:
-            self.statusBar().showMessage("Need at least 1 character")
+            self.statusBar().showMessage(tr("Need at least 1 character"))
             return
 
         from phoenix_command.gui.dialogs.explosion_damage_dialog import ExplosionDamageDialog
@@ -3716,7 +4144,7 @@ class MainWindow(QMainWindow):
     def _thrown_grenade(self):
         """Open thrown grenade dialog."""
         if len(self.characters) < 1:
-            self.statusBar().showMessage("Need at least 1 character")
+            self.statusBar().showMessage(tr("Need at least 1 character"))
             return
 
         from phoenix_command.models.gear import Grenade
@@ -3730,7 +4158,7 @@ class MainWindow(QMainWindow):
                 break
 
         if not has_grenade:
-            self.statusBar().showMessage("No character has a grenade")
+            self.statusBar().showMessage(tr("No character has a grenade"))
             return
 
         from phoenix_command.gui.dialogs.thrown_grenade_dialog import ThrownGrenadeDialog
@@ -3743,15 +4171,40 @@ class MainWindow(QMainWindow):
         target_name = result.target.name if hasattr(result, 'target') and result.target else "Unknown"
         if result.hit:
             if result.damage_result:
-                msg = f"{target_name} - {result.damage_result.location.name}: {result.damage_result.damage} damage, {result.damage_result.shock} shock"
                 if result.incapacitation_effect:
-                    msg += f" ({result.incapacitation_effect.name})"
-                    self.combat_log.append_critical(msg)
+                    self.combat_log.append_critical(
+                        f"{target_name} - {result.damage_result.location.name}: {result.damage_result.damage} damage, {result.damage_result.shock} shock ({result.incapacitation_effect.name})",
+                        msg_key="{name} - {loc}: {damage} damage, {shock} shock ({incap})",
+                        msg_args={
+                            "name": target_name,
+                            "loc": result.damage_result.location.name,
+                            "damage": result.damage_result.damage,
+                            "shock": result.damage_result.shock,
+                            "incap": result.incapacitation_effect.name,
+                        },
+                    )
                 else:
-                    self.combat_log.append_hit(msg)
+                    self.combat_log.append_hit(
+                        f"{target_name} - {result.damage_result.location.name}: {result.damage_result.damage} damage, {result.damage_result.shock} shock",
+                        msg_key="{name} - {loc}: {damage} damage, {shock} shock",
+                        msg_args={
+                            "name": target_name,
+                            "loc": result.damage_result.location.name,
+                            "damage": result.damage_result.damage,
+                            "shock": result.damage_result.shock,
+                        },
+                    )
             else:
-                self.combat_log.append_hit(f"{target_name} - Hit")
+                self.combat_log.append_hit(
+                    f"{target_name} - Hit",
+                    msg_key="{name} - Hit",
+                    msg_args={"name": target_name},
+                )
         else:
-            self.combat_log.append_miss(f"{target_name} - Miss (Roll: {result.roll} vs {result.odds}%)")
+            self.combat_log.append_miss(
+                f"{target_name} - Miss (Roll: {result.roll} vs {result.odds}%)",
+                msg_key="{name} - Miss (Roll: {roll} vs {odds}%)",
+                msg_args={"name": target_name, "roll": result.roll, "odds": result.odds},
+            )
         self.body_diagram.refresh()
         self._notify_game_state_changed()

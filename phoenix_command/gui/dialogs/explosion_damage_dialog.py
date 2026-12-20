@@ -21,6 +21,9 @@ from phoenix_command.models.hit_result_advanced import ShotParameters
 from phoenix_command.simulations.combat_simulator import CombatSimulator
 
 
+from phoenix_command.gui.i18n import tr
+from phoenix_command.gui.i18n_widgets import add_enum_list_item
+
 class ExplosionDamageDialog(QDialog):
     """Dialog for calculating explosion damage (shrapnel + concussion).
 
@@ -33,7 +36,7 @@ class ExplosionDamageDialog(QDialog):
     def __init__(self, characters: list[Character], parent=None):
         super().__init__(parent)
         self.characters = characters
-        self.setWindowTitle("Explosion Damage")
+        self.setWindowTitle(tr("Explosion Damage"))
         self.setMinimumSize(750, 650)
         self.current_step = 0
         self.blast_targets: list[Character] = []
@@ -59,15 +62,15 @@ class ExplosionDamageDialog(QDialog):
         self.stack.addWidget(self._create_results_step())    # 2
 
         nav = QHBoxLayout()
-        self.prev_btn = QPushButton("Previous")
+        self.prev_btn = QPushButton(tr("Previous"))
         self.prev_btn.clicked.connect(self._previous_step)
         self.prev_btn.setEnabled(False)
-        self.next_btn = QPushButton("Next")
+        self.next_btn = QPushButton(tr("Next"))
         self.next_btn.clicked.connect(self._next_step)
-        self.simulate_btn = QPushButton("Calculate Damage")
+        self.simulate_btn = QPushButton(tr("Calculate Damage"))
         self.simulate_btn.clicked.connect(self._simulate)
         self.simulate_btn.setVisible(False)
-        self.close_btn = QPushButton("Close")
+        self.close_btn = QPushButton(tr("Close"))
         self.close_btn.clicked.connect(self.accept)
 
         nav.addWidget(self.prev_btn)
@@ -85,17 +88,17 @@ class ExplosionDamageDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        ammo_group = QGroupBox("Explosive Ammunition")
+        ammo_group = QGroupBox(tr("Explosive Ammunition"))
         ammo_layout = QFormLayout()
 
         self.ammo_combo = QComboBox()
         self._populate_ammo_combo()
         self.ammo_combo.currentIndexChanged.connect(self._on_ammo_changed)
-        ammo_layout.addRow("Ammo:", self.ammo_combo)
+        ammo_layout.addRow(tr("Ammo:"), self.ammo_combo)
 
         self.ammo_info_label = QLabel()
         self.ammo_info_label.setWordWrap(True)
-        ammo_layout.addRow("Info:", self.ammo_info_label)
+        ammo_layout.addRow(tr("Info:"), self.ammo_info_label)
 
         ammo_group.setLayout(ammo_layout)
         layout.addWidget(ammo_group)
@@ -111,13 +114,12 @@ class ExplosionDamageDialog(QDialog):
         layout = QVBoxLayout(widget)
 
         info = QLabel(
-            "Select characters affected by the explosion and configure "
-            "their range from the burst point, exposure, and blast modifiers."
+            tr('Select characters affected by the explosion and configure their range from the burst point, exposure, and blast modifiers.')
         )
         info.setWordWrap(True)
         layout.addWidget(info)
 
-        select_group = QGroupBox("Select Blast Targets")
+        select_group = QGroupBox(tr("Select Blast Targets"))
         select_layout = QVBoxLayout()
         self.targets_list = QListWidget()
         self.targets_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
@@ -126,16 +128,16 @@ class ExplosionDamageDialog(QDialog):
         select_group.setLayout(select_layout)
         layout.addWidget(select_group)
 
-        params_group = QGroupBox("Target Parameters")
+        params_group = QGroupBox(tr("Target Parameters"))
         params_layout = QVBoxLayout()
 
         self.params_stack = QStackedWidget()
         params_layout.addWidget(self.params_stack)
 
         nav = QHBoxLayout()
-        self.t_prev_btn = QPushButton("Previous Target")
+        self.t_prev_btn = QPushButton(tr("Previous Target"))
         self.t_prev_btn.clicked.connect(self._prev_target)
-        self.t_next_btn = QPushButton("Next Target")
+        self.t_next_btn = QPushButton(tr("Next Target"))
         self.t_next_btn.clicked.connect(self._next_target)
         self.t_label = QLabel()
         nav.addWidget(self.t_prev_btn)
@@ -155,14 +157,14 @@ class ExplosionDamageDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        results_group = QGroupBox("Explosion Damage Results")
+        results_group = QGroupBox(tr("Explosion Damage Results"))
         results_layout = QVBoxLayout()
         self.results_text = QTextEdit()
         self.results_text.setReadOnly(True)
         results_layout.addWidget(self.results_text)
 
         log_layout = QHBoxLayout()
-        self.show_log_btn = QPushButton("Show Detailed Log")
+        self.show_log_btn = QPushButton(tr("Show Detailed Log"))
         self.show_log_btn.clicked.connect(self._show_log)
         self.show_log_btn.setEnabled(False)
         log_layout.addWidget(self.show_log_btn)
@@ -181,8 +183,7 @@ class ExplosionDamageDialog(QDialog):
 
     def _update_step_label(self):
         self.step_label.setText(
-            f"Step {self.current_step + 1} of {self.TOTAL_STEPS}: "
-            f"{self.STEP_NAMES[self.current_step].split('. ', 1)[1]}"
+            tr('Step {v1} of {TOTAL_STEPS}: {v2}', v1=self.current_step + 1, TOTAL_STEPS=self.TOTAL_STEPS, v2=tr(self.STEP_NAMES[self.current_step].split('. ', 1)[1]))
         )
 
     def _previous_step(self):
@@ -195,7 +196,7 @@ class ExplosionDamageDialog(QDialog):
         if self.current_step == 0:
             ammo = self.ammo_combo.currentData()
             if not ammo:
-                QMessageBox.warning(self, "Error", "Please select explosive ammunition")
+                QMessageBox.warning(self, tr("Error"), tr("Please select explosive ammunition"))
                 return
             self._populate_targets_list()
 
@@ -221,16 +222,16 @@ class ExplosionDamageDialog(QDialog):
             for item in char.equipment:
                 if isinstance(item, AmmoType) and item.explosive_data and id(item) not in seen:
                     seen.add(id(item))
-                    self.ammo_combo.addItem(f"[Ammo] {item.name} ({char.name})", item)
+                    self.ammo_combo.addItem(tr('[Ammo] {name} ({v1})', name=item.name, v1=char.name), item)
                 elif isinstance(item, Grenade) and item.explosive_data and id(item) not in seen:
                     seen.add(id(item))
-                    self.ammo_combo.addItem(f"[Grenade] {item.name} ({char.name})", item)
+                    self.ammo_combo.addItem(tr('[Grenade] {name} ({v1})', name=item.name, v1=char.name), item)
 
 
     def _on_ammo_changed(self):
         ammo = self.ammo_combo.currentData()
         if not ammo or not hasattr(ammo, 'explosive_data') or not ammo.explosive_data:
-            self.ammo_info_label.setText("No explosive data")
+            self.ammo_info_label.setText(tr("No explosive data"))
             return
 
         lines = []
@@ -276,35 +277,35 @@ class ExplosionDamageDialog(QDialog):
     def _create_target_page(self, target: Character):
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.addWidget(QLabel(f"<b>Target: {target.name}</b>"))
+        layout.addWidget(QLabel(tr('<b>Target: {name}</b>', name=target.name)))
 
         form = QFormLayout()
 
         range_spin = QSpinBox()
         range_spin.setRange(0, 100)
         range_spin.setValue(0)
-        range_spin.setToolTip("Range from burst point in hexes (0 = direct contact)")
-        form.addRow("Range from burst (hexes):", range_spin)
+        range_spin.setToolTip(tr("Range from burst point in hexes (0 = direct contact)"))
+        form.addRow(tr("Range from burst (hexes):"), range_spin)
 
         exposure_combo = QComboBox()
         for exp in TargetExposure:
-            exposure_combo.addItem(exp.name, exp)
-        form.addRow("Exposure:", exposure_combo)
+            exposure_combo.addItem(tr(exp.name), exp)
+        form.addRow(tr("Exposure:"), exposure_combo)
 
         front_check = QCheckBox()
         front_check.setChecked(True)
-        form.addRow("Front:", front_check)
+        form.addRow(tr("Front:"), front_check)
 
         orient_combo = QComboBox()
         for o in TargetOrientation:
-            orient_combo.addItem(o.name, o)
-        form.addRow("Orientation:", orient_combo)
+            orient_combo.addItem(tr(o.name), o)
+        form.addRow(tr("Orientation:"), orient_combo)
 
         blast_list = QListWidget()
         blast_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         for bm in BlastModifier:
-            blast_list.addItem(bm.name)
-        form.addRow("Blast Modifiers:", blast_list)
+            add_enum_list_item(blast_list, bm.name)
+        form.addRow(tr("Blast Modifiers:"), blast_list)
 
         layout.addLayout(form)
         layout.addStretch()
@@ -336,7 +337,7 @@ class ExplosionDamageDialog(QDialog):
         self.t_prev_btn.setEnabled(idx > 0)
         self.t_next_btn.setEnabled(idx < count - 1)
         if 0 <= idx < len(self.blast_targets):
-            self.t_label.setText(f"Target {idx + 1} of {count}: {self.blast_targets[idx].name}")
+            self.t_label.setText(tr('Target {v1} of {count}: {v2}', v1=idx + 1, count=count, v2=self.blast_targets[idx].name))
         else:
             self.t_label.setText("")
 
@@ -345,10 +346,10 @@ class ExplosionDamageDialog(QDialog):
     def _simulate(self):
         ammo: AmmoType | None = self.ammo_combo.currentData()
         if not ammo:
-            QMessageBox.warning(self, "Error", "Please select explosive ammunition")
+            QMessageBox.warning(self, tr("Error"), tr("Please select explosive ammunition"))
             return
         if not self.blast_targets:
-            QMessageBox.warning(self, "Error", "Please select at least one blast target")
+            QMessageBox.warning(self, tr("Error"), tr("Please select at least one blast target"))
             return
 
         targets = []
@@ -392,7 +393,9 @@ class ExplosionDamageDialog(QDialog):
 
         if main_window and hasattr(main_window, 'combat_log'):
             main_window.combat_log.append_system(
-                f"Explosion ({ammo.name}) \u2013 {len(targets)} target(s)"
+                f"Explosion ({ammo.name}) \u2013 {len(targets)} target(s)",
+                msg_key="Explosion ({ammo}) – {count} target(s)",
+                msg_args={"ammo": ammo.name, "count": len(targets)},
             )
             for result in results:
                 main_window._log_shot_result(result)
@@ -453,7 +456,7 @@ class ExplosionDamageDialog(QDialog):
         log_content = self.last_results[0].log or "No log available"
 
         dialog = QDialog(self)
-        dialog.setWindowTitle("Detailed Log")
+        dialog.setWindowTitle(tr("Detailed Log"))
         dialog.setMinimumSize(600, 400)
         layout = QVBoxLayout(dialog)
 
@@ -462,7 +465,7 @@ class ExplosionDamageDialog(QDialog):
         log_text.setPlainText(log_content)
         layout.addWidget(log_text)
 
-        close_btn = QPushButton("Close")
+        close_btn = QPushButton(tr("Close"))
         close_btn.clicked.connect(dialog.accept)
         layout.addWidget(close_btn)
 

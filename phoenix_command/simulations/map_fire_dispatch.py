@@ -68,6 +68,7 @@ def _per_from_ctx(ctx) -> dict:
         "visible_exposures": [e.name for e in ctx.visible_exposures],
         "los_clear": bool(ctx.los and ctx.los.clear and not ctx.los.blocked),
         "notes": list(ctx.visibility_notes),
+        "note_keys": list(getattr(ctx, "visibility_note_keys", None) or []),
     }
 
 
@@ -131,7 +132,7 @@ def resolve_pending_grenade_explosion(
     outcome = MapFireOutcome(kind="grenade", explosive_results=[])
     explosive_ammo = ammo if getattr(ammo, "explosive_data", None) else weapon
     if not getattr(explosive_ammo, "explosive_data", None):
-        outcome.messages.append("Grenade exploded (no blast data)")
+        outcome.add_message("Grenade exploded (no blast data)")
         return outcome
     outcome.blast_ammo = explosive_ammo
     package = _build_blast_package(
@@ -149,7 +150,7 @@ def resolve_pending_grenade_explosion(
     snapshot = _name_lists(getattr(pending, "blast_mod_derived", None))
     merged, env_changed = _merge_fuse_blast_mods(package, chosen, snapshot)
     if env_changed:
-        outcome.messages.append("Blast modifiers re-derived at detonation")
+        outcome.add_message("Blast modifiers re-derived at detonation")
     outcome.shot_results.extend(
         apply_pending_blast_damage(
             package,
@@ -164,8 +165,10 @@ def resolve_pending_grenade_explosion(
             ctx=ctx,
         )
     )
-    outcome.messages.append(
-        f"Grenade explodes at ({preview.aim_q},{preview.aim_r})"
+    outcome.add_message(
+        "Grenade explodes at ({aim_q},{aim_r})",
+        aim_q=preview.aim_q,
+        aim_r=preview.aim_r,
     )
     return outcome
 
@@ -291,6 +294,8 @@ class MapFireOutcome:
     explosive_results: list[ExplosiveShotResult] = field(default_factory=list)
     messages: list[str] = field(default_factory=list)
     miss_reasons: list[str] = field(default_factory=list)
+    message_keys: list[dict] = field(default_factory=list)
+    miss_reason_keys: list[dict] = field(default_factory=list)
     pending_blast: PendingBlastPackage | None = None
     blast_ammo: AmmoType | Grenade | None = None
     fuse_impulses: int = 0
@@ -300,13 +305,27 @@ class MapFireOutcome:
     blast_mod_derived: dict[str, list[str]] = field(default_factory=dict)
     blast_cancelled: bool = False
 
+    def add_message(self, key: str, **args) -> None:
+        from phoenix_command.simulations.note_keys import keyed_text
+
+        text, row = keyed_text(key, args)
+        self.messages.append(text)
+        self.message_keys.append(row)
+
+    def add_miss(self, key: str, **args) -> None:
+        from phoenix_command.simulations.note_keys import keyed_text
+
+        text, row = keyed_text(key, args)
+        self.miss_reasons.append(text)
+        self.miss_reason_keys.append(row)
+
 
 def _agl_table5a_note(
     weapon: Weapon,
     preview: PendingShotPreview,
     shooter_rt: TokenCombatRuntime | None = None,
     shooter_char: Character | None = None,
-) -> str | None:
+) -> tuple[str, str, dict] | None:
     """Expected on-target grenade count from Table 5A (after elevation hit).
 
     Stance comes from ``preview.stance_mods`` (dialog edits), matching the roll path
@@ -357,20 +376,42 @@ def _agl_table5a_note(
         arc, weapon.full_auto_rof, 0
     )
     rof = int(weapon.full_auto_rof or 1)
+    from phoenix_command.msg_format import format_en
+
+    extra = suffix
     if guaranteed > 0:
         eff_on = min(guaranteed, rof)
         off = rof - eff_on
-        cap = f" (Table 5A={guaranteed}, capped to ROF)" if guaranteed > rof else ""
-        return (
-            f"AGL auto: {rof} landings — {eff_on} on-target{cap}, {off} off-target at arc {arc:.1f}"
-            f"{suffix}"
-        )
+        cap = ""
+        if guaranteed > rof:
+            cap = format_en(
+                " (Table 5A={guaranteed}, capped to ROF)", {"guaranteed": guaranteed}
+            )
+        key = "AGL auto: {rof} landings — {eff_on} on-target{cap}, {off} off-target at arc {arc}{suffix}"
+        args = {
+            "rof": rof,
+            "eff_on": eff_on,
+            "cap": cap,
+            "off": off,
+            "arc": f"{arc:.1f}",
+            "suffix": extra,
+        }
+        return format_en(key, args), key, args
     if probability > 0:
-        return (
-            f"AGL auto: {rof} landings — {probability}% chance 1 on-target at arc {arc:.1f}, "
-            f"else all {rof} off-target{suffix}"
+        key = (
+            "AGL auto: {rof} landings — {probability}% chance 1 on-target at arc {arc}, "
+            "else all {rof} off-target{suffix}"
         )
-    return f"AGL auto: {rof} landings — 0 on-target at arc {arc:.1f}; all off-target{suffix}"
+        args = {
+            "rof": rof,
+            "probability": probability,
+            "arc": f"{arc:.1f}",
+            "suffix": extra,
+        }
+        return format_en(key, args), key, args
+    key = "AGL auto: {rof} landings — 0 on-target at arc {arc}; all off-target{suffix}"
+    args = {"rof": rof, "arc": f"{arc:.1f}", "suffix": extra}
+    return format_en(key, args), key, args
 
 
 def attach_called_preview(
@@ -570,21 +611,36 @@ def enrich_preview_targets(
             )
             entry = _per_from_ctx(shot_ctx)
             entry["distance_m"] = dist_m
-            entry["notes"] = list(entry.get("notes", [])) + [f"blast dist {dist_m:.1f}m"]
+            from phoenix_command.simulations.note_keys import keyed_text
+
+            blast_text, blast_row = keyed_text(
+                "blast dist {dist_m:.1f}m", {"dist_m": dist_m}
+            )
+            entry["notes"] = list(entry.get("notes", [])) + [blast_text]
+            entry["note_keys"] = list(entry.get("note_keys", [])) + [blast_row]
             preview.per_target[tid] = entry
         if preview.target_token_ids:
             preview.target_token_id = preview.target_token_ids[0]
         if kind == "agl" and isinstance(weapon, Weapon):
-            note = _agl_table5a_note(
+            packed = _agl_table5a_note(
                 weapon,
                 preview,
                 runtime.get(shooter.token_id),
                 (characters or {}).get(shooter.character_name or ""),
             )
-            kept = [n for n in preview.notes if not str(n).startswith("AGL auto:")]
-            if note:
+            from phoenix_command.simulations.note_keys import filter_keyed_notes
+
+            kept, kept_keys = filter_keyed_notes(
+                preview.notes,
+                preview.note_keys,
+                lambda n: not str(n).startswith("AGL auto:"),
+            )
+            if packed:
+                note, agl_key, agl_args = packed
                 kept.append(note)
+                kept_keys.append({"key": agl_key, "args": dict(agl_args)})
             preview.notes = kept
+            preview.note_keys = kept_keys
         return preview
 
     if kind in ("burst", "shotgun_burst"):
@@ -736,6 +792,7 @@ def enrich_preview_targets(
             "visible_exposures": list(preview.visible_exposures),
             "los_clear": True,
             "notes": list(preview.notes),
+            "note_keys": list(preview.note_keys or []),
         }
     if kind == "single":
         _stamp_intervening_preview(
@@ -772,7 +829,13 @@ def _stamp_intervening_preview(
 
     rules = dict(ctx.house_rules or {})
     preview.intervening = []
-    preview.notes = [n for n in (preview.notes or []) if not str(n).startswith("Friendly fire:")]
+    from phoenix_command.simulations.note_keys import filter_keyed_notes
+
+    preview.notes, preview.note_keys = filter_keyed_notes(
+        preview.notes,
+        preview.note_keys,
+        lambda n: not str(n).startswith("Friendly fire:"),
+    )
     if friendly_fire_mode(rules) == "off":
         return
     tid = preview.target_token_id or (preview.primary_ids()[0] if preview.primary_ids() else "")
@@ -800,9 +863,15 @@ def _stamp_intervening_preview(
     ]
     friends = [h.name for h in hits if h.is_friendly]
     if friends:
-        preview.notes = list(preview.notes or []) + [
-            "Friendly fire: " + ", ".join(friends)
-        ]
+        from phoenix_command.simulations.note_keys import append_keyed_note
+
+        notes = list(preview.notes or [])
+        keys = list(preview.note_keys or [])
+        append_keyed_note(
+            notes, keys, "Friendly fire: {names}", names=", ".join(friends)
+        )
+        preview.notes = notes
+        preview.note_keys = keys
 
 
 def _enum_or(enum_cls, name: str, default):
@@ -1050,7 +1119,13 @@ def _params_for_target(
         if params.hr_aim_drift == "tables":
             params.hr_aim_drift = "off"
             if warn:
-                preview.notes = list(preview.notes) + [f"drift tables: {warn}"]
+                from phoenix_command.simulations.note_keys import append_keyed_note
+
+                notes = list(preview.notes or [])
+                keys = list(preview.note_keys or [])
+                append_keyed_note(notes, keys, "drift tables: {warn}", warn=warn)
+                preview.notes = notes
+                preview.note_keys = keys
     t_tok = target_tok
     s_tok = shooter_tok
     t_rt = runtime.get(t_id) if t_id else None
@@ -1170,23 +1245,30 @@ def _chars_for_ids(
     ids: list[str],
     tokens: TokenState,
     characters: dict[str, Character],
-) -> tuple[list[Character], list[str], list[str]]:
-    """Return (characters, token_ids kept, missing messages)."""
+) -> tuple[list[Character], list[str], list[str], list[dict]]:
+    """Return (characters, token_ids kept, missing messages, missing keys)."""
     chars: list[Character] = []
     kept: list[str] = []
     missing: list[str] = []
+    missing_keys: list[dict] = []
+    from phoenix_command.simulations.note_keys import keyed_text
+
     for tid in ids:
         tok = tokens.placements.get(tid)
         if not tok or not tok.character_name:
-            missing.append(f"token {tid} gone")
+            text, row = keyed_text("token {tid} gone", {"tid": tid})
+            missing.append(text)
+            missing_keys.append(row)
             continue
         ch = characters.get(tok.character_name)
         if not ch:
-            missing.append(f"character for {tid} missing")
+            text, row = keyed_text("character for {tid} missing", {"tid": tid})
+            missing.append(text)
+            missing_keys.append(row)
             continue
         chars.append(ch)
         kept.append(tid)
-    return chars, kept, missing
+    return chars, kept, missing, missing_keys
 
 
 def filter_ids_by_los(
@@ -1285,7 +1367,7 @@ def _finalize_map_runtime(
                 revision=map_route.passability_revision(),
             )
             if warn:
-                outcome.messages.append(f"{warn}: {tid}")
+                outcome.add_message('{warn}: {tid}', warn=warn, tid=tid)
         map_route.bump_passability_revision()
     sid = preview.shooter_token_id
     shooter_rt = runtime.get(sid)
@@ -1366,7 +1448,7 @@ def dispatch_map_fire(
 
     primary_ids = preview.primary_ids()
     if not primary_ids:
-        outcome.miss_reasons.append("no targets")
+        outcome.add_miss("no targets")
         return _done(outcome)
 
     if not skip_los_filter and shooter_tok:
@@ -1382,7 +1464,7 @@ def dispatch_map_fire(
         )
         for tid in blocked:
             name = (tokens.placements.get(tid) or TokenPlacement(token_id=tid)).character_name or tid
-            outcome.miss_reasons.append(f"no LOS → {name}")
+            outcome.add_miss("no LOS → {name}", name=name)
         primary_ids = clear
 
     if not primary_ids:
@@ -1395,7 +1477,7 @@ def dispatch_map_fire(
             ctx=ctx,
         )
         if not tg:
-            outcome.miss_reasons.append("no valid burst targets")
+            outcome.add_miss("no valid burst targets")
             return _done(outcome)
         outcome.shot_results = CombatSimulator.burst_fire(
             shooter,
@@ -1409,8 +1491,9 @@ def dispatch_map_fire(
 
     if kind == "3rb":
         tid = primary_ids[0]
-        chars, kept, miss = _chars_for_ids([tid], tokens, characters)
+        chars, kept, miss, miss_keys = _chars_for_ids([tid], tokens, characters)
         outcome.miss_reasons.extend(miss)
+        outcome.miss_reason_keys.extend(miss_keys)
         if not chars:
             return _done(outcome)
         per = preview.per_target.get(tid, {})
@@ -1452,11 +1535,12 @@ def dispatch_map_fire(
             )
             for sid in sec_blocked:
                 sn = (tokens.placements.get(sid) or TokenPlacement(token_id=sid)).character_name or sid
-                outcome.miss_reasons.append(f"no LOS (pattern) → {sn}")
+                outcome.add_miss("no LOS (pattern) → {sn}", sn=sn)
             sec_ids = sec_clear
         all_ids = [tid] + [s for s in sec_ids if s != tid]
-        chars, kept, miss = _chars_for_ids(all_ids, tokens, characters)
+        chars, kept, miss, miss_keys = _chars_for_ids(all_ids, tokens, characters)
         outcome.miss_reasons.extend(miss)
+        outcome.miss_reason_keys.extend(miss_keys)
         if not chars:
             return _done(outcome)
         ranges, exposures, params_list, fronts = [], [], [], []
@@ -1483,8 +1567,11 @@ def dispatch_map_fire(
         return _done(outcome)
 
     if kind == "shotgun_burst":
-        primary_chars, kept_primary, miss = _chars_for_ids(primary_ids, tokens, characters)
+        primary_chars, kept_primary, miss, miss_keys = _chars_for_ids(
+            primary_ids, tokens, characters
+        )
         outcome.miss_reasons.extend(miss)
+        outcome.miss_reason_keys.extend(miss_keys)
         if not primary_chars:
             return _done(outcome)
         primary_group = _build_target_group(
@@ -1508,7 +1595,7 @@ def dispatch_map_fire(
                 )
                 for sid in blocked:
                     sn = (tokens.placements.get(sid) or TokenPlacement(token_id=sid)).character_name or sid
-                    outcome.miss_reasons.append(f"no LOS (pattern) → {sn}")
+                    outcome.add_miss("no LOS (pattern) → {sn}", sn=sn)
             # Pattern group excludes primary; empty TargetGroup ok with empty lists
             if sec_ids:
                 pg = _build_target_group(
@@ -1536,8 +1623,9 @@ def dispatch_map_fire(
 
     # single
     tid = primary_ids[0]
-    chars, kept, miss = _chars_for_ids([tid], tokens, characters)
+    chars, kept, miss, miss_keys = _chars_for_ids([tid], tokens, characters)
     outcome.miss_reasons.extend(miss)
+    outcome.miss_reason_keys.extend(miss_keys)
     if not chars:
         return _done(outcome)
     per = preview.per_target.get(tid, {})
@@ -1570,8 +1658,8 @@ def dispatch_map_fire(
                 or called_block.get("unavailable_reason")
                 or "aim_unavailable"
             )
-            outcome.miss_reasons.append(reason)
-            outcome.messages.append("aim_unavailable")
+            outcome.add_miss(reason)
+            outcome.add_message("aim_unavailable")
             return _done(outcome)
     blocked = _resolve_intervening_before_target(
         preview,
@@ -1682,7 +1770,7 @@ def _resolve_simple_stray(
         end_z=end_z,
     )
     if line is None or not cands:
-        outcome.messages.append("stray: lost")
+        outcome.add_message("stray: lost")
         return
     _start, _end, z0, z1, target_t = line
     s_rt = runtime.get(shooter_tok.token_id) or TokenCombatRuntime()
@@ -1714,7 +1802,7 @@ def _resolve_simple_stray(
             pen=pen,
         )
         if stopped:
-            outcome.messages.append(f"stray: wall {stopped}")
+            outcome.add_message("stray: wall {stopped}", stopped=stopped)
             return
         t_rt = runtime.get(tid) or TokenCombatRuntime()
         shot_ctx = build_map_shot_context(
@@ -1750,12 +1838,15 @@ def _resolve_simple_stray(
         rolled.token_id = tid
         rolled.log = (rolled.log or "") + f"\n[Stray] {tok.character_name} lateral={gap:.2f} z={z_m:.2f}"
         outcome.shot_results.append(rolled)
-        outcome.messages.append(
-            f"stray roll {tok.character_name}: {'HIT' if rolled.hit else 'MISS'} eal={rolled.eal}"
+        outcome.add_message(
+            "stray roll {name}: {hit} eal={eal}",
+            name=tok.character_name,
+            hit="HIT" if rolled.hit else "MISS",
+            eal=rolled.eal,
         )
         if rolled.hit:
             return
-    outcome.messages.append("stray: lost")
+    outcome.add_message("stray: lost")
 
 
 def _center_mass_params(params: ShotParameters) -> ShotParameters:
@@ -1807,8 +1898,9 @@ def _resolve_intervening_before_target(
         shooter_stance=str(getattr(s_rt, "stance", None) or "standing"),
         shooter_ready=str(getattr(s_rt, "weapon_ready", None) or "holstered"),
     )
-    outcome.messages.append(
-        "intervening: " + (", ".join(h.token_id for h in hits) if hits else "none")
+    outcome.add_message(
+        "intervening: {ids}",
+        ids=(", ".join(h.token_id for h in hits) if hits else "none"),
     )
     for hit in hits:
         tok = tokens.placements.get(hit.token_id)
@@ -1851,11 +1943,14 @@ def _resolve_intervening_before_target(
         rolled.token_id = hit.token_id
         rolled.log = (rolled.log or "") + f"\n[Intervening] {hit.name} ({hit.token_id})"
         outcome.shot_results.append(rolled)
-        outcome.messages.append(
-            f"intervening roll {hit.name}: {'HIT' if rolled.hit else 'MISS'} roll={rolled.roll}"
+        outcome.add_message(
+            "intervening roll {name}: {hit} roll={roll}",
+            name=hit.name,
+            hit="HIT" if rolled.hit else "MISS",
+            roll=rolled.roll,
         )
         if rolled.hit:
-            outcome.messages.append(f"shot stopped by {hit.name}")
+            outcome.add_message("shot stopped by {name}", name=hit.name)
             return True
     return False
 
@@ -1872,7 +1967,7 @@ def _build_target_group(
     *,
     ctx: LosContext,
 ) -> TargetGroup | None:
-    chars, kept, _ = _chars_for_ids(token_ids, tokens, characters)
+    chars, kept, _, _ = _chars_for_ids(token_ids, tokens, characters)
     if not chars:
         return None
     ranges, exposures, params_list, fronts = [], [], [], []
@@ -2084,7 +2179,7 @@ def _dispatch_explosive(
     aim_q = preview.aim_q
     aim_r = preview.aim_r
     if aim_q is None or aim_r is None:
-        outcome.miss_reasons.append("no aim hex")
+        outcome.add_miss("no aim hex")
         return outcome
 
     shooter_tok = tokens.placements.get(preview.shooter_token_id)
@@ -2111,9 +2206,12 @@ def _dispatch_explosive(
         hits = sum(1 for r in outcome.explosive_results if r.hit)
         on_target_n = sum(1 for r in outcome.explosive_results if not r.off_target)
         off_target_n = sum(1 for r in outcome.explosive_results if r.off_target)
-        outcome.messages.append(
-            f"AGL burst: {hits}/{len(outcome.explosive_results)} direct hits "
-            f"({on_target_n} on-target, {off_target_n} off-target landings)"
+        outcome.add_message(
+            "AGL burst: {hits}/{total} direct hits ({on_target} on-target, {off_target} off-target landings)",
+            hits=hits,
+            total=len(outcome.explosive_results),
+            on_target=on_target_n,
+            off_target=off_target_n,
         )
     elif kind == "grenade" or isinstance(weapon, Grenade):
         expl = CombatSimulator.thrown_grenade(
@@ -2126,8 +2224,10 @@ def _dispatch_explosive(
         )
         outcome.explosive_results = [expl]
         if expl.hit:
-            outcome.messages.append(
-                f"Grenade HIT (roll {expl.roll} vs {expl.odds}%)"
+            outcome.add_message(
+                "Grenade HIT (roll {roll} vs {odds}%)",
+                roll=expl.roll,
+                odds=expl.odds,
             )
         else:
             dir_note = (
@@ -2135,19 +2235,24 @@ def _dispatch_explosive(
                 if expl.scatter_hexes == 1 and expl.scatter_direction is not None
                 else ("long" if expl.is_long else "short")
             )
-            outcome.messages.append(
-                f"Grenade scatter {expl.scatter_hexes} "
-                f"({dir_note}; "
-                f"roll {expl.roll} vs {expl.odds}%)"
+            outcome.add_message(
+                "Grenade scatter {scatter} ({dir_note}; roll {roll} vs {odds}%)",
+                scatter=expl.scatter_hexes,
+                dir_note=dir_note,
+                roll=expl.roll,
+                odds=expl.odds,
             )
     else:
         expl = CombatSimulator.explosive_weapon_shot(
             shooter, weapon, range_hex, ExplosiveTarget.HEX, params
         )
         outcome.explosive_results = [expl]
-        outcome.messages.append(
-            f"Explosive {'HIT' if expl.hit else f'scatter {expl.scatter_hexes}'}"
-        )
+        if expl.hit:
+            outcome.add_message("Explosive HIT")
+        else:
+            outcome.add_message(
+                "Explosive scatter {scatter}", scatter=expl.scatter_hexes
+            )
 
     explosive_ammo = ammo if getattr(ammo, "explosive_data", None) else (
         weapon if isinstance(weapon, Grenade) else ammo
@@ -2169,9 +2274,11 @@ def _dispatch_explosive(
     outcome.pending_blast = package
     for blast_pass in package.passes:
         if not blast_pass.hit and blast_pass.scatter_hexes:
-            outcome.messages.append(
-                f"Blast center ({blast_pass.center_q},{blast_pass.center_r}) "
-                f"scatter {blast_pass.scatter_hexes}"
+            outcome.add_message(
+                "Blast center ({q},{r}) scatter {scatter}",
+                q=blast_pass.center_q,
+                r=blast_pass.center_r,
+                scatter=blast_pass.scatter_hexes,
             )
 
     defer_blast = False
@@ -2188,10 +2295,19 @@ def _dispatch_explosive(
         if fuse_imp > 0:
             outcome.fuse_impulses = fuse_imp
             defer_blast = True
-            outcome.messages.append(
-                f"Grenade landed; fuse {fuse_imp} impulse(s)"
-                + (" (cooked)" if shooter_rt and shooter_rt.grenade_fuse_remaining_impulses is not None else "")
+            cooked = bool(
+                shooter_rt and shooter_rt.grenade_fuse_remaining_impulses is not None
             )
+            if cooked:
+                outcome.add_message(
+                    "Grenade landed; fuse {fuse} impulse(s) (cooked)",
+                    fuse=fuse_imp,
+                )
+            else:
+                outcome.add_message(
+                    "Grenade landed; fuse {fuse} impulse(s)",
+                    fuse=fuse_imp,
+                )
 
     if apply_blast and not defer_blast:
         # Runtime knockdown/wounds applied once in _finalize_map_runtime.

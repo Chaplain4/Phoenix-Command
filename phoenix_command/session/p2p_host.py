@@ -308,6 +308,7 @@ class P2PSessionHost(QThread):
                                     player_id=parsed.payload.get("player_id")
                                     if isinstance(parsed.payload.get("player_id"), str)
                                     else None,
+                                    reason_key="Intent rejected: invalid protocol field type",
                                 ),
                             )
                             return

@@ -13,13 +13,16 @@ from phoenix_command.gui.dialogs.cover_pf_controls import add_cover_pf_controls
 from phoenix_command.simulations.combat_simulator import CombatSimulator
 
 
+from phoenix_command.gui.i18n import tr
+from phoenix_command.gui.i18n_widgets import add_enum_list_item
+
 class ShotgunDialog(QDialog):
     """Dialog for shotgun shot simulation."""
     
     def __init__(self, characters: list[Character], parent=None):
         super().__init__(parent)
         self.characters = characters
-        self.setWindowTitle("Shotgun Shot")
+        self.setWindowTitle(tr("Shotgun Shot"))
         self.setMinimumSize(700, 600)
         self.current_step = 0
         self.secondary_targets = []
@@ -46,15 +49,15 @@ class ShotgunDialog(QDialog):
         self.stack.addWidget(self._create_results_step())
         
         nav_layout = QHBoxLayout()
-        self.prev_btn = QPushButton("Previous")
+        self.prev_btn = QPushButton(tr("Previous"))
         self.prev_btn.clicked.connect(self._previous_step)
         self.prev_btn.setEnabled(False)
-        self.next_btn = QPushButton("Next")
+        self.next_btn = QPushButton(tr("Next"))
         self.next_btn.clicked.connect(self._next_step)
-        self.simulate_btn = QPushButton("Simulate")
+        self.simulate_btn = QPushButton(tr("Simulate"))
         self.simulate_btn.clicked.connect(self._simulate)
         self.simulate_btn.setVisible(False)
-        self.close_btn = QPushButton("Close")
+        self.close_btn = QPushButton(tr("Close"))
         self.close_btn.clicked.connect(self.accept)
         
         nav_layout.addWidget(self.prev_btn)
@@ -72,28 +75,28 @@ class ShotgunDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         
-        shooter_group = QGroupBox("Shooter")
+        shooter_group = QGroupBox(tr("Shooter"))
         shooter_layout = QFormLayout()
         self.shooter_combo = QComboBox()
         for char in self.characters:
             self.shooter_combo.addItem(char.name, char)
         self.shooter_combo.currentIndexChanged.connect(self._on_shooter_changed)
-        shooter_layout.addRow("Character:", self.shooter_combo)
+        shooter_layout.addRow(tr("Character:"), self.shooter_combo)
         shooter_group.setLayout(shooter_layout)
         layout.addWidget(shooter_group)
         
-        weapon_group = QGroupBox("Weapon")
+        weapon_group = QGroupBox(tr("Weapon"))
         weapon_layout = QFormLayout()
         self.weapon_combo = QComboBox()
         self.weapon_combo.currentIndexChanged.connect(self._on_weapon_changed)
-        weapon_layout.addRow("Weapon:", self.weapon_combo)
+        weapon_layout.addRow(tr("Weapon:"), self.weapon_combo)
         weapon_group.setLayout(weapon_layout)
         layout.addWidget(weapon_group)
         
-        ammo_group = QGroupBox("Ammunition")
+        ammo_group = QGroupBox(tr("Ammunition"))
         ammo_layout = QFormLayout()
         self.ammo_combo = QComboBox()
-        ammo_layout.addRow("Ammo:", self.ammo_combo)
+        ammo_layout.addRow(tr("Ammo:"), self.ammo_combo)
         ammo_group.setLayout(ammo_layout)
         layout.addWidget(ammo_group)
         
@@ -105,22 +108,22 @@ class ShotgunDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         
-        target_group = QGroupBox("Primary Target")
+        target_group = QGroupBox(tr("Primary Target"))
         target_layout = QFormLayout()
         self.target_combo = QComboBox()
-        target_layout.addRow("Character:", self.target_combo)
+        target_layout.addRow(tr("Character:"), self.target_combo)
         target_group.setLayout(target_layout)
         layout.addWidget(target_group)
         
-        range_group = QGroupBox("Range")
+        range_group = QGroupBox(tr("Range"))
         range_layout = QFormLayout()
         self.range_spin = QSpinBox()
         self.range_spin.setRange(1, 500)
         self.range_spin.setValue(10)
         self.range_spin.valueChanged.connect(self._update_pattern_info)
-        range_layout.addRow("Range (hexes):", self.range_spin)
+        range_layout.addRow(tr("Range (hexes):"), self.range_spin)
         self.pattern_label = QLabel()
-        range_layout.addRow("Pattern Radius:", self.pattern_label)
+        range_layout.addRow(tr("Pattern Radius:"), self.pattern_label)
         range_group.setLayout(range_layout)
         layout.addWidget(range_group)
         
@@ -132,7 +135,7 @@ class ShotgunDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         
-        info_label = QLabel("Select additional targets within pattern radius:")
+        info_label = QLabel(tr("Select additional targets within pattern radius:"))
         layout.addWidget(info_label)
         
         self.secondary_list = QListWidget()
@@ -146,33 +149,33 @@ class ShotgunDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         
-        common_group = QGroupBox("Common Parameters (Shooter)")
+        common_group = QGroupBox(tr("Common Parameters (Shooter)"))
         common_layout = QFormLayout()
         
         self.common_aim_spin = QSpinBox()
         self.common_aim_spin.setRange(0, 20)
         self.common_aim_spin.setValue(2)
-        common_layout.addRow("Aim Time (AC):", self.common_aim_spin)
+        common_layout.addRow(tr("Aim Time (AC):"), self.common_aim_spin)
         
         self.common_stance_list = QListWidget()
         self.common_stance_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         for stance in SituationStanceModifier4B:
-            self.common_stance_list.addItem(stance.name)
-        common_layout.addRow("Stance:", self.common_stance_list)
+            add_enum_list_item(self.common_stance_list, stance.name)
+        common_layout.addRow(tr("Stance:"), self.common_stance_list)
         
         self.common_vis_list = QListWidget()
         self.common_vis_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         for vis in VisibilityModifier4C:
-            self.common_vis_list.addItem(vis.name)
-        common_layout.addRow("Visibility:", self.common_vis_list)
+            add_enum_list_item(self.common_vis_list, vis.name)
+        common_layout.addRow(tr("Visibility:"), self.common_vis_list)
         
         self.common_shooter_speed_spin = QSpinBox()
         self.common_shooter_speed_spin.setRange(0, 20)
         self.common_shooter_speed_spin.setValue(0)
-        common_layout.addRow("Shooter Speed (hex/imp):", self.common_shooter_speed_spin)
+        common_layout.addRow(tr("Shooter Speed (hex/imp):"), self.common_shooter_speed_spin)
         
         self.common_shooter_duck_check = QCheckBox()
-        common_layout.addRow("Shooter Reflexive Duck:", self.common_shooter_duck_check)
+        common_layout.addRow(tr("Shooter Reflexive Duck:"), self.common_shooter_duck_check)
         
         common_group.setLayout(common_layout)
         layout.addWidget(common_group)
@@ -185,16 +188,16 @@ class ShotgunDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         
-        target_group = QGroupBox("Target-Specific Parameters")
+        target_group = QGroupBox(tr("Target-Specific Parameters"))
         target_layout = QVBoxLayout()
         
         self.params_stack = QStackedWidget()
         target_layout.addWidget(self.params_stack)
         
         nav = QHBoxLayout()
-        self.target_prev_btn = QPushButton("Previous Target")
+        self.target_prev_btn = QPushButton(tr("Previous Target"))
         self.target_prev_btn.clicked.connect(self._prev_target)
-        self.target_next_btn = QPushButton("Next Target")
+        self.target_next_btn = QPushButton(tr("Next Target"))
         self.target_next_btn.clicked.connect(self._next_target)
         nav.addWidget(self.target_prev_btn)
         nav.addStretch()
@@ -204,12 +207,12 @@ class ShotgunDialog(QDialog):
         target_group.setLayout(target_layout)
         layout.addWidget(target_group)
         
-        prob_group = QGroupBox("Target Hit Probability")
+        prob_group = QGroupBox(tr("Target Hit Probability"))
         prob_layout = QVBoxLayout()
-        self.target_prob_label = QLabel("Configure parameters to see probability")
+        self.target_prob_label = QLabel(tr("Configure parameters to see probability"))
         self.target_prob_label.setWordWrap(True)
         prob_layout.addWidget(self.target_prob_label)
-        calc_prob_btn = QPushButton("Calculate Probability for Current Target")
+        calc_prob_btn = QPushButton(tr("Calculate Probability for Current Target"))
         calc_prob_btn.clicked.connect(self._calculate_target_probability)
         prob_layout.addWidget(calc_prob_btn)
         prob_group.setLayout(prob_layout)
@@ -222,14 +225,14 @@ class ShotgunDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         
-        results_group = QGroupBox("Results")
+        results_group = QGroupBox(tr("Results"))
         results_layout = QVBoxLayout()
         self.results_text = QTextEdit()
         self.results_text.setReadOnly(True)
         results_layout.addWidget(self.results_text)
         
         log_btn_layout = QHBoxLayout()
-        self.show_log_btn = QPushButton("Show Detailed Log")
+        self.show_log_btn = QPushButton(tr("Show Detailed Log"))
         self.show_log_btn.clicked.connect(self._show_log)
         self.show_log_btn.setEnabled(False)
         log_btn_layout.addWidget(self.show_log_btn)
@@ -245,7 +248,7 @@ class ShotgunDialog(QDialog):
         """Update step indicator."""
         steps = ["1. Shooter & Weapon", "2. Primary Target", "3. Secondary Targets", 
                 "4. Common Parameters", "5. Target Parameters", "6. Results"]
-        self.step_label.setText(f"Step {self.current_step + 1} of 6: {steps[self.current_step].split('. ')[1]}")
+        self.step_label.setText(tr('Step {v1} of 6: {v2}', v1=self.current_step + 1, v2=tr(steps[self.current_step].split('. ')[1])))
     
     def _previous_step(self):
         """Go to previous step."""
@@ -263,8 +266,8 @@ class ShotgunDialog(QDialog):
             if ammo and ammo.ballistic_data:
                 max_range = max(bd.range_hexes for bd in ammo.ballistic_data if not bd.beyond_max_range)
                 if range_hexes > max_range:
-                    QMessageBox.warning(self, "Out of Range",
-                                       f"Target is beyond effective range.\\nMax: {max_range}, Current: {range_hexes}")
+                    QMessageBox.warning(self, tr("Out of Range"),
+                                       tr('Target is beyond effective range.\\nMax: {max_range}, Current: {range_hexes}', max_range=max_range, range_hexes=range_hexes))
                     return
             
             self._populate_secondary_targets()
@@ -322,11 +325,11 @@ class ShotgunDialog(QDialog):
             for bd in ammo.ballistic_data:
                 if range_hexes <= bd.range_hexes:
                     if bd.pattern_radius is not None:
-                        self.pattern_label.setText(f"{bd.pattern_radius} hexes")
+                        self.pattern_label.setText(tr('{pattern_radius} hexes', pattern_radius=bd.pattern_radius))
                     else:
-                        self.pattern_label.setText("N/A")
+                        self.pattern_label.setText(tr("N/A"))
                     return
-            self.pattern_label.setText("N/A")
+            self.pattern_label.setText(tr("N/A"))
     
     def _populate_secondary_targets(self):
         """Populate secondary targets list."""
@@ -369,38 +372,38 @@ class ShotgunDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         
-        layout.addWidget(QLabel(f"<b>Target: {target.name}</b>"))
+        layout.addWidget(QLabel(tr('<b>Target: {name}</b>', name=target.name)))
         
-        params_group = QGroupBox("Target Parameters")
+        params_group = QGroupBox(tr("Target Parameters"))
         params_layout = QFormLayout()
         
         range_spin = QSpinBox()
         range_spin.setRange(1, 500)
         range_spin.setValue(self.range_spin.value())
         self.cover_pf_spin = add_cover_pf_controls(params_layout)
-        params_layout.addRow("Range (hexes):", range_spin)
+        params_layout.addRow(tr("Range (hexes):"), range_spin)
         
         exposure_combo = QComboBox()
         for exp in TargetExposure:
-            exposure_combo.addItem(exp.name, exp)
-        params_layout.addRow("Exposure:", exposure_combo)
+            exposure_combo.addItem(tr(exp.name), exp)
+        params_layout.addRow(tr("Exposure:"), exposure_combo)
         
         front_check = QCheckBox()
         front_check.setChecked(True)
-        params_layout.addRow("Front Shot:", front_check)
+        params_layout.addRow(tr("Front Shot:"), front_check)
         
         orient_combo = QComboBox()
         for orient in TargetOrientation:
-            orient_combo.addItem(orient.name, orient)
-        params_layout.addRow("Orientation:", orient_combo)
+            orient_combo.addItem(tr(orient.name), orient)
+        params_layout.addRow(tr("Orientation:"), orient_combo)
         
         target_speed_spin = QSpinBox()
         target_speed_spin.setRange(0, 20)
         target_speed_spin.setValue(0)
-        params_layout.addRow("Target Speed (hex/imp):", target_speed_spin)
+        params_layout.addRow(tr("Target Speed (hex/imp):"), target_speed_spin)
         
         target_duck_check = QCheckBox()
-        params_layout.addRow("Target Reflexive Duck:", target_duck_check)
+        params_layout.addRow(tr("Target Reflexive Duck:"), target_duck_check)
         
         params_group.setLayout(params_layout)
         layout.addWidget(params_group)
@@ -471,8 +474,8 @@ class ShotgunDialog(QDialog):
             if ammo.ballistic_data:
                 max_range = max(bd.range_hexes for bd in ammo.ballistic_data if not bd.beyond_max_range)
                 if range_hexes > max_range:
-                    QMessageBox.warning(self, "Out of Range",
-                                       f"{target.name} is beyond effective range.\\nMax: {max_range}, Current: {range_hexes}")
+                    QMessageBox.warning(self, tr("Out of Range"),
+                                       tr('{name} is beyond effective range.\\nMax: {max_range}, Current: {range_hexes}', name=target.name, max_range=max_range, range_hexes=range_hexes))
                     return
             
             ranges.append(range_hexes)
@@ -503,7 +506,11 @@ class ShotgunDialog(QDialog):
             main_window = main_window.parent()
 
         if main_window and hasattr(main_window, 'combat_log'):
-            main_window.combat_log.append_system(f"{shooter.name} fires shotgun {weapon.name}")
+            main_window.combat_log.append_system(
+                f"{shooter.name} fires shotgun {weapon.name}",
+                msg_key="{shooter} fires shotgun {weapon}",
+                msg_args={"shooter": shooter.name, "weapon": weapon.name},
+            )
             for result in results:
                 main_window._log_shot_result(result)
             # Send detailed logs
@@ -565,7 +572,7 @@ class ShotgunDialog(QDialog):
         """Show detailed log."""
         if hasattr(self, 'last_results') and self.last_results:
             dialog = QDialog(self)
-            dialog.setWindowTitle("Detailed Log")
+            dialog.setWindowTitle(tr("Detailed Log"))
             dialog.setMinimumSize(600, 400)
             layout = QVBoxLayout(dialog)
             
@@ -574,7 +581,7 @@ class ShotgunDialog(QDialog):
             log_text.setPlainText(self.last_results[0].log if self.last_results[0].log else "No log available")
             layout.addWidget(log_text)
             
-            close_btn = QPushButton("Close")
+            close_btn = QPushButton(tr("Close"))
             close_btn.clicked.connect(dialog.accept)
             layout.addWidget(close_btn)
             
@@ -589,12 +596,12 @@ class ShotgunDialog(QDialog):
         ammo = self.ammo_combo.currentData()
         
         if not all([shooter, weapon, ammo]):
-            self.target_prob_label.setText("Please select shooter, weapon, and ammo")
+            self.target_prob_label.setText(tr("Please select shooter, weapon, and ammo"))
             return
         
         idx = self.params_stack.currentIndex()
         if idx < 0:
-            self.target_prob_label.setText("No target selected")
+            self.target_prob_label.setText(tr("No target selected"))
             return
         
         primary = self.target_combo.currentData()

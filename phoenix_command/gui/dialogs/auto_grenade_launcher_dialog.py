@@ -21,6 +21,9 @@ from phoenix_command.simulations.combat_simulator import CombatSimulator
 from typing import List
 
 
+from phoenix_command.gui.i18n import tr
+from phoenix_command.gui.i18n_widgets import add_enum_list_item
+
 def _format_agl_grenade_line(index: int, result: ExplosiveShotResult) -> str:
     """Human-readable line for one AGL grenade result."""
     n = index + 1
@@ -48,7 +51,7 @@ class AutoGrenadeLauncherDialog(QDialog):
     def __init__(self, characters: list[Character], parent=None):
         super().__init__(parent)
         self.characters = characters
-        self.setWindowTitle("Auto Grenade Launcher Burst")
+        self.setWindowTitle(tr("Auto Grenade Launcher Burst"))
         self.setMinimumSize(750, 650)
         self.current_step = 0
         self.last_results: List[ExplosiveShotResult] = []
@@ -73,15 +76,15 @@ class AutoGrenadeLauncherDialog(QDialog):
         self.stack.addWidget(self._create_results_step())      # 3
 
         nav = QHBoxLayout()
-        self.prev_btn = QPushButton("Previous")
+        self.prev_btn = QPushButton(tr("Previous"))
         self.prev_btn.clicked.connect(self._previous_step)
         self.prev_btn.setEnabled(False)
-        self.next_btn = QPushButton("Next")
+        self.next_btn = QPushButton(tr("Next"))
         self.next_btn.clicked.connect(self._next_step)
-        self.simulate_btn = QPushButton("Fire Burst")
+        self.simulate_btn = QPushButton(tr("Fire Burst"))
         self.simulate_btn.clicked.connect(self._simulate)
         self.simulate_btn.setVisible(False)
-        self.close_btn = QPushButton("Close")
+        self.close_btn = QPushButton(tr("Close"))
         self.close_btn.clicked.connect(self.accept)
 
         nav.addWidget(self.prev_btn)
@@ -100,31 +103,31 @@ class AutoGrenadeLauncherDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        shooter_group = QGroupBox("Shooter")
+        shooter_group = QGroupBox(tr("Shooter"))
         shooter_layout = QFormLayout()
         self.shooter_combo = QComboBox()
         for char in self.characters:
             self.shooter_combo.addItem(char.name, char)
         self.shooter_combo.currentIndexChanged.connect(self._on_shooter_changed)
-        shooter_layout.addRow("Character:", self.shooter_combo)
+        shooter_layout.addRow(tr("Character:"), self.shooter_combo)
         shooter_group.setLayout(shooter_layout)
         layout.addWidget(shooter_group)
 
-        weapon_group = QGroupBox("Weapon (Full Auto + Explosive)")
+        weapon_group = QGroupBox(tr("Weapon (Full Auto + Explosive)"))
         weapon_layout = QFormLayout()
         self.weapon_combo = QComboBox()
         self.weapon_combo.currentIndexChanged.connect(self._on_weapon_changed)
-        weapon_layout.addRow("Weapon:", self.weapon_combo)
+        weapon_layout.addRow(tr("Weapon:"), self.weapon_combo)
         self.weapon_info_label = QLabel()
         self.weapon_info_label.setWordWrap(True)
-        weapon_layout.addRow("Info:", self.weapon_info_label)
+        weapon_layout.addRow(tr("Info:"), self.weapon_info_label)
         weapon_group.setLayout(weapon_layout)
         layout.addWidget(weapon_group)
 
-        ammo_group = QGroupBox("Ammunition (Explosive)")
+        ammo_group = QGroupBox(tr("Ammunition (Explosive)"))
         ammo_layout = QFormLayout()
         self.ammo_combo = QComboBox()
-        ammo_layout.addRow("Ammo:", self.ammo_combo)
+        ammo_layout.addRow(tr("Ammo:"), self.ammo_combo)
         ammo_group.setLayout(ammo_layout)
         layout.addWidget(ammo_group)
 
@@ -137,37 +140,37 @@ class AutoGrenadeLauncherDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        target_group = QGroupBox("Target")
+        target_group = QGroupBox(tr("Target"))
         target_layout = QFormLayout()
 
         self.target_combo = QComboBox()
         for et in ExplosiveTarget:
             self.target_combo.addItem(et.name, et)
-        target_layout.addRow("Target Type:", self.target_combo)
+        target_layout.addRow(tr("Target Type:"), self.target_combo)
 
         self.range_spin = QSpinBox()
         self.range_spin.setRange(1, 500)
         self.range_spin.setValue(10)
-        target_layout.addRow("Range (hexes):", self.range_spin)
+        target_layout.addRow(tr("Range (hexes):"), self.range_spin)
 
         target_group.setLayout(target_layout)
         layout.addWidget(target_group)
 
-        params_group = QGroupBox("Burst Parameters")
+        params_group = QGroupBox(tr("Burst Parameters"))
         params_layout = QFormLayout()
 
         self.aim_spin = QSpinBox()
         self.aim_spin.setRange(0, 20)
         self.aim_spin.setValue(2)
-        params_layout.addRow("Aim Time (AC):", self.aim_spin)
+        params_layout.addRow(tr("Aim Time (AC):"), self.aim_spin)
 
         self.continuous_burst_spin = QSpinBox()
         self.continuous_burst_spin.setRange(0, 10)
         self.continuous_burst_spin.setValue(0)
-        self.continuous_burst_spin.setToolTip("Number of impulses of continuous burst fire (SAB penalty)")
-        params_layout.addRow("Continuous Burst Impulses:", self.continuous_burst_spin)
+        self.continuous_burst_spin.setToolTip(tr("Number of impulses of continuous burst fire (SAB penalty)"))
+        params_layout.addRow(tr("Continuous Burst Impulses:"), self.continuous_burst_spin)
 
-        self.arc_auto_check = QCheckBox("Use minimum effective arc")
+        self.arc_auto_check = QCheckBox(tr("Use minimum effective arc"))
         self.arc_auto_check.setChecked(True)
         self.arc_auto_check.stateChanged.connect(self._on_arc_auto_changed)
         params_layout.addRow(self.arc_auto_check)
@@ -177,21 +180,21 @@ class AutoGrenadeLauncherDialog(QDialog):
         self.arc_spin.setValue(1.0)
         self.arc_spin.setSuffix(" hexes")
         self.arc_spin.setEnabled(False)
-        params_layout.addRow("Custom Arc:", self.arc_spin)
+        params_layout.addRow(tr("Custom Arc:"), self.arc_spin)
 
         params_group.setLayout(params_layout)
         layout.addWidget(params_group)
 
-        move_group = QGroupBox("Shooter Movement")
+        move_group = QGroupBox(tr("Shooter Movement"))
         move_layout = QFormLayout()
 
         self.shooter_speed_spin = QSpinBox()
         self.shooter_speed_spin.setRange(0, 20)
         self.shooter_speed_spin.setValue(0)
-        move_layout.addRow("Shooter Speed (hex/imp):", self.shooter_speed_spin)
+        move_layout.addRow(tr("Shooter Speed (hex/imp):"), self.shooter_speed_spin)
 
         self.shooter_duck_check = QCheckBox()
-        move_layout.addRow("Shooter Reflexive Duck:", self.shooter_duck_check)
+        move_layout.addRow(tr("Shooter Reflexive Duck:"), self.shooter_duck_check)
 
         move_group.setLayout(move_layout)
         layout.addWidget(move_group)
@@ -205,33 +208,33 @@ class AutoGrenadeLauncherDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        stance_group = QGroupBox("Situation & Stance Modifiers")
+        stance_group = QGroupBox(tr("Situation & Stance Modifiers"))
         stance_layout = QVBoxLayout()
-        stance_layout.addWidget(QLabel("Select all applicable modifiers:"))
+        stance_layout.addWidget(QLabel(tr("Select all applicable modifiers:")))
         self.stance_list = QListWidget()
         self.stance_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         for s in SituationStanceModifier4B:
-            self.stance_list.addItem(s.name)
+            add_enum_list_item(self.stance_list, s.name)
         stance_layout.addWidget(self.stance_list)
         stance_group.setLayout(stance_layout)
         layout.addWidget(stance_group)
 
-        vis_group = QGroupBox("Visibility Modifiers")
+        vis_group = QGroupBox(tr("Visibility Modifiers"))
         vis_layout = QVBoxLayout()
         self.visibility_list = QListWidget()
         self.visibility_list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
         for v in VisibilityModifier4C:
-            self.visibility_list.addItem(v.name)
+            add_enum_list_item(self.visibility_list, v.name)
         vis_layout.addWidget(self.visibility_list)
         vis_group.setLayout(vis_layout)
         layout.addWidget(vis_group)
 
-        prob_group = QGroupBox("Hit Probability")
+        prob_group = QGroupBox(tr("Hit Probability"))
         prob_layout = QVBoxLayout()
-        self.prob_label = QLabel("Configure parameters to see probability")
+        self.prob_label = QLabel(tr("Configure parameters to see probability"))
         self.prob_label.setWordWrap(True)
         prob_layout.addWidget(self.prob_label)
-        calc_btn = QPushButton("Calculate Probability")
+        calc_btn = QPushButton(tr("Calculate Probability"))
         calc_btn.clicked.connect(self._calculate_probability)
         prob_layout.addWidget(calc_btn)
         prob_group.setLayout(prob_layout)
@@ -245,14 +248,14 @@ class AutoGrenadeLauncherDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        results_group = QGroupBox("Results")
+        results_group = QGroupBox(tr("Results"))
         results_layout = QVBoxLayout()
         self.results_text = QTextEdit()
         self.results_text.setReadOnly(True)
         results_layout.addWidget(self.results_text)
 
         log_btn_layout = QHBoxLayout()
-        self.show_log_btn = QPushButton("Show Detailed Log")
+        self.show_log_btn = QPushButton(tr("Show Detailed Log"))
         self.show_log_btn.clicked.connect(self._show_log)
         self.show_log_btn.setEnabled(False)
         log_btn_layout.addWidget(self.show_log_btn)
@@ -263,8 +266,7 @@ class AutoGrenadeLauncherDialog(QDialog):
         layout.addWidget(results_group)
 
         info_label = QLabel(
-            "<i>To calculate explosion damage to characters, use "
-            "Combat \u2192 Explosion Damage after this dialog.</i>"
+            tr('<i>To calculate explosion damage to characters, use Combat → Explosion Damage after this dialog.</i>')
         )
         info_label.setWordWrap(True)
         layout.addWidget(info_label)
@@ -283,8 +285,7 @@ class AutoGrenadeLauncherDialog(QDialog):
 
     def _update_step_label(self):
         self.step_label.setText(
-            f"Step {self.current_step + 1} of {self.TOTAL_STEPS}: "
-            f"{self.STEP_NAMES[self.current_step].split('. ', 1)[1]}"
+            tr('Step {v1} of {TOTAL_STEPS}: {v2}', v1=self.current_step + 1, TOTAL_STEPS=self.TOTAL_STEPS, v2=tr(self.STEP_NAMES[self.current_step].split('. ', 1)[1]))
         )
 
     def _previous_step(self):
@@ -298,10 +299,10 @@ class AutoGrenadeLauncherDialog(QDialog):
             weapon = self.weapon_combo.currentData()
             ammo = self.ammo_combo.currentData()
             if not weapon or not ammo:
-                QMessageBox.warning(self, "Error", "Please select weapon and ammunition")
+                QMessageBox.warning(self, tr("Error"), tr("Please select weapon and ammunition"))
                 return
             if not ammo.explosive_data:
-                QMessageBox.warning(self, "Error", "Selected ammo has no explosive data")
+                QMessageBox.warning(self, tr("Error"), tr("Selected ammo has no explosive data"))
                 return
 
         if self.current_step < 2:
@@ -324,7 +325,7 @@ class AutoGrenadeLauncherDialog(QDialog):
             weapons = [item for item in shooter.equipment if isinstance(item, Weapon)]
             for w in weapons:
                 if w.full_auto and w.full_auto_rof:
-                    self.weapon_combo.addItem(f"{w.name} (ROF: {w.full_auto_rof})", w)
+                    self.weapon_combo.addItem(tr('{name} (ROF: {full_auto_rof})', name=w.name, full_auto_rof=w.full_auto_rof), w)
         self._on_weapon_changed()
 
     def _on_weapon_changed(self):
@@ -380,7 +381,7 @@ class AutoGrenadeLauncherDialog(QDialog):
         shooter = self.shooter_combo.currentData()
         weapon = self.weapon_combo.currentData()
         if not shooter or not weapon:
-            self.prob_label.setText("Please select shooter and weapon")
+            self.prob_label.setText(tr("Please select shooter and weapon"))
             return
 
         range_hexes = self.range_spin.value()
@@ -397,10 +398,7 @@ class AutoGrenadeLauncherDialog(QDialog):
         )
 
         self.prob_label.setText(
-            f"<b>EAL:</b> {eal}<br>"
-            f"<b>Elevation Hit Probability:</b> {elevation_odds}%<br>"
-            f"<b>Effective Arc:</b> {effective_arc:.2f} hexes<br>"
-            f"<b>Grenades on target:</b> {grenades_info}"
+            tr('<b>EAL:</b> {eal}<br><b>Elevation Hit Probability:</b> {elevation_odds}%<br><b>Effective Arc:</b> {effective_arc:.2f} hexes<br><b>Grenades on target:</b> {grenades_info}', eal=eal, elevation_odds=elevation_odds, effective_arc=effective_arc, grenades_info=grenades_info)
         )
 
     # ── Simulate ──────────────────────────────────────────────────────────
@@ -410,7 +408,7 @@ class AutoGrenadeLauncherDialog(QDialog):
         weapon = self.weapon_combo.currentData()
         ammo = self.ammo_combo.currentData()
         if not all([shooter, weapon, ammo]):
-            QMessageBox.warning(self, "Error", "Please select shooter, weapon and ammo")
+            QMessageBox.warning(self, tr("Error"), tr("Please select shooter, weapon and ammo"))
             return
 
         range_hexes = self.range_spin.value()
@@ -433,13 +431,27 @@ class AutoGrenadeLauncherDialog(QDialog):
         if main_window and hasattr(main_window, 'combat_log'):
             main_window.combat_log.append_system(
                 f"{shooter.name} fires AGL burst {weapon.name} ({ammo.name}) "
-                f"at {explosive_target.name} (range {range_hexes})"
+                f"at {explosive_target.name} (range {range_hexes})",
+                msg_key="{shooter} fires AGL burst {weapon} ({ammo}) at {target} (range {range})",
+                msg_args={
+                    "shooter": shooter.name,
+                    "weapon": weapon.name,
+                    "ammo": ammo.name,
+                    "target": explosive_target.name,
+                    "range": range_hexes,
+                },
             )
             # Elevation miss → ROF off-target landings
             if results and all(r.elevation_failed for r in results):
                 main_window.combat_log.append_miss(
                     f"Burst MISSED elevation (Roll: {results[0].roll} vs {results[0].odds}%) "
-                    f"– {len(results)} grenade(s) off-target"
+                    f"– {len(results)} grenade(s) off-target",
+                    msg_key="Burst MISSED elevation (Roll: {roll} vs {odds}%) – {count} grenade(s) off-target",
+                    msg_args={
+                        "roll": results[0].roll,
+                        "odds": results[0].odds,
+                        "count": len(results),
+                    },
                 )
             else:
                 direct = sum(1 for r in results if r.hit)
@@ -447,7 +459,14 @@ class AutoGrenadeLauncherDialog(QDialog):
                 off_target = sum(1 for r in results if r.off_target)
                 main_window.combat_log.append_hit(
                     f"{len(results)} landings: {direct} direct, "
-                    f"{on_target} on-target, {off_target} off-target"
+                    f"{on_target} on-target, {off_target} off-target",
+                    msg_key="{count} landings: {direct} direct, {on_target} on-target, {off_target} off-target",
+                    msg_args={
+                        "count": len(results),
+                        "direct": direct,
+                        "on_target": on_target,
+                        "off_target": off_target,
+                    },
                 )
             # Send detailed log
             detail_lines = [f"AGL Burst: {weapon.name} ({ammo.name})"]
@@ -543,7 +562,7 @@ class AutoGrenadeLauncherDialog(QDialog):
         log_content = "\n".join(lines)
 
         dialog = QDialog(self)
-        dialog.setWindowTitle("Detailed Log")
+        dialog.setWindowTitle(tr("Detailed Log"))
         dialog.setMinimumSize(600, 400)
         layout = QVBoxLayout(dialog)
 
@@ -552,7 +571,7 @@ class AutoGrenadeLauncherDialog(QDialog):
         log_text.setPlainText(log_content)
         layout.addWidget(log_text)
 
-        close_btn = QPushButton("Close")
+        close_btn = QPushButton(tr("Close"))
         close_btn.clicked.connect(dialog.accept)
         layout.addWidget(close_btn)
 

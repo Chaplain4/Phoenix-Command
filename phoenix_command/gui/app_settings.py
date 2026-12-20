@@ -9,6 +9,7 @@ from PyQt6.QtCore import QSettings
 ORG = "PhoenixCommand"
 APP = "PhoenixCommand"
 KEY_SHOW_BLAST_REVIEW = "combat/show_blast_modifier_dialog"
+KEY_UI_LANGUAGE = "ui/language"
 KEY_GUEST_PLAYER_IDS = "session/guest_player_ids"
 KEY_GUEST_PLAYER_ID = "session/guest_player_id"
 KEY_HOST_GUEST_IDENTITIES = "session/host_guest_identities"
@@ -94,3 +95,33 @@ def set_show_blast_modifier_dialog(enabled: bool) -> None:
     s = _settings()
     s.setValue(KEY_SHOW_BLAST_REVIEW, bool(enabled))
     s.sync()
+
+
+def get_ui_language() -> str:
+    """Local UI language (`en` or `ru`). Never synced."""
+    from phoenix_command.gui.i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
+
+    raw = str(_settings().value(KEY_UI_LANGUAGE, DEFAULT_LANGUAGE) or DEFAULT_LANGUAGE)
+    value = raw.strip().lower()
+    if value not in SUPPORTED_LANGUAGES:
+        return DEFAULT_LANGUAGE
+    return value
+
+
+def set_ui_language(lang: str) -> str:
+    from phoenix_command.gui.i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES, set_language
+
+    value = str(lang or DEFAULT_LANGUAGE).strip().lower()
+    if value not in SUPPORTED_LANGUAGES:
+        value = DEFAULT_LANGUAGE
+    s = _settings()
+    s.setValue(KEY_UI_LANGUAGE, value)
+    s.sync()
+    return set_language(value)
+
+
+def apply_saved_ui_language() -> str:
+    """Load QSettings language into the process translator."""
+    from phoenix_command.gui.i18n import set_language
+
+    return set_language(get_ui_language())

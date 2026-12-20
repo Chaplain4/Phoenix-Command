@@ -5,6 +5,7 @@ from __future__ import annotations
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QFrame, QPushButton, QVBoxLayout
 
+from phoenix_command.gui.i18n import tr
 from phoenix_command.gui.widgets.hex_map_modes import EditorCategory
 
 
@@ -30,12 +31,22 @@ class EditorCategoryPanel(QFrame):
             ("Objects", EditorCategory.OBJECTS),
             ("Tokens", EditorCategory.TOKENS),
         ]:
-            btn = QPushButton(label)
+            btn = QPushButton(tr(label))
             btn.setCheckable(True)
             btn.clicked.connect(lambda checked, c=cat: on_select(c))
             layout.addWidget(btn)
             self._buttons[cat] = btn
         self.setFixedWidth(96)
+        self._labels = {
+            EditorCategory.MAP: "Map",
+            EditorCategory.TERRAIN: "Terrain",
+            EditorCategory.OBJECTS: "Objects",
+            EditorCategory.TOKENS: "Tokens",
+        }
+
+    def retranslate(self) -> None:
+        for cat, btn in self._buttons.items():
+            btn.setText(tr(self._labels[cat]))
 
     def set_category(self, category: EditorCategory) -> None:
         for cat, btn in self._buttons.items():

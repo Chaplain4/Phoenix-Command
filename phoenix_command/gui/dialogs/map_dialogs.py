@@ -62,6 +62,8 @@ from phoenix_command.gui.utils.token_presets import (
 )
 
 
+from phoenix_command.gui.i18n import tr
+
 def load_image_as_b64(path: str) -> tuple[str, str]:
     data = Path(path).read_bytes()
     suffix = Path(path).suffix.lower()
@@ -81,12 +83,12 @@ class MapTerrainPaletteDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Terrain Palette")
+        self.setWindowTitle(tr("Terrain Palette"))
         self._preset_id = "open"
         layout = QVBoxLayout(self)
         self.combo = QComboBox()
         for pid, preset in TERRAIN_PRESETS.items():
-            self.combo.addItem(f"{preset.name} (cost {preset.movement_cost})", pid)
+            self.combo.addItem(tr('{name} (cost {movement_cost})', name=preset.name, movement_cost=preset.movement_cost), pid)
         self.combo.currentIndexChanged.connect(self._on_change)
         layout.addWidget(self.combo)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -114,33 +116,33 @@ class MapSizeDialog(QDialog):
 
     def __init__(self, grid: HexGridConfig, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Map Size")
+        self.setWindowTitle(tr("Map Size"))
         layout = QFormLayout(self)
 
         self.cols_spin = QSpinBox()
         self.cols_spin.setRange(1, 200)
         self.cols_spin.setValue(grid.cols)
-        layout.addRow("Columns (hexes):", self.cols_spin)
+        layout.addRow(tr("Columns (hexes):"), self.cols_spin)
 
         self.rows_spin = QSpinBox()
         self.rows_spin.setRange(1, 200)
         self.rows_spin.setValue(grid.rows)
-        layout.addRow("Rows (hexes):", self.rows_spin)
+        layout.addRow(tr("Rows (hexes):"), self.rows_spin)
 
         self.orientation_combo = QComboBox()
-        self.orientation_combo.addItem("Flat-top (even-q)", "flat")
-        self.orientation_combo.addItem("Pointy-top (even-r)", "pointy")
+        self.orientation_combo.addItem(tr('Flat-top (even-q)'), "flat")
+        self.orientation_combo.addItem(tr('Pointy-top (even-r)'), "pointy")
         idx = self.orientation_combo.findData(grid.orientation)
         if idx >= 0:
             self.orientation_combo.setCurrentIndex(idx)
-        layout.addRow("Orientation:", self.orientation_combo)
+        layout.addRow(tr("Orientation:"), self.orientation_combo)
 
         self.meters_spin = QDoubleSpinBox()
         self.meters_spin.setRange(0.1, 100.0)
         self.meters_spin.setSingleStep(0.5)
         self.meters_spin.setValue(grid.meters_per_hex)
-        self.meters_spin.setSuffix(" m")
-        layout.addRow("Meters per hex:", self.meters_spin)
+        self.meters_spin.setSuffix(tr(" m"))
+        layout.addRow(tr("Meters per hex:"), self.meters_spin)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
@@ -159,7 +161,7 @@ class BackgroundPropertiesDialog(QDialog):
 
     def __init__(self, layer: MapLayer, grid: HexGridConfig, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(f"Background — {layer.name}")
+        self.setWindowTitle(tr('Background — {name}', name=layer.name))
         self._layer = layer
         self._grid = grid
         if layer.background is None:
@@ -168,62 +170,64 @@ class BackgroundPropertiesDialog(QDialog):
 
         layout = QFormLayout(self)
 
-        self.image_label = QLabel("No image" if not self._bg.data_b64 else "Image loaded")
-        layout.addRow("Image:", self.image_label)
+        self.image_label = QLabel(
+            tr("No image") if not self._bg.data_b64 else tr("Image loaded")
+        )
+        layout.addRow(tr("Image:"), self.image_label)
 
         btn_row = QHBoxLayout()
-        load_btn = QPushButton("Load...")
+        load_btn = QPushButton(tr("Load..."))
         load_btn.clicked.connect(self._load_image)
         btn_row.addWidget(load_btn)
-        clear_btn = QPushButton("Clear")
+        clear_btn = QPushButton(tr("Clear"))
         clear_btn.clicked.connect(self._clear_image)
         btn_row.addWidget(clear_btn)
         layout.addRow(btn_row)
 
         self.fit_combo = QComboBox()
-        self.fit_combo.addItem("Manual", "manual")
-        self.fit_combo.addItem("Fit to grid", "fit_grid")
-        self.fit_combo.addItem("Stretch to grid", "stretch_grid")
+        self.fit_combo.addItem(tr('Manual'), "manual")
+        self.fit_combo.addItem(tr('Fit to grid'), "fit_grid")
+        self.fit_combo.addItem(tr('Stretch to grid'), "stretch_grid")
         idx = self.fit_combo.findData(self._bg.fit_mode)
         if idx >= 0:
             self.fit_combo.setCurrentIndex(idx)
         self.fit_combo.currentIndexChanged.connect(self._on_fit_mode_changed)
-        layout.addRow("Fit mode:", self.fit_combo)
+        layout.addRow(tr("Fit mode:"), self.fit_combo)
 
         self.offset_x_spin = QDoubleSpinBox()
         self.offset_x_spin.setRange(-10000, 10000)
         self.offset_x_spin.setValue(self._bg.offset_x)
-        layout.addRow("Offset X:", self.offset_x_spin)
+        layout.addRow(tr("Offset X:"), self.offset_x_spin)
 
         self.offset_y_spin = QDoubleSpinBox()
         self.offset_y_spin.setRange(-10000, 10000)
         self.offset_y_spin.setValue(self._bg.offset_y)
-        layout.addRow("Offset Y:", self.offset_y_spin)
+        layout.addRow(tr("Offset Y:"), self.offset_y_spin)
 
         self.scale_x_spin = QDoubleSpinBox()
         self.scale_x_spin.setRange(0.01, 100.0)
         self.scale_x_spin.setSingleStep(0.1)
         self.scale_x_spin.setValue(self._bg.scale_x)
-        layout.addRow("Scale X:", self.scale_x_spin)
+        layout.addRow(tr("Scale X:"), self.scale_x_spin)
 
         self.scale_y_spin = QDoubleSpinBox()
         self.scale_y_spin.setRange(0.01, 100.0)
         self.scale_y_spin.setSingleStep(0.1)
         self.scale_y_spin.setValue(self._bg.scale_y)
-        layout.addRow("Scale Y:", self.scale_y_spin)
+        layout.addRow(tr("Scale Y:"), self.scale_y_spin)
 
         self.rotation_spin = QDoubleSpinBox()
         self.rotation_spin.setRange(-360, 360)
         self.rotation_spin.setValue(self._bg.rotation)
-        layout.addRow("Rotation (°):", self.rotation_spin)
+        layout.addRow(tr("Rotation (°):"), self.rotation_spin)
 
         self.opacity_spin = QDoubleSpinBox()
         self.opacity_spin.setRange(0.0, 1.0)
         self.opacity_spin.setSingleStep(0.05)
         self.opacity_spin.setValue(self._bg.opacity)
-        layout.addRow("Opacity:", self.opacity_spin)
+        layout.addRow(tr("Opacity:"), self.opacity_spin)
 
-        apply_fit_btn = QPushButton("Apply fit/stretch to grid")
+        apply_fit_btn = QPushButton(tr("Apply fit/stretch to grid"))
         apply_fit_btn.clicked.connect(self._apply_fit_to_grid)
         layout.addRow(apply_fit_btn)
 
@@ -241,8 +245,7 @@ class BackgroundPropertiesDialog(QDialog):
 
     def _load_image(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self, "Load Background", "", "Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp)"
-        )
+            self, tr("Load Background"), "", tr("Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp)"))
         if not path:
             return
         self._bg.data_b64, self._bg.mime = load_image_as_b64(path)
@@ -250,11 +253,11 @@ class BackgroundPropertiesDialog(QDialog):
 
     def _clear_image(self) -> None:
         self._bg.data_b64 = ""
-        self.image_label.setText("No image")
+        self.image_label.setText(tr("No image"))
 
     def _apply_fit_to_grid(self) -> None:
         if not self._bg.data_b64:
-            QMessageBox.warning(self, "Background", "Load an image first.")
+            QMessageBox.warning(self, tr("Background"), tr("Load an image first."))
             return
         raw = base64.b64decode(self._bg.data_b64)
         from PyQt6.QtGui import QPixmap
@@ -303,30 +306,30 @@ class StairDialog(QDialog):
         parent=None,
     ):
         super().__init__(parent)
-        self.setWindowTitle("Stair / Ladder")
+        self.setWindowTitle(tr("Stair / Ladder"))
         self._map_state = map_state
         self._source_layer_id = source_layer_id
         self._q = q
         self._r = r
         layout = QFormLayout(self)
 
-        layout.addRow("Cell:", QLabel(f"({q}, {r})"))
+        layout.addRow(tr("Cell:"), QLabel(f"({q}, {r})"))
 
         self.target_combo = QComboBox()
         for layer in map_state.layers:
             if layer.id == source_layer_id:
                 continue
             self.target_combo.addItem(
-                f"{layer.name} (elev {layer.elevation})", layer.id
+                tr('{name} (elev {elevation})', name=layer.name, elevation=layer.elevation), layer.id
             )
         if existing:
             idx = self.target_combo.findData(existing.target_layer_id)
             if idx >= 0:
                 self.target_combo.setCurrentIndex(idx)
-        layout.addRow("Target layer:", self.target_combo)
+        layout.addRow(tr("Target layer:"), self.target_combo)
 
         self.label_edit = QLineEdit(existing.label if existing else "")
-        layout.addRow("Label:", self.label_edit)
+        layout.addRow(tr("Label:"), self.label_edit)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self._on_accept)
@@ -335,7 +338,7 @@ class StairDialog(QDialog):
 
     def _on_accept(self) -> None:
         if self.target_combo.count() == 0:
-            QMessageBox.warning(self, "Stair", "Add another layer first.")
+            QMessageBox.warning(self, tr("Stair"), tr("Add another layer first."))
             return
         self.accept()
 
@@ -351,7 +354,7 @@ class MapObstacleDialog(QDialog):
 
     def __init__(self, obstacle: Obstacle | None = None, map_state: MapState | None = None, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Obstacle Properties")
+        self.setWindowTitle(tr("Obstacle Properties"))
         self._map_state = map_state or MapState()
         obs = obstacle or Obstacle()
         layout = QFormLayout(self)
@@ -359,47 +362,47 @@ class MapObstacleDialog(QDialog):
         self.height_spin = QDoubleSpinBox()
         self.height_spin.setRange(0.1, 50.0)
         self.height_spin.setValue(obs.height)
-        layout.addRow("Height (m):", self.height_spin)
+        layout.addRow(tr("Height (m):"), self.height_spin)
 
         self.material_combo = QComboBox()
         for bid, barrier in sorted(BUILTIN_BARRIERS.items(), key=lambda x: x[1].name):
             self.material_combo.addItem(barrier.name, bid)
         for cid, custom in self._map_state.custom_barriers.items():
-            self.material_combo.addItem(f"{custom.name} (custom)", cid)
+            self.material_combo.addItem(tr('{name} (custom)', name=custom.name), cid)
         idx = self.material_combo.findData(obs.material)
         if idx >= 0:
             self.material_combo.setCurrentIndex(idx)
-        layout.addRow("Material:", self.material_combo)
+        layout.addRow(tr("Material:"), self.material_combo)
 
         self.thickness_spin = QDoubleSpinBox()
         self.thickness_spin.setRange(0.01, 100.0)
         self.thickness_spin.setValue(obs.thickness)
-        layout.addRow("Thickness (inches):", self.thickness_spin)
+        layout.addRow(tr("Thickness (inches):"), self.thickness_spin)
 
-        self.custom_check = QCheckBox("Custom protection factor")
+        self.custom_check = QCheckBox(tr("Custom protection factor"))
         self.custom_check.setChecked(obs.protection_factor is not None)
         layout.addRow(self.custom_check)
 
         self.pf_spin = QDoubleSpinBox()
         self.pf_spin.setRange(0.0, 20000.0)
         self.pf_spin.setValue(obs.protection_factor or 1.0)
-        layout.addRow("Protection Factor:", self.pf_spin)
+        layout.addRow(tr("Protection Factor:"), self.pf_spin)
 
         self.pf_label = QLabel()
-        layout.addRow("Computed PF:", self.pf_label)
+        layout.addRow(tr("Computed PF:"), self.pf_label)
 
         self.blocks_movement = QCheckBox()
         self.blocks_movement.setChecked(obs.blocks_movement)
-        layout.addRow("Blocks Movement:", self.blocks_movement)
+        layout.addRow(tr("Blocks Movement:"), self.blocks_movement)
 
         self.vision_label = QLabel()
-        layout.addRow("Catalog vision:", self.vision_label)
+        layout.addRow(tr("Catalog vision:"), self.vision_label)
 
-        self.override_vision = QCheckBox("Override blocks vision")
+        self.override_vision = QCheckBox(tr("Override blocks vision"))
         self.override_vision.setChecked(obs.blocks_los is not None)
         layout.addRow(self.override_vision)
 
-        self.blocks_los = QCheckBox("Blocks vision (opaque)")
+        self.blocks_los = QCheckBox(tr("Blocks vision (opaque)"))
         default_vision = obs.resolved_blocks_vision(self._map_state.custom_barriers)
         self.blocks_los.setChecked(
             obs.blocks_los if obs.blocks_los is not None else default_vision
@@ -419,11 +422,13 @@ class MapObstacleDialog(QDialog):
     def _update_pf(self):
         mat = self.material_combo.currentData()
         vision = resolve_blocks_vision(mat, self._map_state.custom_barriers)
-        self.vision_label.setText("opaque" if vision else "transparent (see-through)")
+        self.vision_label.setText(
+            tr("opaque") if vision else tr("transparent (see-through)")
+        )
         if not self.override_vision.isChecked():
             self.blocks_los.setChecked(vision)
         if self.custom_check.isChecked():
-            self.pf_label.setText("(custom)")
+            self.pf_label.setText(tr("(custom)"))
             return
         pf = resolve_protection_factor(mat, self.thickness_spin.value(), self._map_state.custom_barriers)
         self.pf_label.setText(f"{pf:.1f}")
@@ -446,7 +451,7 @@ class MapWallDialog(QDialog):
 
     def __init__(self, wall: WallSegment | None = None, map_state: MapState | None = None, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Wall Properties")
+        self.setWindowTitle(tr("Wall Properties"))
         self._map_state = map_state or MapState()
         wall = wall or WallSegment()
         layout = QFormLayout(self)
@@ -455,36 +460,36 @@ class MapWallDialog(QDialog):
         for bid, barrier in sorted(BUILTIN_BARRIERS.items(), key=lambda x: x[1].name):
             self.material_combo.addItem(barrier.name, bid)
         for cid, custom in self._map_state.custom_barriers.items():
-            self.material_combo.addItem(f"{custom.name} (custom)", cid)
+            self.material_combo.addItem(tr('{name} (custom)', name=custom.name), cid)
         idx = self.material_combo.findData(wall.material)
         if idx >= 0:
             self.material_combo.setCurrentIndex(idx)
-        layout.addRow("Material:", self.material_combo)
+        layout.addRow(tr("Material:"), self.material_combo)
 
         self.thickness_spin = QDoubleSpinBox()
         self.thickness_spin.setRange(0.01, 100.0)
         self.thickness_spin.setValue(wall.thickness)
-        layout.addRow("Thickness (inches):", self.thickness_spin)
+        layout.addRow(tr("Thickness (inches):"), self.thickness_spin)
 
         self.height_spin = QDoubleSpinBox()
         self.height_spin.setRange(0.1, 20.0)
         self.height_spin.setValue(wall.height)
-        layout.addRow("Height (m):", self.height_spin)
+        layout.addRow(tr("Height (m):"), self.height_spin)
 
-        self.custom_check = QCheckBox("Custom protection factor")
+        self.custom_check = QCheckBox(tr("Custom protection factor"))
         self.custom_check.setChecked(wall.protection_factor is not None)
         layout.addRow(self.custom_check)
 
         self.pf_spin = QDoubleSpinBox()
         self.pf_spin.setRange(0.0, 20000.0)
         self.pf_spin.setValue(wall.protection_factor or 1.0)
-        layout.addRow("Protection Factor:", self.pf_spin)
+        layout.addRow(tr("Protection Factor:"), self.pf_spin)
 
         self.pf_label = QLabel()
-        layout.addRow("Computed PF:", self.pf_label)
+        layout.addRow(tr("Computed PF:"), self.pf_label)
 
         self.vision_label = QLabel()
-        layout.addRow("Blocks vision:", self.vision_label)
+        layout.addRow(tr("Blocks vision:"), self.vision_label)
 
         self.material_combo.currentIndexChanged.connect(self._update_pf)
         self.thickness_spin.valueChanged.connect(self._update_pf)
@@ -499,9 +504,11 @@ class MapWallDialog(QDialog):
     def _update_pf(self):
         mat = self.material_combo.currentData()
         vision = resolve_blocks_vision(mat, self._map_state.custom_barriers)
-        self.vision_label.setText("yes (opaque)" if vision else "no (transparent)")
+        self.vision_label.setText(
+            tr("yes (opaque)") if vision else tr("no (transparent)")
+        )
         if self.custom_check.isChecked():
-            self.pf_label.setText("(custom)")
+            self.pf_label.setText(tr("(custom)"))
             return
         pf = resolve_protection_factor(mat, self.thickness_spin.value(), self._map_state.custom_barriers)
         self.pf_label.setText(f"{pf:.1f}")
@@ -521,7 +528,7 @@ class MapLayerManagerDialog(QDialog):
 
     def __init__(self, map_state: MapState, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Layer Manager")
+        self.setWindowTitle(tr("Layer Manager"))
         self._map_state = map_state
         layout = QVBoxLayout(self)
 
@@ -531,31 +538,31 @@ class MapLayerManagerDialog(QDialog):
             self.list_widget.addItem(self._layer_list_label(layer))
         layout.addWidget(self.list_widget)
 
-        self.visible_check = QCheckBox("Layer visible")
+        self.visible_check = QCheckBox(tr("Layer visible"))
         self.visible_check.toggled.connect(self._on_visible_toggled)
         layout.addWidget(self.visible_check)
 
         ceil_row = QHBoxLayout()
-        ceil_row.addWidget(QLabel("Ceiling / roof:"))
+        ceil_row.addWidget(QLabel(tr("Ceiling / roof:")))
         self.ceiling_combo = QComboBox()
-        self.ceiling_combo.addItem("Auto (from kind)", None)
-        self.ceiling_combo.addItem("Yes", True)
-        self.ceiling_combo.addItem("No", False)
+        self.ceiling_combo.addItem(tr('Auto (from kind)'), None)
+        self.ceiling_combo.addItem(tr('Yes'), True)
+        self.ceiling_combo.addItem(tr('No'), False)
         self.ceiling_combo.currentIndexChanged.connect(self._on_ceiling_changed)
         ceil_row.addWidget(self.ceiling_combo)
         layout.addLayout(ceil_row)
 
         btn_row = QHBoxLayout()
-        add_btn = QPushButton("Add Layer")
+        add_btn = QPushButton(tr("Add Layer"))
         add_btn.clicked.connect(self._add_layer)
         btn_row.addWidget(add_btn)
-        rename_btn = QPushButton("Rename")
+        rename_btn = QPushButton(tr("Rename"))
         rename_btn.clicked.connect(self._rename_layer)
         btn_row.addWidget(rename_btn)
-        bg_btn = QPushButton("Background...")
+        bg_btn = QPushButton(tr("Background..."))
         bg_btn.clicked.connect(self._edit_background)
         btn_row.addWidget(bg_btn)
-        remove_btn = QPushButton("Remove")
+        remove_btn = QPushButton(tr("Remove"))
         remove_btn.clicked.connect(self._remove_layer)
         btn_row.addWidget(remove_btn)
         layout.addLayout(btn_row)
@@ -569,14 +576,21 @@ class MapLayerManagerDialog(QDialog):
             self.list_widget.setCurrentRow(0)
 
     def _layer_list_label(self, layer: MapLayer) -> str:
-        vis = "" if layer.visible else " [hidden]"
+        vis = "" if layer.visible else tr(" [hidden]")
         if layer.has_ceiling is True:
-            roof = ", roof"
+            roof = tr(", roof")
         elif layer.has_ceiling is False:
-            roof = ", open-top"
+            roof = tr(", open-top")
         else:
             roof = ""
-        return f"{layer.name} ({layer.kind}, elev {layer.elevation}{roof}){vis}"
+        return tr(
+            "{name} ({kind}, elev {elev}{roof}){vis}",
+            name=layer.name,
+            kind=layer.kind,
+            elev=layer.elevation,
+            roof=roof,
+            vis=vis,
+        )
 
     def _on_layer_selected(self, row: int) -> None:
         layer = self._layer_at(row)
@@ -616,7 +630,9 @@ class MapLayerManagerDialog(QDialog):
         return self._layer_at(self.list_widget.currentRow())
 
     def _add_layer(self):
-        name, ok = QInputDialog.getText(self, "New Layer", "Layer name:", text="New Layer")
+        name, ok = QInputDialog.getText(
+            self, tr("New Layer"), tr("Layer name:"), text=tr("New Layer")
+        )
         if not ok or not name:
             return
         layer = MapLayer(name=name, kind="floor", elevation=len(self._map_state.layers))
@@ -629,7 +645,7 @@ class MapLayerManagerDialog(QDialog):
         layer = self._current_layer()
         if not layer:
             return
-        name, ok = QInputDialog.getText(self, "Rename Layer", "Layer name:", text=layer.name)
+        name, ok = QInputDialog.getText(self, tr("Rename Layer"), tr("Layer name:"), text=layer.name)
         if ok and name:
             layer.name = name
             self.list_widget.currentItem().setText(self._layer_list_label(layer))
@@ -662,7 +678,7 @@ class TokenDialog(QDialog):
         parent=None,
     ):
         super().__init__(parent)
-        self.setWindowTitle("Token Properties")
+        self.setWindowTitle(tr("Token Properties"))
         screen = QGuiApplication.primaryScreen()
         if screen:
             self.setMaximumHeight(int(screen.availableGeometry().height() * 0.85))
@@ -677,45 +693,45 @@ class TokenDialog(QDialog):
         layout = QFormLayout(content)
 
         self.label_edit = QLineEdit(tok.label)
-        layout.addRow("Label:", self.label_edit)
+        layout.addRow(tr("Label:"), self.label_edit)
 
         self.char_combo = QComboBox()
-        self.char_combo.addItem("(none)", None)
+        self.char_combo.addItem(tr('(none)'), None)
         for name in character_names or []:
             self.char_combo.addItem(name, name)
         if tok.character_name:
             idx = self.char_combo.findData(tok.character_name)
             if idx >= 0:
                 self.char_combo.setCurrentIndex(idx)
-        layout.addRow("Character:", self.char_combo)
+        layout.addRow(tr("Character:"), self.char_combo)
 
         self.side_edit = QLineEdit(tok.side_id)
-        layout.addRow("Side ID:", self.side_edit)
+        layout.addRow(tr("Side ID:"), self.side_edit)
         if side_options:
             self.side_combo = QComboBox()
-            self.side_combo.addItem("(custom)", "")
+            self.side_combo.addItem(tr('(custom)'), "")
             for sid, sname in side_options:
                 self.side_combo.addItem(sname, sid)
             self.side_combo.currentIndexChanged.connect(
                 lambda _i: self.side_edit.setText(self.side_combo.currentData() or self.side_edit.text())
             )
-            layout.addRow("Side preset:", self.side_combo)
+            layout.addRow(tr("Side preset:"), self.side_combo)
 
         self.control_combo = QComboBox()
-        self.control_combo.addItem("(host only)", None)
+        self.control_combo.addItem(tr('(host only)'), None)
         for pid, pname in player_options or []:
             self.control_combo.addItem(pname, pid)
         if tok.controlled_by:
             idx = self.control_combo.findData(tok.controlled_by)
             if idx >= 0:
                 self.control_combo.setCurrentIndex(idx)
-        layout.addRow("Controlled by:", self.control_combo)
+        layout.addRow(tr("Controlled by:"), self.control_combo)
 
         self.size_spin = QDoubleSpinBox()
         self.size_spin.setRange(0.15, 1.0)
         self.size_spin.setSingleStep(0.05)
         self.size_spin.setValue(tok.size if tok.size else 0.35)
-        layout.addRow("Size (hexes):", self.size_spin)
+        layout.addRow(tr("Size (hexes):"), self.size_spin)
 
         self.facing_combo = QComboBox()
         for label, value in facing_labels(grid_orientation):
@@ -723,7 +739,7 @@ class TokenDialog(QDialog):
         idx = self.facing_combo.findData(tok.facing % 12)
         if idx >= 0:
             self.facing_combo.setCurrentIndex(idx)
-        layout.addRow("Facing:", self.facing_combo)
+        layout.addRow(tr("Facing:"), self.facing_combo)
 
         self._image_b64 = tok.image_b64
         self._image_mime = tok.image_mime
@@ -769,20 +785,22 @@ class TokenDialog(QDialog):
         self.image_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.image_preview.setStyleSheet("border: 1px solid #888;")
         preview_row.addWidget(self.image_preview)
-        self.image_label = QLabel("No image" if not tok.image_b64 else "Custom / preset")
+        self.image_label = QLabel(
+            tr("No image") if not tok.image_b64 else tr("Custom / preset")
+        )
         preview_row.addWidget(self.image_label, stretch=1)
         image_box.addLayout(preview_row)
 
         btn_row = QHBoxLayout()
-        load_btn = QPushButton("Load Image...")
+        load_btn = QPushButton(tr("Load Image..."))
         load_btn.clicked.connect(self._load_image)
-        clear_btn = QPushButton("Clear")
+        clear_btn = QPushButton(tr("Clear"))
         clear_btn.clicked.connect(self._clear_image)
         btn_row.addWidget(load_btn)
         btn_row.addWidget(clear_btn)
         btn_row.addStretch()
         image_box.addLayout(btn_row)
-        layout.addRow("Image:", image_box)
+        layout.addRow(tr("Image:"), image_box)
         self._refresh_image_preview()
 
         self._token_id = tok.token_id
@@ -804,7 +822,7 @@ class TokenDialog(QDialog):
         if not self._image_b64:
             self.image_preview.clear()
             self.image_preview.setText("—")
-            self.image_label.setText("No image")
+            self.image_label.setText(tr("No image"))
             return
         pix = QPixmap()
         pix.loadFromData(base64.b64decode(self._image_b64))
@@ -812,13 +830,13 @@ class TokenDialog(QDialog):
             pix.scaled(64, 64, Qt.AspectRatioMode.KeepAspectRatio,
                        Qt.TransformationMode.SmoothTransformation)
         )
-        self.image_label.setText("Image set")
+        self.image_label.setText(tr("Image set"))
 
     def _apply_preset(self, preset_id: str) -> None:
         try:
             self._image_b64, self._image_mime = load_preset_b64(preset_id)
         except KeyError:
-            QMessageBox.warning(self, "Token Image", f"Preset '{preset_id}' not found.")
+            QMessageBox.warning(self, tr("Token Image"), tr("Preset '{preset_id}' not found.", preset_id=preset_id))
             return
         self._active_preset_id = preset_id
         for pid, btn in self._preset_buttons.items():
@@ -827,8 +845,7 @@ class TokenDialog(QDialog):
 
     def _load_image(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Load Token Image", "", "Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp)"
-        )
+            self, tr("Load Token Image"), "", tr("Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp)"))
         if not path:
             return
         self._image_b64, self._image_mime = load_image_as_b64(path)
@@ -877,17 +894,17 @@ class ActionCatalogDialog(QDialog):
 
     def __init__(self, catalog: ActionCatalogState, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Action Catalog (Table 7B)")
+        self.setWindowTitle(tr("Action Catalog (Table 7B)"))
         self._catalog = catalog
         layout = QVBoxLayout(self)
 
         self.table = QTableWidget()
         self.table.setColumnCount(3)
-        self.table.setHorizontalHeaderLabels(["Name", "Category", "Cost"])
+        self.table.setHorizontalHeaderLabels([tr("Name"), tr("Category"), tr("Cost")])
         self._refresh_table()
         layout.addWidget(self.table)
 
-        add_btn = QPushButton("Add Custom Action...")
+        add_btn = QPushButton(tr("Add Custom Action..."))
         add_btn.clicked.connect(self._add_custom)
         layout.addWidget(add_btn)
 
@@ -906,10 +923,12 @@ class ActionCatalogDialog(QDialog):
             self.table.setItem(row, 2, QTableWidgetItem(cost))
 
     def _add_custom(self):
-        name, ok = QInputDialog.getText(self, "Custom Action", "Action name:")
+        name, ok = QInputDialog.getText(self, tr("Custom Action"), tr("Action name:"))
         if not ok or not name:
             return
-        cost, ok = QInputDialog.getInt(self, "Custom Action", "Action cost:", 1, 1, 999)
+        cost, ok = QInputDialog.getInt(
+            self, tr("Custom Action"), tr("Action cost:"), 1, 1, 999
+        )
         if not ok:
             return
         self._catalog.add_custom_action(name, cost)
@@ -921,15 +940,15 @@ class CustomBarrierDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Custom Barrier Material")
+        self.setWindowTitle(tr("Custom Barrier Material"))
         layout = QFormLayout(self)
         self.name_edit = QLineEdit()
-        layout.addRow("Name:", self.name_edit)
+        layout.addRow(tr("Name:"), self.name_edit)
         self.pf_spin = QDoubleSpinBox()
         self.pf_spin.setRange(0.0, 20000.0)
         self.pf_spin.setValue(1.0)
-        layout.addRow("Protection Factor:", self.pf_spin)
-        self.blocks_vision = QCheckBox("Blocks vision (opaque)")
+        layout.addRow(tr("Protection Factor:"), self.pf_spin)
+        self.blocks_vision = QCheckBox(tr("Blocks vision (opaque)"))
         self.blocks_vision.setChecked(True)
         layout.addRow(self.blocks_vision)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -951,21 +970,21 @@ class ConditionPaletteDialog(QDialog):
 
     def __init__(self, layer: MapLayer, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Hex Conditions (Table 4C)")
+        self.setWindowTitle(tr("Hex Conditions (Table 4C)"))
         self._layer = layer
         layout = QFormLayout(self)
 
         self.default_visibility_combo = QComboBox()
         for vis in VisibilityModifier4C:
-            self.default_visibility_combo.addItem(vis.name, vis.name)
+            self.default_visibility_combo.addItem(tr(vis.name), vis.name)
         idx = self.default_visibility_combo.findData(layer.default_visibility or "GOOD_VISIBILITY")
         if idx >= 0:
             self.default_visibility_combo.setCurrentIndex(idx)
         self.default_visibility_combo.currentIndexChanged.connect(self._reload_override_options)
-        layout.addRow("Default layer visibility:", self.default_visibility_combo)
+        layout.addRow(tr("Default layer visibility:"), self.default_visibility_combo)
 
         self.visibility_combo = QComboBox()
-        layout.addRow("Hex override:", self.visibility_combo)
+        layout.addRow(tr("Hex override:"), self.visibility_combo)
         self._reload_override_options()
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
@@ -977,11 +996,11 @@ class ConditionPaletteDialog(QDialog):
         current = self.visibility_combo.currentData()
         self.visibility_combo.blockSignals(True)
         self.visibility_combo.clear()
-        self.visibility_combo.addItem("(use layer default)", "")
+        self.visibility_combo.addItem(tr('(use layer default)'), "")
         for vis in VisibilityModifier4C:
             if vis.name == default_visibility:
                 continue
-            self.visibility_combo.addItem(vis.name, vis.name)
+            self.visibility_combo.addItem(tr(vis.name), vis.name)
         idx = self.visibility_combo.findData(current)
         if idx >= 0:
             self.visibility_combo.setCurrentIndex(idx)

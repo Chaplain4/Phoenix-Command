@@ -135,6 +135,8 @@ def make_intent_nack(
     max_free_angle_deg: float | None = None,
     delta_steps: int | None = None,
     token_id: str | None = None,
+    reason_key: str | None = None,
+    reason_args: dict[str, Any] | None = None,
 ) -> SyncMessage:
     """INTENT_NACK; optional machine fields ignored by old guests (text-only)."""
     payload: dict[str, Any] = {"intent_id": intent_id, "reason": reason}
@@ -153,6 +155,10 @@ def make_intent_nack(
         payload["delta_steps"] = int(delta_steps)
     if token_id is not None:
         payload["token_id"] = str(token_id)
+    if reason_key:
+        payload["reason_key"] = str(reason_key)
+        if reason_args:
+            payload["reason_args"] = dict(reason_args)
     return SyncMessage(
         type=MessageType.INTENT_NACK,
         payload=payload,

@@ -8,7 +8,6 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QListWidget,
-    QListWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -17,6 +16,9 @@ from phoenix_command.models.enums import BlastModifier
 from phoenix_command.session.domains.token_state import TokenState
 from phoenix_command.simulations.map_blast import PendingBlastPackage
 
+
+from phoenix_command.gui.i18n import tr
+from phoenix_command.gui.i18n_widgets import add_enum_list_item, enum_item_id
 
 class MapBlastReviewDialog(QDialog):
     """Confirm or override per-token blast modifiers after scatter placement."""
@@ -28,7 +30,7 @@ class MapBlastReviewDialog(QDialog):
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
-        self.setWindowTitle("Blast modifiers")
+        self.setWindowTitle(tr("Blast modifiers"))
         self.setMinimumSize(560, 420)
         self._package = package
         self._tokens = tokens
@@ -39,9 +41,10 @@ class MapBlastReviewDialog(QDialog):
         layout = QVBoxLayout(self)
         centers = []
         for i, p in enumerate(self._package.passes, start=1):
-            tag = "hit" if p.hit else f"scatter {p.scatter_hexes}"
+            tag = tr("hit") if p.hit else tr("scatter {n}", n=p.scatter_hexes)
             centers.append(f"#{i} ({p.center_q},{p.center_r}) {tag}")
-        layout.addWidget(QLabel("Blast center(s): " + "; ".join(centers) or "none"))
+        joined = "; ".join(centers) if centers else tr("none")
+        layout.addWidget(QLabel(tr("Blast center(s): {centers}", centers=joined)))
 
         seen: set[str] = set()
         for blast_pass in self._package.passes:
@@ -53,22 +56,20 @@ class MapBlastReviewDialog(QDialog):
                 name = (tok.character_name if tok else None) or spec.token_id
                 layout.addWidget(
                     QLabel(
-                        f"<b>{name}</b> — {spec.range_hex} hex(es) — "
-                        f"auto: {', '.join(m.name for m in spec.derived_mods)}"
+                        tr('<b>{name}</b> — {range_hex} hex(es) — auto: {v1}', name=name, range_hex=spec.range_hex, v1=', '.join(m.name for m in spec.derived_mods))
                     )
                 )
                 lst = QListWidget()
                 lst.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
                 derived = {m.name for m in spec.derived_mods}
                 for bm in BlastModifier:
-                    item = QListWidgetItem(bm.name)
-                    lst.addItem(item)
+                    item = add_enum_list_item(lst, bm.name)
                     item.setSelected(bm.name in derived)
                 self._rows[spec.token_id] = lst
                 layout.addWidget(lst)
 
         if not seen:
-            layout.addWidget(QLabel("No tokens in blast radius."))
+            layout.addWidget(QLabel(tr("No tokens in blast radius.")))
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -86,7 +87,7 @@ class MapBlastReviewDialog(QDialog):
         for tid, lst in self._rows.items():
             mods = []
             for item in lst.selectedItems():
-                bm = by_name.get(item.text())
+                bm = by_name.get(enum_item_id(item))
                 if bm is not None:
                     mods.append(bm)
             if not mods:

@@ -515,7 +515,10 @@ def tick_impulse_flags(rt: TokenCombatRuntime) -> None:
 
 def tick_wounds_on_impulse_advance(engine: "ImpulseCombatEngine") -> list[str]:
     """Tick incap time (per elapsed impulse), dazed wait, and CTP. Returns log lines."""
+    from phoenix_command.simulations.note_keys import keyed_text
+
     logs: list[str] = []
+    keyed: list[dict] = []
     abs_now = engine.absolute_impulse_index()
     for tid, rt in engine.impulse_combat.token_runtime.items():
         tick_impulse_flags(rt)
@@ -523,7 +526,24 @@ def tick_wounds_on_impulse_advance(engine: "ImpulseCombatEngine") -> list[str]:
         if msg:
             placement = engine.tokens.placements.get(tid)
             name = placement.character_name if placement else tid
-            logs.append(f"{name}: {msg}")
+            if msg == "CTP expired with no Recovery Roll — dead":
+                key = "{name}: CTP expired with no Recovery Roll — dead"
+                args = {"name": name}
+            elif "Recovery Roll" in msg and msg.endswith("— dead"):
+                roll = msg.split()[2]
+                key = "{name}: Recovery Roll {roll} > {rr} — dead"
+                args = {"name": name, "roll": roll, "rr": rt.recovery_rr}
+            elif "Recovery Roll" in msg:
+                roll = msg.split()[2]
+                key = "{name}: Recovery Roll {roll} <= {rr} — survived"
+                args = {"name": name, "roll": roll, "rr": rt.recovery_rr}
+            else:
+                key = "{name}: {msg}"
+                args = {"name": name, "msg": msg}
+            text, row = keyed_text(key, args)
+            logs.append(text)
+            keyed.append(row)
+    engine.last_wound_log_keys = keyed
     return logs
 
 
@@ -602,19 +622,19 @@ def can_perform_action(
         return None
     if action == "set_medical_aid":
         if rt.is_dead:
-            return ActionResult(False, "Character is dead")
+            return ActionResult(False, "Character is dead", message_key='Character is dead')
         return None
 
     if rt.is_dead:
-        return ActionResult(False, "Character is dead")
+        return ActionResult(False, "Character is dead", message_key='Character is dead')
     if rt.disabled_head_spine:
-        return ActionResult(False, "Disabled head/spine — cannot act")
+        return ActionResult(False, "Disabled head/spine — cannot act", message_key='Disabled head/spine — cannot act')
 
     if rt.incap_effect in (
         IncapacitationEffect.KNOCKED_OUT.value,
         IncapacitationEffect.STUNNED.value,
     ):
-        return ActionResult(False, f"{rt.incap_effect} — cannot act")
+        return ActionResult(False, f"{rt.incap_effect} — cannot act", message_key='{rt_incap_effect} — cannot act', message_args={'rt_incap_effect': rt.incap_effect})
 
     if action in ("abandon_pending", "set_fire_mode"):
         return None
@@ -627,10 +647,10 @@ def can_perform_action(
             rt.incap_effect == IncapacitationEffect.DAZED.value
             and rt.dazed_wait_impulses > 0
         ):
-            return ActionResult(False, "Dazed — recovering this impulse")
+            return ActionResult(False, "Dazed — recovering this impulse", message_key='Dazed — recovering this impulse')
         # Flee geometry (no closing on enemies) is enforced in ``_apply_move``.
         if action not in _NON_OFFENSIVE_OK:
-            return ActionResult(False, f"{rt.incap_effect} — no offensive actions")
+            return ActionResult(False, f"{rt.incap_effect} — no offensive actions", message_key='{rt_incap_effect} — no offensive actions', message_args={'rt_incap_effect': rt.incap_effect})
 
     if rt.disabled_leg and action in (
         "standing_to_kneeling",
@@ -641,7 +661,7 @@ def can_perform_action(
         "kneeling_to_prone",
     ):
         if action not in ("standing_to_prone", "kneeling_to_prone"):
-            return ActionResult(False, "Disabled leg — crawl only (prone)")
+            return ActionResult(False, "Disabled leg — crawl only (prone)", message_key='Disabled leg — crawl only (prone)')
     return None
 
 

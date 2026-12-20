@@ -86,6 +86,8 @@ from phoenix_command.session.domains.player_info import PlayerInfo
 from phoenix_command.session.domains.token_state import TokenPlacement, TokenState
 from phoenix_command.tables.catalogs.movement_catalog import TERRAIN_PRESETS
 
+from phoenix_command.gui.i18n import tr
+
 __all__ = [
     "CATEGORY_MODES",
     "EditMode",
@@ -251,9 +253,10 @@ class HexMapView(QWidget):
             ("Ruler", EditMode.RULER),
             ("Eraser", EditMode.ERASER),
         ]
+        self._mode_label_keys = {mode: label for label, mode in mode_labels}
         self._mode_buttons: dict[EditMode, QPushButton] = {}
         for label, mode in mode_labels:
-            btn = QPushButton(label)
+            btn = QPushButton(tr(label))
             btn.setCheckable(True)
             btn.clicked.connect(lambda checked, m=mode: self._set_mode(m))
             self._toolbar.add_widget(btn)
@@ -261,12 +264,12 @@ class HexMapView(QWidget):
         self._mode_buttons[EditMode.SELECT].setChecked(True)
 
         self._toolbar.add_separator()
-        self._edge_btn = QPushButton("Edge")
+        self._edge_btn = QPushButton(tr("Edge"))
         self._edge_btn.setCheckable(True)
         self._edge_btn.setChecked(True)
         self._edge_btn.clicked.connect(lambda: self._set_placement_style("edge"))
         self._toolbar.add_widget(self._edge_btn)
-        self._hex_btn = QPushButton("Hex")
+        self._hex_btn = QPushButton(tr("Hex"))
         self._hex_btn.setCheckable(True)
         self._hex_btn.clicked.connect(lambda: self._set_placement_style("hex"))
         self._toolbar.add_widget(self._hex_btn)
@@ -274,14 +277,23 @@ class HexMapView(QWidget):
         self._toolbar.add_separator()
         self._layer_combo = QComboBox()
         self._layer_combo.currentIndexChanged.connect(self._on_layer_changed)
-        self._toolbar.add_widget(QLabel("Layer:"))
+        self._layer_caption = QLabel(tr("Layer:"))
+        self._toolbar.add_widget(self._layer_caption)
         self._toolbar.add_widget(self._layer_combo)
 
-        self._hide_inactive_check = QCheckBox("Hide inactive")
+        self._hide_inactive_check = QCheckBox(tr("Hide inactive"))
         self._hide_inactive_check.toggled.connect(self._on_hide_inactive_toggled)
         self._toolbar.add_widget(self._hide_inactive_check)
 
         self._dialog_buttons: dict[str, QPushButton] = {}
+        self._dialog_button_keys = {
+            "layers": "Layers...",
+            "terrain": "Terrain...",
+            "conditions": "Visibility...",
+            "obstacle": "Obstacle...",
+            "wall": "Wall...",
+            "map_size": "Map Size...",
+        }
         for label, slot, key in [
             ("Layers...", self._open_layer_manager, "layers"),
             ("Terrain...", self._open_terrain_palette, "terrain"),
@@ -290,31 +302,49 @@ class HexMapView(QWidget):
             ("Wall...", self._open_wall_dialog, "wall"),
             ("Map Size...", self._open_map_size_dialog, "map_size"),
         ]:
-            btn = QPushButton(label)
+            btn = QPushButton(tr(label))
             btn.clicked.connect(slot)
             self._toolbar.add_widget(btn)
             self._dialog_buttons[key] = btn
 
-        self._door_state_btn = QPushButton("Door: closed")
+        self._door_state_btn = QPushButton(tr("Door: {state}", state=tr("closed")))
         self._door_state_btn.clicked.connect(self._cycle_door_state)
         self._toolbar.add_widget(self._door_state_btn)
 
         self._toolbar.add_separator()
+        self._zoom_buttons: list[tuple[QPushButton, str]] = []
         for label, slot in [
             ("Zoom +", lambda: self._apply_zoom(ZOOM_STEP)),
             ("Zoom -", lambda: self._apply_zoom(1 / ZOOM_STEP)),
             ("Reset", self._zoom_reset),
             ("Fit", self._zoom_fit),
         ]:
-            btn = QPushButton(label)
+            btn = QPushButton(tr(label))
             btn.clicked.connect(slot)
             self._toolbar.add_widget(btn)
-        self._zoom_label = QLabel("100%")
+            self._zoom_buttons.append((btn, label))
+        self._zoom_label = QLabel(tr("100%"))
         self._toolbar.add_widget(self._zoom_label)
 
         self._view.viewport().installEventFilter(self)
         self._view.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._view.viewport().setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def retranslate(self) -> None:
+        for mode, btn in self._mode_buttons.items():
+            btn.setText(tr(self._mode_label_keys[mode]))
+        self._edge_btn.setText(tr("Edge"))
+        self._hex_btn.setText(tr("Hex"))
+        self._layer_caption.setText(tr("Layer:"))
+        self._hide_inactive_check.setText(tr("Hide inactive"))
+        for key, btn in self._dialog_buttons.items():
+            btn.setText(tr(self._dialog_button_keys[key]))
+        self._door_state_btn.setText(tr("Door: {state}", state=tr(self._door_state)))
+        for btn, label in self._zoom_buttons:
+            btn.setText(tr(label))
+        self._category_panel.retranslate()
+        self._map_mode_panel.retranslate()
+        self._combat_bar.retranslate()
 
     # --- Zoom ---
 
@@ -1067,7 +1097,7 @@ class HexMapView(QWidget):
         self._geo_wall_draft.add_point(sx, sy, snap_deg=snap_deg)
         meters = self._geo_wall_draft.length_m(self._scene.map_state.grid)
         n = len(self._geo_wall_draft.points)
-        self.status_message.emit(f"{n} pts, {meters:.2f} m")
+        self.status_message.emit(tr("{n} pts, {meters:.2f} m", n=n, meters=meters))
         self._refresh_geo_draft_overlay()
 
     def _finish_geo_wall(self) -> None:
@@ -1276,7 +1306,7 @@ class HexMapView(QWidget):
             self._rebuild_scene()
             self.map_changed.emit()
         else:
-            self.status_message.emit("Split rejected")
+            self.status_message.emit(tr("Split rejected"))
 
     def _copy_selected_geo(self) -> None:
         from phoenix_command.gui.widgets.geo_edit import snapshot_geo_ids
@@ -1838,9 +1868,9 @@ class HexMapView(QWidget):
             return
         tid = item.token.token_id
         menu = QMenu(self)
-        edit_act = menu.addAction("Edit...")
-        delete_act = menu.addAction("Delete")
-        stair_act = menu.addAction("Move via stair...")
+        edit_act = menu.addAction(tr("Edit..."))
+        delete_act = menu.addAction(tr("Delete"))
+        stair_act = menu.addAction(tr("Move via stair..."))
         has_stair = bool(self._token_move_via_stair(item.token, choose_only=True))
         stair_act.setEnabled(has_stair)
         action = menu.exec(QCursor.pos())
@@ -1921,7 +1951,7 @@ class HexMapView(QWidget):
                 names.append(target.name if target else s.target_layer_id)
                 ids.append(s.target_layer_id)
             choice, ok = QInputDialog.getItem(
-                self, "Move via stair", "Select destination:", names, 0, False
+                self, tr("Move via stair"), tr("Select destination:"), names, 0, False
             )
             if not ok:
                 return True
@@ -1937,7 +1967,9 @@ class HexMapView(QWidget):
         self._hide_inactive_check.setChecked(False)
         self._rebuild_scene()
         self.map_changed.emit()
-        self.combat_status_hint.emit(f"Token moved to layer {layer_name}")
+        self.combat_status_hint.emit(
+            tr("Token moved to layer {layer_name}", layer_name=layer_name)
+        )
         return True
 
     # --- Mode / dialogs ---
@@ -2009,7 +2041,7 @@ class HexMapView(QWidget):
         states = ["closed", "open", "locked"]
         idx = states.index(self._door_state)
         self._door_state = states[(idx + 1) % len(states)]
-        self._door_state_btn.setText(f"Door: {self._door_state}")
+        self._door_state_btn.setText(tr("Door: {state}", state=tr(self._door_state)))
 
     def _on_layer_changed(self, index: int) -> None:
         if index < 0:
@@ -2080,10 +2112,8 @@ class HexMapView(QWidget):
         if scale_touch and map_has_free_geometry(self._scene.map_state):
             reply = QMessageBox.question(
                 self,
-                "Confirm grid scale",
-                "Free geometry is stored in scene pixels. Changing meters/hex "
-                "or orientation changes physical sizes (walls are not "
-                "recomputed). Continue?",
+                tr("Confirm grid scale"),
+                tr('Free geometry is stored in scene pixels. Changing meters/hex or orientation changes physical sizes (walls are not recomputed). Continue?'),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -2149,13 +2179,15 @@ class HexMapView(QWidget):
             order = ["table", "chair", "cabinet", "column"]
             i = order.index(self._geo_preset_name) if self._geo_preset_name in order else 0
             self._geo_preset_name = order[(i + 1) % len(order)]
-            self.status_message.emit(f"Preset: {self._geo_preset_name}")
+            self.status_message.emit(
+                tr("Preset: {name}", name=self._geo_preset_name)
+            )
             event.accept()
             return
         if event.key() == _Qt.Key.Key_Escape:
             if not self._ix.is_idle:
                 self._ix.cancel_all(CancelReason.ESC, commit=False)
-                self.status_message.emit("Cancelled")
+                self.status_message.emit(tr("Cancelled"))
                 event.accept()
                 return
             if self._mode == EditMode.GEO_WALL:
@@ -2211,7 +2243,7 @@ class HexMapView(QWidget):
         key = event.key()
         if key == Qt.Key.Key_A:
             self.combat_action_requested.emit(tid, "aim", {"ac": 1})
-            self.combat_status_hint.emit("Aim 1 AC (A); ready 1-4, holster H")
+            self.combat_status_hint.emit(tr("Aim 1 AC (A); ready 1-4, holster H"))
             return True
         weapon = None
         if callable(self._held_weapon_provider):
@@ -2241,7 +2273,7 @@ class HexMapView(QWidget):
             self.combat_action_requested.emit(
                 tid, "change_weapon_ready", {"weapon_ready": ready.value}
             )
-            self.combat_status_hint.emit(f"Ready → {ready.value}")
+            self.combat_status_hint.emit(tr("Ready → {ready}", ready=ready.value))
             return True
         if key == Qt.Key.Key_H:
             allowed = allowed_ready_for_weapon(weapon)
@@ -2252,7 +2284,7 @@ class HexMapView(QWidget):
                 "change_weapon_ready",
                 {"weapon_ready": WeaponReady.HOLSTERED.value},
             )
-            self.combat_status_hint.emit("Ready → holstered")
+            self.combat_status_hint.emit(tr("Ready → holstered"))
             return True
         return False
 
@@ -2789,14 +2821,16 @@ class HexMapView(QWidget):
 
     def _on_combat_ruler_requested(self) -> None:
         self._combat_ruler_armed = True
-        self.combat_status_hint.emit("Ruler: drag on map, release to measure")
+        self.combat_status_hint.emit(tr("Ruler: drag on map, release to measure"))
 
     def _on_combat_action(self, token_id: str, action: str, args: dict) -> None:
         if action in ("move", "movement_while_braced"):
             self._pick_move_token_id = token_id
             self._pick_move_action = action
             label = "Movement While Braced" if action == "movement_while_braced" else "Move"
-            self.combat_status_hint.emit(f"{label}: click an adjacent hex on the map")
+            self.combat_status_hint.emit(
+                tr("{label}: click an adjacent hex on the map", label=tr(label))
+            )
             return
         if action in ("plan_route_chain", "plan_route_pathfind", "edit_route"):
             self._pick_move_token_id = token_id
@@ -2806,7 +2840,7 @@ class HexMapView(QWidget):
                 "plan_route_pathfind": "Plan Route (to hex): click destination",
                 "edit_route": "Edit Route: click a route hex to truncate after it",
             }
-            self.combat_status_hint.emit(hints.get(action, "Click a hex"))
+            self.combat_status_hint.emit(tr(hints.get(action, "Click a hex")))
             return
         self.combat_action_requested.emit(token_id, action, args)
 
@@ -2850,7 +2884,7 @@ class HexMapView(QWidget):
                         {"target_token_id": tid},
                     )
                     label = tok.character_name or tok.label or tid
-                    self.combat_status_hint.emit(f"Target: {label}")
+                    self.combat_status_hint.emit(tr("Target: {label}", label=label))
                     self._refresh_target_overlay()
                     return True
 

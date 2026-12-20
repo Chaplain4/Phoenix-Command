@@ -30,15 +30,30 @@ class CombatLogEntry:
 
     message: str
     category: str = "system"  # hit, critical, miss, system
+    msg_key: str | None = None
+    msg_args: dict = field(default_factory=dict)
+    msg_parts: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        return {"message": self.message, "category": self.category}
+        payload = {"message": self.message, "category": self.category}
+        if self.msg_key:
+            payload["msg_key"] = self.msg_key
+            if self.msg_args:
+                payload["msg_args"] = dict(self.msg_args)
+        if self.msg_parts:
+            payload["msg_parts"] = [dict(row) for row in self.msg_parts]
+        return payload
 
     @classmethod
     def from_dict(cls, data: dict) -> "CombatLogEntry":
+        raw_args = data.get("msg_args") or {}
+        raw_parts = data.get("msg_parts") or []
         return cls(
             message=data.get("message", ""),
             category=data.get("category", "system"),
+            msg_key=data.get("msg_key") or None,
+            msg_args=dict(raw_args) if isinstance(raw_args, dict) else {},
+            msg_parts=[dict(row) for row in raw_parts if isinstance(row, dict)],
         )
 
 

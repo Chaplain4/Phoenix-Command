@@ -70,7 +70,7 @@ def test_warn_tag_single_gui(monkeypatch) -> None:
     _ = QApplication.instance() or QApplication([])
     win = MainWindow()
     logs: list[str] = []
-    win.combat_log.append_system = lambda m: logs.append(m)  # type: ignore[method-assign]
+    win.combat_log.append_system = lambda m, **k: logs.append(m)  # type: ignore[method-assign]
     statuses: list[str] = []
     win.statusBar().showMessage = lambda m, *a: statuses.append(m)  # type: ignore[method-assign]
 
@@ -93,7 +93,7 @@ def test_queued_fire_cancelled_when_wall_appears_before_resolve() -> None:
     _ = QApplication.instance() or QApplication([])
     win = MainWindow()
     logs: list[str] = []
-    win.combat_log.append_system = lambda m: logs.append(m)  # type: ignore[method-assign]
+    win.combat_log.append_system = lambda m, **k: logs.append(m)  # type: ignore[method-assign]
 
     m4 = _find("M4A1")
     char = Character(
@@ -179,7 +179,7 @@ def test_bug10_fire_queued_status_keeps_warn(monkeypatch) -> None:
     win = MainWindow()
     statuses: list[str] = []
     win.statusBar().showMessage = lambda m, *a: statuses.append(m)  # type: ignore[method-assign]
-    win.combat_log.append_system = lambda m: None  # type: ignore[method-assign]
+    win.combat_log.append_system = lambda m, **k: None  # type: ignore[method-assign]
 
     # Drive the status helper path by invoking the private close of confirm with warns.
     # Simulate: fire_warn_tagged already produced; call showMessage path via monkeypatch
